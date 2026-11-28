@@ -10,6 +10,8 @@ on:
       - "scripts/staging/verify-cove-sounds-activation.mjs"
       - "scripts/staging/sounds-read-observer.worker.mjs"
       - "scripts/staging/sounds-read-observer.test.mjs"
+      - "scripts/staging/sounds-storage-readonly*.mjs"
+      - "scripts/release/verify-temporary-worker-maintenance*.mjs"
       - "scripts/check-sounds-readonly-principal.mjs"
       - "scripts/check-cove-sounds-snapshot.mjs"
       - "scripts/test-production-writer-topology.mjs"
@@ -54,6 +56,7 @@ jobs:
       - name: Refuse native production D1 and verify unchanged publication semantics
         run: |
           node --test scripts/staging/sounds-read-observer.test.mjs
+          node --test scripts/staging/sounds-storage-readonly.test.mjs
           node scripts/check-sounds-readonly-principal.mjs
           node scripts/check-cove-sounds-snapshot.mjs
           node scripts/test-production-writer-topology.mjs
@@ -75,14 +78,19 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       inputs.confirm_private_sounds == true &&
+      inputs.disable_private_sounds == false &&
       inputs.reviewed_main_sha == github.sha
     environment: cove-production-release-audit
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       CLOUDFLARE_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
-      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+      # The canonical-read-service verifier uses this existing read-only bearer.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
+      COVE_CF_STAGE_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
+      COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
       COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+      REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
       CLOUDFLARE_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v6
@@ -104,18 +112,52 @@ jobs:
       - name: Require private publication and rights authorization unit proofs
         run: |
           node --test scripts/staging/cf-api-429-retry.test.mjs scripts/staging/sounds-read-observer.test.mjs
+          node --test scripts/staging/sounds-storage-readonly.test.mjs
           node scripts/check-cove-sounds-discovery.mjs
           node scripts/check-cove-sounds-snapshot.mjs
           node scripts/check-sounds-readonly-principal.mjs
           node scripts/test-production-writer-topology.mjs
       - name: Verify active native hourly publisher and provider-enforced canonical reader
-        if: inputs.disable_private_sounds == false
         run: node scripts/staging/verify-canonical-readonly-service.mjs --sounds --require-distinct-inventory
       - name: Verify six current private R2 and KV snapshots through read-only observer
-        if: inputs.disable_private_sounds == false
         run: node scripts/staging/verify-cove-sounds-activation.mjs
+  private-sounds-emergency-disable:
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_private_sounds == true &&
+      inputs.disable_private_sounds == true &&
+      inputs.reviewed_main_sha == github.sha
+    concurrency:
+      group: cove-exclusive-real-primary-cold-acceptance
+      queue: max
+      cancel-in-progress: false
+    environment: cove-production-release-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+      COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+      COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+      CLOUDFLARE_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - name: Require exact main and expiring authorization for only the two Sounds consumers
+        env:
+          EXPECTED_SHA: ${{ inputs.reviewed_main_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$DISPATCH_SHA" = "$EXPECTED_SHA"
+          node scripts/release/verify-temporary-worker-maintenance.mjs sounds-disable
+      - run: npm ci --no-audit --no-fund
       - name: Explicit emergency disable, preserving all legal state and native D1 exclusion
-        if: inputs.disable_private_sounds == true
         shell: bash
         run: |
           set -euo pipefail
@@ -123,6 +165,3 @@ jobs:
           node scripts/build-storefront-strangler.mjs
           printf '0' | npm exec --yes --package=wrangler@4.151.0 -- wrangler secret put COVE_SOUNDS_SNAPSHOT_ENABLED --name cove-persistence-backend
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --config wrangler.sounds-publication.prod-disabled.jsonc
-      - name: Always remove exact run-scoped read observer
-        if: always() && inputs.disable_private_sounds == false
-        run: node scripts/staging/verify-cove-sounds-activation.mjs --cleanup

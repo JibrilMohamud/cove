@@ -39,7 +39,25 @@ const observer = fs.readFileSync("scripts/staging/sounds-read-observer.worker.mj
 assert.doesNotMatch(observer, /\.put\(|\.delete\(|\.prepare\(/);
 const workflow = fs.readFileSync(".github/workflows/cove-sounds-private-rollout.yml", "utf8");
 assert.ok(!workflow.includes("secrets.CLOUDFLARE_API_TOKEN"));
-assert.ok(workflow.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+assert.ok(!workflow.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+const observation = workflow
+  .split("  private-sounds-release:")[1]
+  .split("  private-sounds-emergency-disable:")[0];
+for (const name of [
+  "COVE_CF_STAGE_DATA_PLANE_READ_TOKEN",
+  "COVE_CF_WORKERS_METADATA_READ_TOKEN",
+  "COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
+])
+  assert.ok(observation.includes("secrets." + name));
+assert.doesNotMatch(
+  observation,
+  /COVE_CF_PROD_MAINTENANCE_TOKEN|wrangler deploy|secret put|--cleanup/,
+);
+const emergency = workflow.split("  private-sounds-emergency-disable:")[1];
+assert.ok(
+  emergency.includes("node scripts/release/verify-temporary-worker-maintenance.mjs sounds-disable"),
+);
+assert.ok(emergency.includes("secrets.COVE_CF_PROD_MAINTENANCE_TOKEN"));
 assert.ok(workflow.includes("secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN"));
 assert.ok(workflow.includes("inputs.disable_private_sounds == true"));
 assert.ok(!workflow.includes("run: node scripts/staging/seed-cove-sounds-private.mjs"));
