@@ -107,6 +107,7 @@ function provider({
       } else
         result = { schedules: name === backend ? [{ cron: "* * * * *", last_run: counter }] : [] };
     } else if (p === "/tokens" && method === "POST") {
+      assert.match(body.expires_on, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
       token = {
         ...body,
         id: "a".repeat(32),

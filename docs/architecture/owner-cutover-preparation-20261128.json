@@ -1,0 +1,38 @@
+{
+  "schema": "cove.owner-cutover-preparation-observation.v1",
+  "observedDate": "2026-11-28",
+  "reviewedMainSha": "ea7477a6526142c42665940becbfbb992e03bef2",
+  "bindingTransfer": {
+    "schema": "cove.production-owner-binding-transfer.v1",
+    "operation": "8930506d-5375-4abf-ab3b-8c0ca320876b",
+    "copied": [
+      "COVE_SOUNDS_SNAPSHOT_ENABLED",
+      "FORE_BACKEND_TOKEN_SHA256",
+      "FORE_INGESTION_SIGNING_KEY",
+      "FORE_OFFLINE_AUDIO_SIGNING_JWK",
+      "STRIPE_WEBHOOK_SECRET",
+      "SUPABASE_PUBLISHABLE_KEY",
+      "SUPABASE_URL"
+    ],
+    "matchingValuesVerified": true,
+    "existingOwnerSecretMatched": true,
+    "originalRuntimeModulesRestored": true,
+    "originalBindingsPreserved": true,
+    "schedulesUnchanged": true,
+    "publicRoutesUnchanged": true,
+    "temporaryTokenRevoked": true,
+    "ephemeralBindingsRemoved": true,
+    "rightsOwnerEnabled": false,
+    "primaryBindingRemoved": false,
+    "writerExclusivityCertified": false
+  },
+  "productionOwnerVersion": "e2505f01-3127-470c-bb95-3cd8d131199d",
+  "productionBackendVersion": "686d3cf4-7518-4a98-a1a9-d1780fcb786a",
+  "verifierVersion": "3db16b7a-2327-4c22-8744-b48b1152f782",
+  "detachedPublicationDatabases": {
+    "verifiedCopies": 4,
+    "hostedAcceptanceCertified": false
+  },
+  "cutoverReady": false,
+  "physicalWriterExclusivityCertified": false
+}

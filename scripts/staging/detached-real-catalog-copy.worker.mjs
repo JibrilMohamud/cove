@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier -- Fixed isolated snapshot ingestion protocol. */
-import {plan,target,maxBytes,insertSql,validateRows} from "./detached-real-catalog-copy-plan.mjs";
+import {plan,target,maxBytes,insertSql,validateRows,generatedSearchOutboxPredicate} from "./detached-real-catalog-copy-plan.mjs";
 export default {
   async fetch(request,env){
     const response=(status,body=null)=>new Response(body,{status,headers:{"cache-control":"no-store","x-cove-catalog-snapshot-run":env.RUN||""}});
@@ -21,6 +21,14 @@ export default {
     if(body?.operation==="unseal"&&Object.keys(body).length===1){
       await env.SNAPSHOT.prepare("DELETE FROM cove_snapshot_copy_receipt WHERE singleton=1").run();
       return response(204);
+    }
+    if(body?.operation==="clear-generated-search-outbox"&&Object.keys(body).length===1){
+      const backend=await env.SNAPSHOT.prepare("SELECT COUNT(*) n FROM search_index_state WHERE backend='d1'").first();
+      const unexpected=await env.SNAPSHOT.prepare("SELECT COUNT(*) n FROM search_index_outbox WHERE NOT ("+generatedSearchOutboxPredicate+")").first();
+      if(backend?.n!==1||unexpected?.n!==0)return response(409);
+      await env.SNAPSHOT.prepare("DELETE FROM search_index_outbox WHERE "+generatedSearchOutboxPredicate).run();
+      const remaining=await env.SNAPSHOT.prepare("SELECT COUNT(*) n FROM search_index_outbox").first();
+      return response(remaining?.n===0?204:409);
     }
     if(body?.operation==="seal"&&Object.keys(body).sort().join(",")==="editions,manifestDigest,operation,products,sha,transferDigest"){
       if(![body.manifestDigest,body.sha,body.transferDigest].every(x=>typeof x==="string")||
