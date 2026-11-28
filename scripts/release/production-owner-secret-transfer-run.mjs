@@ -64,8 +64,16 @@ export async function runProductionOwnerSecretTransfer({
     requireTransfer(v?.length === 1 && v[0].percentage === 100, "transfer_split_deployment");
     return v[0].version_id;
   };
-  const version = (name, id) =>
-    api("GET", worker(name) + "/versions/" + id, undefined, { include: "modules,sourcemaps" });
+  const version = async (name, id) => {
+    const row = await api("GET", worker(name) + "/versions/" + id, undefined, {
+      include: "modules,sourcemaps",
+    });
+    // Cloudflare omits the bindings property for a Worker with zero bindings.
+    // Only the parked verifier may have none; owner/backend metadata stays strict.
+    if (name === TRANSFER_VERIFIER && !Object.hasOwn(row, "bindings"))
+      return { ...row, bindings: [] };
+    return row;
+  };
   const subdomain = (name) => api("GET", script(name) + "/subdomain");
   const schedules = (name) => api("GET", script(name) + "/schedules");
   const originals = {},

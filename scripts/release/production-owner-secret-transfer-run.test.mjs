@@ -12,6 +12,7 @@ function provider({
   failCopy = false,
   failBackendUpload = false,
   loseBackendDeploymentAck = false,
+  omitEmptyBindings = false,
 } = {}) {
   let counter = 1,
     token,
@@ -72,7 +73,10 @@ function provider({
       d = p.match(/^\/workers\/scripts\/([^/]+)\/(deployments|subdomain|schedules)$/);
     if (v) {
       const name = v[1];
-      if (method === "GET") result = read(versions.get(v[2]));
+      if (method === "GET") {
+        result = read(versions.get(v[2]));
+        if (omitEmptyBindings && result.bindings.length === 0) delete result.bindings;
+      }
       else {
         if (name === backend && failBackendUpload) throw Error("fixture_backend_upload_failure");
         const row = {
@@ -203,4 +207,29 @@ test("lost deployment acknowledgement is reconciled before restoration", async (
   const r = await runProductionOwnerSecretTransfer({ ...f, ...options });
   assert.equal(r.matchingValuesVerified, true);
   f.closed();
+});
+
+test("provider may omit bindings only on the parked zero-binding verifier", async () => {
+  const f = provider({ omitEmptyBindings: true });
+  const r = await runProductionOwnerSecretTransfer({ ...f, ...options });
+  assert.equal(r.matchingValuesVerified, true);
+  f.closed();
+});
+
+test("missing owner or backend binding metadata fails before writes", async () => {
+  for (const name of [owner, backend]) {
+    const f = provider();
+    let writes = 0;
+    await assert.rejects(() => runProductionOwnerSecretTransfer({
+      ...f, ...options,
+      request: async (input) => {
+        if (input.method !== "GET") writes++;
+        const r = await f.request(input);
+        if (input.path.includes("/workers/workers/" + name + "/versions/"))
+          delete r.result.bindings;
+        return r;
+      },
+    }));
+    assert.equal(writes, 0);
+  }
 });
