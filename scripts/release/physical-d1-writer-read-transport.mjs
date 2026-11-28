@@ -37,6 +37,8 @@ function safePath(path){
   if(path==='/user/tokens'||path==='/user')return true;
   if(path==='/accounts/'+ACCOUNT+'/members')return true;
   if(path==='/accounts/'+ACCOUNT+'/tokens')return true;
+  // Exact metadata for one object-storage scope; no capability or data mutation.
+  if(path==='/accounts/'+ACCOUNT+'/tokens/permission_groups?scope=com.cloudflare.edge.r2.bucket')return true;
   if(path==='/accounts/'+ACCOUNT+'/workers/scripts')return true;
   return new RegExp('^/accounts/'+ACCOUNT+'/workers/scripts/[a-z0-9_-]{3,128}/(?:deployments|versions/[a-f0-9-]{36})$').test(path);
 }
