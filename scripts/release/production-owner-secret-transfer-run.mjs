@@ -179,7 +179,7 @@ export async function runProductionOwnerSecretTransfer({
     };
     const token = await api("POST", "/tokens", {
       name: "Cove one-time owner bindings " + operation,
-      expires_on: new Date(Date.now() + 3600000).toISOString(),
+      expires_on: new Date(Date.now() + 3600000).toISOString().replace(/\.\d{3}Z$/, "Z"),
       policies: [policy],
     });
     tokenId = token.id;

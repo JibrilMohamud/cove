@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { catalogIsolationProfile, detachedCatalog } from "../staging/catalog-isolation-profile.mjs";
 
 // A D1 binding is physically capable of writes even if its Worker currently
 // executes SELECTs only. Never give any new Workers.dev or preview Worker a
@@ -41,6 +42,9 @@ export function requireIsolatedCatalogSnapshotTarget(id, name) {
 }
 
 export function requireNoPrimaryD1PreviewBinding(config, expectedIsolatedId) {
+  const profile = catalogIsolationProfile(expectedIsolatedId);
+  if (profile === detachedCatalog)
+    assert.equal(config?.account_id, profile.account, "Detached preview account mismatch");
   assert.ok(
     config && Array.isArray(config.d1_databases) && config.d1_databases.length === 1,
     "Isolated preview must have exactly one direct D1 binding",
@@ -117,7 +121,7 @@ export function requireNoPrimaryD1PreviewBinding(config, expectedIsolatedId) {
   assert.notEqual(config.vars.COVE_STRANGLER_RELEASE_CERTIFIED, "1");
   assert.equal(
     config.vars.FORE_PUBLIC_URL,
-    `https://${config.name}.cove-jibrilmohamud.workers.dev`,
+    `https://${config.name}.${profile.subdomain}.workers.dev`,
     "Isolated preview origin cannot point to customer infrastructure",
   );
   assert.ok(
@@ -133,14 +137,14 @@ export function requireNoPrimaryD1PreviewBinding(config, expectedIsolatedId) {
   if (Object.hasOwn(config, "r2_buckets")) {
     assert.deepEqual(
       config.r2_buckets,
-      [{ binding: "PRESENTATION", bucket_name: "cove-strangler-private-presentation-stage" }],
+      [{ binding: "PRESENTATION", bucket_name: profile.bucket }],
       "Preview can bind only the approved isolated R2 presentation bucket",
     );
   }
   if (Object.hasOwn(config, "kv_namespaces")) {
     assert.deepEqual(
       config.kv_namespaces,
-      [{ binding: "PRESENTATION_KV", id: "8245d5f2116a445d9571405b41b7c8c3" }],
+      [{ binding: "PRESENTATION_KV", id: profile.namespace }],
       "Preview can bind only the approved isolated presentation KV namespace",
     );
   }

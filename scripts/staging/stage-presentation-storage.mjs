@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
+import { stageStorageProfile } from "./catalog-isolation-profile.mjs";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const account = "d26430caa63ec55f6612e32f36aca5e9";
-const bucket = "cove-strangler-private-presentation-stage";
-const namespace = "8245d5f2116a445d9571405b41b7c8c3";
-
 function coordinates(mode, purpose = "publish") {
-  assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
+  const profile = stageStorageProfile(process.env);
+  const { account } = profile;
   assert.equal(process.env.GITHUB_REF, "refs/heads/main");
   assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
   assert.match(process.env.GITHUB_RUN_ID || "", /^[1-9][0-9]{7,14}$/);
@@ -22,6 +20,7 @@ function coordinates(mode, purpose = "publish") {
   const name = purpose === "cleanup" ? base + "-cleanup" : base;
   return {
     deploy,
+    profile,
     run,
     name,
     root: "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/" + name,
@@ -69,8 +68,8 @@ export async function withStagePresentationStore(mode, operation, purpose = "pub
     compatibility_date: "2026-10-19",
     observability: { enabled: false },
     bindings: [
-      { type: "r2_bucket", name: "PRESENTATION", bucket_name: bucket },
-      { type: "kv_namespace", name: "PRESENTATION_KV", namespace_id: namespace },
+      { type: "r2_bucket", name: "PRESENTATION", bucket_name: c.profile.bucket },
+      { type: "kv_namespace", name: "PRESENTATION_KV", namespace_id: c.profile.namespace },
       { type: "plain_text", name: "RUN", text: c.run },
       { type: "plain_text", name: "MODE", text: mode },
       { type: "plain_text", name: "INSTANCE", text: instance },
@@ -94,7 +93,7 @@ export async function withStagePresentationStore(mode, operation, purpose = "pub
   try {
     await provider(c, "PUT", "", form);
     await provider(c, "POST", "/subdomain", { enabled: true, previews_enabled: false });
-    const origin = "https://" + c.name + ".cove-jibrilmohamud.workers.dev/presentation";
+    const origin = "https://" + c.name + "." + c.profile.subdomain + ".workers.dev/presentation";
     const call = async (method, country, body) => {
       assert.match(country, /^[A-Z]{2}$/);
       const response = await fetch(origin, {

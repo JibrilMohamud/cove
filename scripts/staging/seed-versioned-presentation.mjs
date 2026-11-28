@@ -1,5 +1,6 @@
 import { requireIsolatedMembershipProfile } from "./isolated-membership-profile.mjs";
 import assert from "node:assert/strict";
+import { catalogIsolationProfile } from "./catalog-isolation-profile.mjs";
 import fs from "node:fs";
 import { withStagePresentationStore } from "./stage-presentation-storage.mjs";
 import { requireIsolatedCatalogSnapshotTarget } from "../performance/real-catalog-snapshot-safety.mjs";
@@ -22,7 +23,7 @@ export async function seedReadOnlyPresentation({
   assert.equal(requireIsolatedCatalogSnapshotTarget(source, sourceName).id, source);
   assert.match(prefix, /^campaign\/\d+\/real\/$/);
   assert.equal(prefix, `campaign/${process.env.GITHUB_RUN_ID}/real/`);
-  if (kvNamespaceId) assert.equal(kvNamespaceId, "8245d5f2116a445d9571405b41b7c8c3");
+  if (kvNamespaceId) assert.equal(kvNamespaceId, catalogIsolationProfile(source).namespace);
   const db = createIsolatedPresentationReader({ readToken, source, sourceName });
   if (assertContractlessView) {
     const profile = await requireIsolatedMembershipProfile(db);
