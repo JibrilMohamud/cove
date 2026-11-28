@@ -76,8 +76,7 @@ function provider({
       if (method === "GET") {
         result = read(versions.get(v[2]));
         if (omitEmptyBindings && result.bindings.length === 0) delete result.bindings;
-      }
-      else {
+      } else {
         if (name === backend && failBackendUpload) throw Error("fixture_backend_upload_failure");
         const row = {
           ...body,
@@ -220,16 +219,19 @@ test("missing owner or backend binding metadata fails before writes", async () =
   for (const name of [owner, backend]) {
     const f = provider();
     let writes = 0;
-    await assert.rejects(() => runProductionOwnerSecretTransfer({
-      ...f, ...options,
-      request: async (input) => {
-        if (input.method !== "GET") writes++;
-        const r = await f.request(input);
-        if (input.path.includes("/workers/workers/" + name + "/versions/"))
-          delete r.result.bindings;
-        return r;
-      },
-    }));
+    await assert.rejects(() =>
+      runProductionOwnerSecretTransfer({
+        ...f,
+        ...options,
+        request: async (input) => {
+          if (input.method !== "GET") writes++;
+          const r = await f.request(input);
+          if (input.path.includes("/workers/workers/" + name + "/versions/"))
+            delete r.result.bindings;
+          return r;
+        },
+      }),
+    );
     assert.equal(writes, 0);
   }
 });
