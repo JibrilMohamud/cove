@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - scripts/release/certify-exclusive-primary-d1.mjs
+      - scripts/release/account-r2-bucket-evidence.mjs
+      - scripts/release/account-r2-bucket-evidence.test.mjs
       - scripts/release/physical-d1-writer-read-transport.mjs
       - scripts/release/physical-d1-writer-read-transport.test.mjs
       - scripts/release/user-token-evidence.test.mjs
@@ -40,7 +42,7 @@ jobs:
           node-version: "22"
       - run: node --check scripts/release/certify-exclusive-primary-d1.mjs
       - run: node scripts/release/certify-exclusive-primary-d1.mjs --self-test
-      - run: node --test scripts/release/physical-d1-writer-read-transport.test.mjs scripts/release/exclusive-primary-d1-workflow-lock.test.mjs scripts/release/user-token-evidence.test.mjs scripts/release/active-writer-bindings.test.mjs scripts/release/single-principal-coverage.test.mjs
+      - run: node --test scripts/release/physical-d1-writer-read-transport.test.mjs scripts/release/exclusive-primary-d1-workflow-lock.test.mjs scripts/release/user-token-evidence.test.mjs scripts/release/active-writer-bindings.test.mjs scripts/release/single-principal-coverage.test.mjs scripts/release/account-r2-bucket-evidence.test.mjs
   live-physical-audit:
     if: >-
       github.repository == 'JibrilMohamud/cove' &&

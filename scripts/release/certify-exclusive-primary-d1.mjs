@@ -11,6 +11,7 @@
  */
 import assert from "node:assert/strict";
 import {pathToFileURL} from "node:url";
+import {inspectAccountBucketWriteEvidence,isBucketWriteCandidate,verifiedAccountBucketGroup} from "./account-r2-bucket-evidence.mjs";
 import {createPhysicalWriterReadTransport} from "./physical-d1-writer-read-transport.mjs";
 import {inspectActiveWriterBindings} from "./active-writer-bindings.mjs";
 import {inspectSinglePrincipalCoverage} from "./single-principal-coverage.mjs";
@@ -298,11 +299,12 @@ async function proveUnreviewedUserGroupsReadOnly(get,userToken,userTokens,cacheP
     return "read_group_alias_identifier_mismatch_unrecognized";
   return other.length?proveAdditionalUserReadAliases(get,userToken,other):null;
 }
-function tokenHasUnreviewedPermissions(token){
+function tokenHasUnreviewedPermissions(token,accountBucketEvidence){
   return Array.isArray(token?.policies)&&token.policies.some(p=>
     Array.isArray(p?.permission_groups)&&p.permission_groups.some(group=>
-      !PRIVILEGED_GROUPS.has(group?.name)&&
-      !READ_ONLY_GROUP.test(group?.name||"")));
+      isBucketWriteCandidate(group)
+        ? !verifiedAccountBucketGroup(accountBucketEvidence,p,group)
+        : !PRIVILEGED_GROUPS.has(group?.name)&&!READ_ONLY_GROUP.test(group?.name||"")));
 }
 function completeTokenInventory(tokens){
   if(!Array.isArray(tokens))return false;
@@ -363,7 +365,7 @@ export async function inspectUserTokenEvidence(get,userToken){
 }
 
 export function evaluatePhysicalWriterInventory({
-  workers,tokens,userTokensVerified,userPrincipalCoverageVerified=false
+  workers,tokens,userTokensVerified,userPrincipalCoverageVerified=false,accountBucketEvidence
 }){
   const problems=[];
   if(!Array.isArray(workers)||!workers.length)
@@ -399,7 +401,7 @@ export function evaluatePhysicalWriterInventory({
   // Provider permission names are extensible. Treat every active non-Read,
   // non-allowlisted group as unproven, not as positive read-only evidence.
   const unreviewed=(tokens||[]).filter(t=>t?.status==="active"&&
-    tokenHasUnreviewedPermissions(t));
+    tokenHasUnreviewedPermissions(t,accountBucketEvidence));
   if(unreviewed.length)problems.push("active_account_token_permission_unreviewed");
   if(userTokensVerified!==true)problems.push("user_token_inventory_unverified");
   // /user/tokens can attest only its issuing user. An account-wide
@@ -602,17 +604,20 @@ async function main(){
     throw Error("Worker inventory modified during protected read");
   const accountTokens=completeTokenPage(
     await transport.get(root+"/tokens",accountToken));
+  const accountBucketEvidence=await inspectAccountBucketWriteEvidence(transport.get,accountToken,accountTokens);
   // User-scoped API token inventory is an independent credential and source.
   // 403 or missing permissions block certification; never convert to zero.
   const userEvidence=await inspectUserTokenEvidence(transport.get,userToken);
   const principalEvidence=await inspectSinglePrincipalCoverage(transport.get,accountToken,userToken);
   const report=evaluatePhysicalWriterInventory({
     workers,tokens:accountTokens,userTokensVerified:userEvidence.verified,
-    userPrincipalCoverageVerified:principalEvidence.verified,
+    userPrincipalCoverageVerified:principalEvidence.verified,accountBucketEvidence,
   });
   console.log(JSON.stringify({
     ...report,
     bindingEvidenceSource:"active-immutable-versions",
+    verifiedAccountBucketWritePolicies:accountBucketEvidence.verifiedPolicyCount,
+    accountBucketMutationsAreReadOnly:false,
     activeVersionCount:workers.reduce((sum,worker)=>sum+worker.activeVersionCount,0),
     userTokenEvidenceReason:userEvidence.reason,
     userTokenEvidenceDetail:userEvidence.detail||null,
