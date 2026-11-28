@@ -1,6 +1,7 @@
 // Immutable-SHA stage preview. Dedicated isolated full-catalog D1 only.
 // This source-level preview is NOT legal-owner-generation or release certification.
 import assert from "node:assert/strict";
+import { detachedCatalog } from "../staging/catalog-isolation-profile.mjs";
 import fs from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -9,7 +10,7 @@ import { verifyGeoEdgeIngress } from "../staging/verify-geo-edge-ingress.mjs";
 import {
   target as reviewedSnapshotId,
   targetName as reviewedSnapshotName,
-} from "../staging/real-catalog-copy-plan.mjs";
+} from "../staging/detached-real-catalog-copy-plan.mjs";
 import {
   requireIsolatedCatalogSnapshotTarget,
   requireNoPrimaryD1PreviewBinding,
@@ -23,7 +24,9 @@ import {
   observeBrowserFailures,
 } from "./visual-cover-fixtures.mjs";
 
-const account = "d26430caa63ec55f6612e32f36aca5e9";
+const account = detachedCatalog.account;
+assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
+assert.equal(process.env.COVE_DETACHED_CATALOG_ACCEPTANCE, "1");
 // Fail before touching remote Worker, R2 or KV APIs if a dedicated snapshot
 // has not been created and independently approved. No default production ID.
 const { id: dbId, name: isolatedDbName } = requireIsolatedCatalogSnapshotTarget(
@@ -39,11 +42,12 @@ assert.ok(token && token.length > 16, "Isolated hosted acceptance requires Cloud
 assert.match(process.env.GITHUB_RUN_ID || "", /^\d+$/);
 const namePrefix = "cove-strangler-real-preview-" + process.env.GITHUB_RUN_ID;
 let name = namePrefix + "-1";
-let origin = `https://${name}.cove-jibrilmohamud.workers.dev`;
+let origin = `https://${name}.${detachedCatalog.subdomain}.workers.dev`;
 const createdWorkers = [];
 const configPath = "wrangler.strangler-real-preview-run.jsonc";
 const config = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8"));
 assert.equal(config.d1_databases[0].database_id, "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3");
+config.account_id = account;
 config.d1_databases[0].database_id = dbId;
 config.d1_databases[0].database_name = isolatedDbName;
 config.vars.COVE_STRANGLER_MODE = "isolated-real-catalog";
@@ -94,7 +98,7 @@ if (v2) {
     { binding: "PRESENTATION", bucket_name: "cove-strangler-private-presentation-stage" },
   ];
   // Isolated experiment only; no customer gateway has this binding/flag.
-  config.kv_namespaces = [{ binding: "PRESENTATION_KV", id: "8245d5f2116a445d9571405b41b7c8c3" }];
+  config.kv_namespaces = [{ binding: "PRESENTATION_KV", id: detachedCatalog.namespace }];
   config.vars.COVE_PRESENTATION_KV_ACCELERATE = "1";
 }
 config.vars.COVE_SSR_DIAGNOSTICS = "1";
@@ -237,7 +241,7 @@ async function deployFresh(round) {
   // A unique Worker identity prevents stale encrypted secrets from previous
   // deployments in remote POPs contaminating an independent cold observation.
   name = namePrefix + "-" + round;
-  origin = `https://${name}.cove-jibrilmohamud.workers.dev`;
+  origin = `https://${name}.${detachedCatalog.subdomain}.workers.dev`;
   createdWorkers.push(name);
   config.name = name;
   config.vars.FORE_PUBLIC_URL = origin;
@@ -458,7 +462,7 @@ try {
       sourceName: isolatedDbName,
       prefix: config.vars.COVE_PRESENTATION_PREFIX,
       directory: "artifacts/strangler-acceptance",
-      kvNamespaceId: "8245d5f2116a445d9571405b41b7c8c3",
+      kvNamespaceId: detachedCatalog.namespace,
     });
   }
   // Each cold round uses a brand-new script name and credential, never a warm retry.

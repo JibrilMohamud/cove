@@ -28,3 +28,12 @@ test("detached resources have new exact identifiers, no production primary",()=>
   assert.ok(!ids.includes("4bd657ac-8789-403e-a28c-93aba8d0a989"));
   assert.notEqual(m.kv[0].oldId,m.kv[0].newId);
 });
+test("superseded production-account catalog importer cannot receive new dispatches or credentials",()=>{
+  const old=readFileSync(".github/workflows/provision-real-catalog-snapshot.yml","utf8");
+  assert.doesNotMatch(old,/workflow_dispatch:|workflow_call:|secrets\s*[.[]|populate-isolated-snapshot:/);
+  assert.ok(old.includes("node --test scripts/staging/real-catalog-copy.test.mjs"));
+  const replacement=readFileSync(".github/workflows/provision-detached-real-catalog-snapshot.yml","utf8");
+  for(const gate of ["workflow_dispatch:","inputs.reviewed_main_sha == github.sha","inputs.confirm_isolated_catalog_copy == true","secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN","Remove isolated importer even if interrupted"])
+    assert.ok(replacement.includes(gate),"Missing detached replacement gate: "+gate);
+  assert.doesNotMatch(replacement,/secrets\.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN/);
+});

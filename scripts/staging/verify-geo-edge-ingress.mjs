@@ -62,7 +62,7 @@ export async function verifyGeoEdgeIngress(origin, expectedSha, fetcher = fetch)
   assert.equal(url.protocol, "https:");
   assert.match(
     url.hostname,
-    /^cove-strangler-real-preview-\d+-\d+\.cove-jibrilmohamud\.workers\.dev$/,
+    /^cove-strangler-real-preview-\d+-\d+\.(?:cove-jibrilmohamud|cove-qa-reads)\.workers\.dev$/,
   );
   assert.match(expectedSha, /^[a-f0-9]{40}$/);
   const create = await fetcher(service, {

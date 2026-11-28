@@ -6,7 +6,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {transferDigest} from "./detached-real-catalog-copy-receipt.mjs";
 import {createProviderBudget} from "./real-catalog-copy-budget.mjs";
 import {reconcilePage} from "./real-catalog-copy-resume.mjs";
-import {account,sourceAccount,source,target,targetName,maxBytes,pageLimit,plan,initialTables,mustBeEmpty,forbiddenSourceRows,readSql,validateRows} from "./detached-real-catalog-copy-plan.mjs";
+import {account,sourceAccount,source,target,targetName,maxBytes,pageLimit,plan,initialTables,mustBeEmpty,forbiddenSourceRows,readSql,validateRows,generatedSearchOutboxPredicate} from "./detached-real-catalog-copy-plan.mjs";
 const env=process.env;
 assert.equal(env.GITHUB_REPOSITORY,"JibrilMohamud/cove");
 assert.equal(env.GITHUB_REF,"refs/heads/main");
@@ -138,7 +138,8 @@ assert.equal(await scalar(source,"SELECT count(*) n FROM asset_versions WHERE so
 assert.equal(await scalar(source,"SELECT count(*) n FROM asset_versions WHERE source_url LIKE '%?%'"),0);
 for(const t of forbiddenSourceRows)assert.equal(await scalar(source,'SELECT count(*) n FROM "'+t+'"'),0,"New private or contractual source rows require review: "+t);
 for(const t of initialTables)assert.equal(await scalar(target,'SELECT count(*) n FROM "'+t+'"'),await scalar(source,'SELECT count(*) n FROM "'+t+'"'),"Reference count changed: "+t);
-for(const t of mustBeEmpty)assert.equal(await scalar(target,'SELECT count(*) n FROM "'+t+'"'),0,"Private target table populated: "+t);
+for(const t of mustBeEmpty.filter(t=>t!=="search_index_outbox"))assert.equal(await scalar(target,'SELECT count(*) n FROM "'+t+'"'),0,"Private target table populated: "+t);
+assert.equal(await scalar(target,"SELECT count(*) n FROM search_index_outbox WHERE NOT ("+generatedSearchOutboxPredicate+")"),0,"Unexpected preexisting search queue work");
 try{
   await cleanup();
   const metadata={main_module:"detached-real-catalog-copy.worker.mjs",compatibility_date:"2026-10-25",observability:{enabled:false},bindings:[{type:"d1",name:"SNAPSHOT",id:target},{type:"plain_text",name:"TARGET",text:target},{type:"plain_text",name:"RUN",text:run},{type:"plain_text",name:"EXPIRES",text:String(Date.now()+145*60_000)},{type:"secret_text",name:"GATE",text:gate}]};
@@ -178,6 +179,11 @@ try{
   assert.equal(fts,active);
   const ftsEn=await scalar(target,"SELECT count(*) n FROM catalog_search_fts_en");
   assert.equal(ftsEn,await scalar(target,"SELECT count(*) n FROM catalog_search_documents d JOIN products p ON p.id=d.product_id JOIN editions e ON e.id=p.edition_id WHERE d.suppressed=0 AND lower(e.language)='en'"));
+  // Full catalog hashes and both native FTS indexes have passed. Clear only
+  // the import-triggered queue in this fixed detached D1, then retain every
+  // original empty-private-table assertion before the receipt can be sealed.
+  const cleared=await call({operation:"clear-generated-search-outbox"});
+  assert.equal(cleared.status,204,"Generated isolated search queue cleanup refused");assert.ok(marked(cleared));
   for(const t of mustBeEmpty)assert.equal(await scalar(target,'SELECT count(*) n FROM "'+t+'"'),0);
   for(const sql of ["SELECT count(*) n FROM products p LEFT JOIN editions e ON e.id=p.edition_id WHERE e.id IS NULL","SELECT count(*) n FROM editions e LEFT JOIN works w ON w.id=e.work_id WHERE w.id IS NULL","SELECT count(*) n FROM rights_grants g LEFT JOIN editions e ON e.id=g.edition_id WHERE e.id IS NULL","SELECT count(*) n FROM edition_taxonomy_nodes n LEFT JOIN editions e ON e.id=n.edition_id LEFT JOIN storefront_taxonomy_nodes t ON t.id=n.taxonomy_node_id WHERE e.id IS NULL OR t.id IS NULL"])assert.equal(await scalar(target,sql),0);
   evidence.counts=final;evidence.fts={all:fts,english:ftsEn};evidence.rightsStatuses=await statuses(target);evidence.privateTablesEmpty=true;

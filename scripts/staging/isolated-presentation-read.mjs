@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { catalogIsolationProfile } from "./catalog-isolation-profile.mjs";
 import {
   checkedQaOwnerReadSql,
   checkedQaOwnerReadParams,
@@ -18,7 +19,7 @@ export function createIsolatedPresentationReader({
 }) {
   const target = requireIsolatedCatalogSnapshotTarget(source, sourceName);
   assert.ok(typeof readToken === "string" && readToken.length >= 20);
-  const endpoint = `https://api.cloudflare.com/client/v4/accounts/d26430caa63ec55f6612e32f36aca5e9/d1/database/${target.id}/query`;
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${catalogIsolationProfile(target.id).account}/d1/database/${target.id}/query`;
   let requests = 0;
   async function query(sql, params) {
     checkedQaOwnerReadSql(sql);
