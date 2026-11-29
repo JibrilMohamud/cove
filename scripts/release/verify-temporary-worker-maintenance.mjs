@@ -26,6 +26,9 @@ export const accountKey="com.cloudflare.api.account."+account;
 const workerKey=id=>"com.cloudflare.edge.worker.script."+id;
 const idPattern=/^[a-f0-9]{32}$/;
 const MAX_LIFETIME_MS=2*60*60*1000;
+// Temporary performance-certification exception: only the exact native SSR
+// staging Worker, never any production or other staging maintenance profile.
+const NATIVE_SSR_STAGE_MAX_LIFETIME_MS=7*24*60*60*1000;
 const MIN_REMAINING_MS=40*60*1000;
 class MaintenanceExpiryError extends Error {
   constructor(code){super(code);this.name="MaintenanceExpiryError";}
@@ -44,7 +47,9 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   if(!Number.isFinite(expiry)||!Number.isFinite(Date.parse(verified.expires_on||"")))throw new MaintenanceExpiryError("maintenance_expiry_missing");
   if(Date.parse(verified.expires_on||"")!==expiry)throw new MaintenanceExpiryError("maintenance_expiry_mismatch");
   if(expiry-now<minimum)throw new MaintenanceExpiryError("maintenance_expiry_insufficient_remaining");
-  if(expiry-now>MAX_LIFETIME_MS)throw new MaintenanceExpiryError("maintenance_expiry_exceeds_two_hours");
+  const nativeStage=profile==="native-ssr-stage";
+  const maximum=nativeStage?NATIVE_SSR_STAGE_MAX_LIFETIME_MS:MAX_LIFETIME_MS;
+  if(expiry-now>maximum)throw new MaintenanceExpiryError(nativeStage?"maintenance_expiry_exceeds_seven_days":"maintenance_expiry_exceeds_two_hours");
   // A provider token can carry multiple policies; no companion grant, deny
   // exception, account-wide selector or additional Worker is accepted.
   assert.equal(details.policies?.length,1);

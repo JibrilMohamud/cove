@@ -54,10 +54,32 @@ test("native SSR expiry admission has explicit safe diagnostics and exact bounda
   for(const [a,b,code] of [
     [at(20),at(20),"maintenance_expiry_insufficient_remaining"],
     [at(39),at(39),"maintenance_expiry_insufficient_remaining"],
-    [at(121),at(121),"maintenance_expiry_exceeds_two_hours"],
+    [at(7*24*60+1),at(7*24*60+1),"maintenance_expiry_exceeds_seven_days"],
     [undefined,undefined,"maintenance_expiry_missing"],
     [at(90),at(91),"maintenance_expiry_mismatch"]
   ])assert.throws(()=>check(a,b),error=>maintenanceFailureCode(error)===code);
-  for(const minutes of [40,90,120])assert.equal(check(at(minutes),at(minutes)).temporary,true);
+  for(const minutes of [40,90,120,121,24*60,7*24*60])assert.equal(check(at(minutes),at(minutes)).temporary,true);
   assert.equal(maintenanceFailureCode(new Error("provider secret details")),"maintenance_authority_unverified");
+});
+
+test("seven-day exception is exclusive to exact native SSR staging scope",()=>{
+  const check=(profile,minutes,mutate)=>{
+    const expires_on=new Date(now+minutes*60*1000).toISOString();
+    const details={...make(profile),expires_on};
+    mutate?.(details);
+    return checkMaintenancePolicy({...verified,expires_on},details,profile,now);
+  };
+  for(const profile of Object.keys(profiles).filter(x=>x!=="native-ssr-stage")){
+    assert.equal(check(profile,120).temporary,true,profile);
+    for(const minutes of [121,24*60,7*24*60])assert.throws(()=>check(profile,minutes),error=>maintenanceFailureCode(error)==="maintenance_expiry_exceeds_two_hours",profile);
+  }
+  assert.equal(check("native-ssr-stage",7*24*60).workerCount,1);
+  for(const mutate of [
+    x=>x.policies[0].resources[accountKey]="*",
+    x=>x.policies[0].resources[accountKey]["com.cloudflare.edge.worker.script."+profiles.owner[0]]="*",
+    x=>x.policies[0].permission_groups.push({id:"d1"}),
+    x=>x.policies.push(structuredClone(x.policies[0])),
+    x=>x.status="disabled",
+  ])assert.throws(()=>check("native-ssr-stage",7*24*60,mutate));
+  assert.throws(()=>checkMaintenancePolicy({...verified,expires_on:new Date(now+90*60*1000).toISOString()},make("native-ssr-stage"),"owner",now));
 });
