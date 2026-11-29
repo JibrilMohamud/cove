@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { releaseDeployment as manifest } from "./release-deployment.mjs";
+import { CRONS, assertSafePair } from "./production-owner-cutover.mjs";
+import { readActiveWorkerVersions } from "../read-active-worker-versions.mjs";
+
+export function assessProductionReadiness(value, minimumProducts = 82247, now = Date.now()) {
+  const problems = [];
+  if (
+    value?.schema !== "cove.production-release-readiness.v1" ||
+    !Number.isSafeInteger(value?.observedAtMs) ||
+    value.observedAtMs > now + 5000 ||
+    now - value.observedAtMs > 60000
+  )
+    problems.push("fresh_owner_readiness_unavailable");
+  if (value?.ownerEnabled !== true || value?.physicalOwnerEnrolled !== true)
+    problems.push("production_owner_not_enrolled");
+  if (
+    !Number.isSafeInteger(value?.classifiedProducts) ||
+    value.classifiedProducts < minimumProducts
+  )
+    problems.push("catalog_classification_incomplete");
+  if (value?.positiveAuthorityReady !== true || !(value?.independentlyAuthorizedScopes > 0))
+    problems.push("no_current_independent_positive_legal_authority");
+  if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");
+  if (value?.commerce?.liveConfigured !== true)
+    problems.push("stripe_live_configuration_incomplete");
+  if (value?.commerce?.liveWitness?.verified !== true)
+    problems.push(
+      value?.commerce?.liveWitness?.reason || "live_fulfillment_refund_revocation_unverified",
+    );
+  return { passed: problems.length === 0, problems, readiness: value };
+}
+
+export async function verifyFinalProduction(env = process.env, send = fetch) {
+  const token = env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
+  assert.ok(token?.length >= 20, "Missing read-only Worker metadata credential");
+  const get = async (path) => {
+    const r = await send("https://api.cloudflare.com/client/v4" + path, {
+      headers: { authorization: "Bearer " + token },
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) throw Error("Production metadata GET HTTP " + r.status);
+    const x = await r.json();
+    assert.equal(x.success, true);
+    return x.result;
+  };
+  assert.equal(
+    manifest.cutoverVerified,
+    true,
+    "Reviewed production cutover manifest is incomplete",
+  );
+  assert.equal(manifest.gateway.primaryBound, false, "Manifest still describes a competing writer");
+  const inventoryToken = env.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN;
+  assert.ok(
+    inventoryToken?.length >= 20 && inventoryToken !== token,
+    "Independent account token inventory read credential required",
+  );
+  const tokens = [];
+  let total;
+  for (let page = 1; page <= 20; page++) {
+    const r = await send(
+      "https://api.cloudflare.com/client/v4/accounts/" +
+        manifest.accountId +
+        "/tokens?per_page=50&page=" +
+        page,
+      {
+        headers: { authorization: "Bearer " + inventoryToken },
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      },
+    );
+    assert.equal(r.status, 200, "Account token retirement inventory unavailable");
+    const body = await r.json();
+    assert.equal(body.success, true);
+    assert.ok(Array.isArray(body.result));
+    tokens.push(...body.result);
+    total = body.result_info?.total_count;
+    assert.ok(Number.isSafeInteger(total));
+    if (tokens.length >= total) break;
+  }
+  assert.equal(tokens.length, total, "Account token retirement inventory incomplete");
+  assert.ok(
+    manifest.retiredCredentials.every(
+      (name) => !tokens.some((t) => t.name === name && t.status === "active"),
+    ),
+    "A retired credential is still active at Cloudflare",
+  );
+  const root = "/accounts/" + manifest.accountId + "/workers/scripts/";
+  const observed = {};
+  for (const role of ["owner", "gateway", "readOnly"]) {
+    const expected = manifest[role],
+      base = root + expected.script;
+    const versions = await readActiveWorkerVersions(get, base);
+    assert.equal(versions.length, 1, "Split production deployment: " + role);
+    assert.equal(
+      versions[0].versionId,
+      expected.version,
+      "Production manifest version drift: " + role,
+    );
+    observed[role] = versions[0];
+  }
+  assertSafePair(observed.owner, observed.gateway);
+  const schedules = await Promise.all(
+    ["owner", "gateway"].map((role) => get(root + manifest[role].script + "/schedules")),
+  );
+  assert.deepEqual(schedules[1].schedules, [], "Legacy backend schedules remain active");
+  assert.ok(
+    CRONS.every((cron) => schedules[0].schedules.some((x) => x.cron === cron)),
+    "A production schedule was not transferred",
+  );
+  assert.ok(
+    manifest.rollback?.providerVerified === true,
+    "Protected production rollback not verified",
+  );
+  // Metadata endpoints report exact immutable serving versions, never merely
+  // the newest uploaded settings. Recheck allocation after all reads.
+  for (const role of ["owner", "gateway", "readOnly"]) {
+    const d = await get(root + manifest[role].script + "/deployments");
+    assert.deepEqual(
+      d.deployments[0].versions.map((v) => ({
+        version_id: v.version_id,
+        percentage: v.percentage,
+      })),
+      [{ version_id: manifest[role].version, percentage: 100 }],
+    );
+  }
+  assert.ok(
+    /^https:\/\/cove-production-owner-verifier\.[a-z0-9-]+\.workers\.dev\/readiness$/.test(
+      manifest.readinessUrl || "",
+    ),
+    "Unreviewed production readiness URL",
+  );
+  const r = await send(manifest.readinessUrl, {
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
+  });
+  assert.equal(r.status, 200, "Production owner readiness unavailable");
+  return {
+    deploymentVerified: true,
+    manifest,
+    assessment: assessProductionReadiness(await r.json(), manifest.minimumCatalogProducts),
+  };
+}

@@ -32,7 +32,7 @@ on:
         description: "Exactly approved immutable serving persistence Worker version."
         type: string
         required: true
-        default: "401f2af2-6e69-4611-8110-1d127af6eecf"
+        default: ""
 
 permissions:
   contents: read
@@ -61,8 +61,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       inputs.confirm_readonly_graphql_only == true &&
-      inputs.reviewed_main_sha == github.sha &&
-      inputs.expected_backend_version == '401f2af2-6e69-4611-8110-1d127af6eecf'
+      inputs.reviewed_main_sha == github.sha
     environment: cove-production-release-audit
     concurrency:
       group: cove-exclusive-protected-backend-incident-readonly

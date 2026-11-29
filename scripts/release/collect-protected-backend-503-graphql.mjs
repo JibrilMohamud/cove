@@ -1,3 +1,4 @@
+import { releaseDeployment } from "./release-deployment.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -308,7 +309,7 @@ async function collect() {
     process.env.COVE_GRAPHQL_WINDOW_FROM,
     process.env.COVE_GRAPHQL_WINDOW_TO,
   );
-  const expected = process.env.COVE_EXPECTED_BACKEND_VERSION;
+  const expected = process.env.COVE_EXPECTED_BACKEND_VERSION || releaseDeployment.gateway.version;
   const metadataToken = process.env.CF_WORKERS_METADATA_READ_TOKEN;
   const analyticsToken = process.env.CF_ANALYTICS_READ_TOKEN;
   if (!metadataToken || !analyticsToken)

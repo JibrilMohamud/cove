@@ -88,6 +88,10 @@ jobs:
 
       - run: npm ci
 
+      - name: Reject legacy direct-writer deployment after consolidated cutover
+        run: |
+          node --input-type=module -e 'import {releaseDeployment} from "./scripts/release/release-deployment.mjs"; if(releaseDeployment.cutoverVerified) throw Error("Legacy primary-bound backend deployment is retired; use the consolidated owner deployment manifest and D1-unbound gateway.");'
+
       - name: Validate deployment inputs
         shell: bash
         env:

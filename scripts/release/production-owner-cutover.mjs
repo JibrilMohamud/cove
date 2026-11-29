@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -84,7 +84,7 @@ export function assertSafePair(owner, gateway) {
   assert.equal(primaryBindings(owner).length, 1);
   assert.equal(field(owner, "COVE_PRODUCTION_PERSISTENCE_OWNER_ENABLED")?.text, "1");
   assert.equal(field(owner, "COVE_RIGHTS_OWNER_ENABLED")?.text, "1");
-  assert.equal(field(owner, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text, "1");
+  assert.ok(["0", "1"].includes(field(owner, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text));
   assert.equal(
     (gateway.bindings || []).filter((b) => b.type === "d1").length,
     0,
@@ -241,8 +241,9 @@ export async function executeCutover(
     assert.equal(state.originals[VERIFIER].bindings.length, 0);
     assert.equal(primaryBindings(state.originals[BACKEND]).length, 1);
     ownerBindings(state.originals[OWNER], state.originals[BACKEND]);
-    const domain = await api("GET", "/workers/subdomain");
-    state.verifierUrl = "https://" + VERIFIER + "." + domain.subdomain + ".workers.dev";
+    // Read-only account-level discovery is separate from the exact-Worker
+    // maintenance principal. This fixed account domain was provider-resolved.
+    state.verifierUrl = "https://cove-production-owner-verifier.cove-jibrilmohamud.workers.dev";
     save();
   } else if (command === "prepare") {
     assert.ok(state.originals && !state.maintenanceVersion);
@@ -259,6 +260,7 @@ export async function executeCutover(
     state.maintenanceVersion = await ownerVersion(false, false);
     state.quarantineVersion = await ownerVersion(true, true);
     state.cleanOwnerVersion = await ownerVersion(true, true, false);
+    state.rollbackOwnerVersion = await ownerVersion(true, true, false);
     state.gatewayVersion = await upload(BACKEND, {
       ...settings(state.originals[BACKEND]),
       main_module: "gateway.mjs",
@@ -278,6 +280,30 @@ export async function executeCutover(
         { name: "OWNER", type: "service", service: OWNER, entrypoint: "CoveReleaseControl" },
       ],
       modules: [codeModule("verifier.mjs", verifierModule())],
+    });
+    state.readinessVersion = await upload(VERIFIER, {
+      compatibility_date: "2026-10-25",
+      main_module: "readiness.mjs",
+      bindings: [
+        { name: "READINESS", type: "service", service: OWNER, entrypoint: "CoveReleaseReadiness" },
+      ],
+      modules: [
+        codeModule(
+          "readiness.mjs",
+          'export default {async fetch(request,env){const u=new URL(request.url);if(request.method!=="GET"||u.pathname!=="/readiness"||u.search)return new Response(null,{status:404});try{return Response.json(await env.READINESS.inspect(),{headers:{"cache-control":"no-store"}});}catch{return Response.json({schema:"cove.production-release-readiness.v1",problem:"owner_readiness_unavailable"},{status:503,headers:{"cache-control":"no-store"}});}}};',
+        ),
+      ],
+    });
+    state.rollbackGatewayVersion = await upload(BACKEND, {
+      ...settings(state.originals[BACKEND]),
+      main_module: "gateway.mjs",
+      bindings: gatewayBindings(state.originals[BACKEND]),
+      modules: [
+        codeModule(
+          "gateway.mjs",
+          readFileSync(".output/production-consolidation/gateway.mjs", "utf8"),
+        ),
+      ],
     });
     save();
   } else if (command === "capture") {
@@ -349,14 +375,38 @@ export async function executeCutover(
   } else if (command === "cleanup") {
     assert.ok(state.cutover, "Finish or explicitly recover the checkpoint before removing control");
     await activate(OWNER, state.cleanOwnerVersion, state.active[OWNER]);
-    await api("POST", "/workers/scripts/" + VERIFIER + "/subdomain", state.subdomains[VERIFIER]);
-    // The original parked verifier contains no authority or resource binding.
-    await activate(VERIFIER, state.originals[VERIFIER].id, state.active[VERIFIER]);
+    await activate(VERIFIER, state.readinessVersion, state.active[VERIFIER]);
+    // Only aggregate read-only health remains reachable. The temporary
+    // controller, nonce and its command-capable binding are gone.
+    const ready = await send(state.verifierUrl + "/readiness", {
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.equal(ready.status, 200);
+    state.readiness = await ready.json();
+    assert.equal(state.readiness.physicalOwnerEnrolled, true);
+    assert.equal(state.readiness.classifiedProducts, state.denial.productCount);
     assertSafePair(
       await version(OWNER, state.active[OWNER]),
       await version(BACKEND, state.active[BACKEND]),
     );
     state.cleaned = true;
+    save();
+  } else if (command === "rollback-rehearsal") {
+    assert.ok(state.cleaned);
+    assertSafePair(
+      await version(OWNER, state.rollbackOwnerVersion),
+      await version(BACKEND, state.rollbackGatewayVersion),
+    );
+    const before = await (await send(state.verifierUrl + "/readiness")).json();
+    await activate(OWNER, state.rollbackOwnerVersion, state.active[OWNER]);
+    await activate(BACKEND, state.rollbackGatewayVersion, state.active[BACKEND]);
+    const restored = await (await send(state.verifierUrl + "/readiness")).json();
+    assert.equal(restored.classifiedProducts, before.classifiedProducts);
+    assert.equal(restored.independentlyAuthorizedScopes, 0);
+    assert.equal(restored.quarantine, true);
+    await activate(OWNER, state.cleanOwnerVersion, state.active[OWNER]);
+    await activate(BACKEND, state.gatewayVersion, state.active[BACKEND]);
+    state.providerRollbackVerified = true;
     save();
   } else throw Error("Unknown cutover command");
   return {

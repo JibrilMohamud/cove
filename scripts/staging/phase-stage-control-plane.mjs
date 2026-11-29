@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { releaseDeployment } from "../release/release-deployment.mjs";
 import { verifyMaintenance } from "../release/verify-temporary-worker-maintenance.mjs";
 
 const ACCOUNT = "d26430caa63ec55f6612e32f36aca5e9";
-const PRODUCTION_PERSISTENCE_VERSION = "401f2af2-6e69-4611-8110-1d127af6eecf";
-const PRIVATE_READ_VERSION = "f252025f-04c4-4e71-a9e9-134ee3f4c6c3";
-const PRODUCTION_LEGAL_OWNER_VERSION = "3463ff93-f077-40bf-a4d5-fb7bfc143cd5";
+const PRODUCTION_PERSISTENCE_VERSION = releaseDeployment.gateway.version;
+const PRIVATE_READ_VERSION = releaseDeployment.readOnly.version;
+const PRODUCTION_LEGAL_OWNER_VERSION = releaseDeployment.owner.version;
 const D1_READ = "192192df92ee43ac90f2aeeffce67e35";
 const STAGE_READER = "cove-canonical-phase-readonly-staging";
 const STAGE_SSR = "cove-storefront-phase-staging";
@@ -149,7 +150,7 @@ async function pinnedProduction(metadata) {
   assertPinnedDeployment(privateRead, PRIVATE_READ_VERSION);
   assert.equal(
     owner?.bindings?.find((binding) => binding.name === "COVE_RIGHTS_OWNER_ENABLED")?.text,
-    "0",
+    releaseDeployment.owner.enabled ? "1" : "0",
     "Production legal owner changed",
   );
 }

@@ -4,12 +4,13 @@
  * independently verify A again. Never name or POST to production.
  */
 import assert from "node:assert/strict";
+import {releaseDeployment} from "../release/release-deployment.mjs";
 import {readFileSync,writeFileSync} from "node:fs";
 const ACCOUNT="f51e8ccbc394e2d6016ff8c2c303d54b";
 const PRODUCTION_ACCOUNT="d26430caa63ec55f6612e32f36aca5e9";
 const PRODUCTION="cove-persistence-backend";
-const PINNED_PROD_VERSION="401f2af2-6e69-4611-8110-1d127af6eecf";
-const PREVIOUS_PROD_VERSION="3f5fdeed-4f11-411a-8d4e-e86816f865bc";
+const PINNED_PROD_VERSION=releaseDeployment.gateway.version;
+const PREVIOUS_PROD_VERSION=releaseDeployment.rollback?.gatewayVersion;
 const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
 assert.match(run||"",/^[0-9]{8,15}$/);
 assert.match(attempt||"",/^[1-9][0-9]{0,2}$/);
@@ -110,11 +111,13 @@ if(phase==="capture-a"){
   // and retain the same binding types/names and runtime compatibility as
   // the pinned production version. This does NOT establish D1 schema or
   // payment-state rollback compatibility.
+  assert.match(PREVIOUS_PROD_VERSION||"",/^[a-f0-9-]{36}$/,"No reviewed safe rollback pair in release deployment manifest");
   const versions=await Promise.all(
     [PINNED_PROD_VERSION,PREVIOUS_PROD_VERSION].map(id=>
       cloudflare("GET",PRODUCTION,"/versions/"+id)),
   );
-  assert.deepEqual(versions.map(x=>x.number),[451,450]);
+  assert.ok(versions.every(x=>typeof x.id==="string"),"Both exact immutable versions must exist");
+  assert.ok(versions.every(x=>!(x.resources?.bindings||[]).some(b=>b.type==="d1")),"Neither production rollback version may restore a direct D1 writer");
   const bindShape=v=>(v.resources?.bindings||[]).map(b=>b.type+":"+b.name).sort();
   assert.deepEqual(bindShape(versions[0]),bindShape(versions[1]),
     "Archived production rollback candidate has incompatible binding names/types");
