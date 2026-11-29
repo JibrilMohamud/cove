@@ -61,6 +61,12 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.ok(Object.values(resource).every(x=>x==="*"));
   return {profile,workerCount:expected.length,expiresOn:new Date(expiry).toISOString(),temporary:true};
 }
+export function verifyNativeSsrCampaignWindow(summary,now=Date.now()){
+  assert.equal(summary.profile,"native-ssr-stage");
+  if(Date.parse(summary.expiresOn||"")-now<90*60*1000)
+    throw new MaintenanceExpiryError("maintenance_campaign_requires_ninety_minutes");
+  return {...summary,campaignMinutes:90};
+}
 export async function verifyMaintenance(profile,env=process.env,send=fetch,now=Date.now()){
   assert.equal(env.GITHUB_REPOSITORY,"JibrilMohamud/cove");
   assert.equal(env.GITHUB_REF,"refs/heads/main");
@@ -85,6 +91,7 @@ export async function verifyMaintenance(profile,env=process.env,send=fetch,now=D
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   // Never print provider policy objects or bearer values, including on error.
-  try{console.log(JSON.stringify(await verifyMaintenance(process.argv[2])));}
+  try{const summary=await verifyMaintenance(process.argv[2]);
+    console.log(JSON.stringify(process.argv[3]==="--campaign"?verifyNativeSsrCampaignWindow(summary):summary));}
   catch(error){console.error("NO-GO: temporary exact-Worker maintenance authorization not verified ("+maintenanceFailureCode(error)+")");process.exitCode=1;}
 }

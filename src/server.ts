@@ -162,6 +162,11 @@ export default {
         headers.delete("authorization");
         request = new Request(request, { headers });
       }
+      if (runtimeEnv.COVE_NATIVE_THIN_FIRST_PAINT === "1") {
+        const { maybeNativeThinFirstPaint } = await import("./lib/native-thin-first-paint.server");
+        const thin = await maybeNativeThinFirstPaint(request, runtimeEnv);
+        if (thin) return stageNoStore(applySecurityHeaders(request, thin, foreEnv), staging);
+      }
       // Only the anonymous homepage may use the optional verified-Country
       // Cloudflare renderer. Account/session, checkout, API, reader, and
       // media traffic always retain the established Vercel/CORE route.

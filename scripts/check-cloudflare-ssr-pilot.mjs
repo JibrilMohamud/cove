@@ -70,9 +70,23 @@ for (const files of [eager, lean])
       /epubjs|jszip|xmldom|supabase/i,
       "Entry and anonymous bootstrap must not eagerly load reader or account dependencies",
     );
+const thinEntries = [...deployedGraph].filter((file) =>
+  path.basename(file).startsWith("native-thin-first-paint.server-"),
+);
+assert.equal(thinEntries.length, 1, "Must ship the framework-free first-paint adapter");
+const thin = closure(thinEntries[0]);
+const thinBytes = [...thin].reduce((sum, file) => sum + fs.statSync(file).size, 0);
+assert.ok(thinBytes < 256 * 1024, "Anonymous first paint must stay below 256 KiB uncompressed");
+for (const file of thin)
+  assert.doesNotMatch(
+    path.basename(file),
+    /react|tanstack|radix|supabase|epubjs|jszip|xmldom/i,
+    "Anonymous first paint cannot eagerly import application frameworks or business/reader dependencies",
+  );
 console.log(
   JSON.stringify({
     pilot: "build-only",
+    thinFirstPaintBytes: thinBytes,
     workerBytes: fs.statSync(workerFile).size,
     staticAssetsPresent: true,
     publicRoutesEnabled: false,

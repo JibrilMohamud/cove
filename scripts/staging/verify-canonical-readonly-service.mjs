@@ -63,6 +63,12 @@ async function verifyFirstPaintOwner() {
       (b) => b.name === "COVE_PRODUCTION_STOREFRONT_READ_ENABLED" && b.text === "1",
     ),
   );
+  assert.ok(
+    owner[0].bindings.some(
+      (b) => b.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT" && b.text === "fetch-v1",
+    ),
+    "Private fetch owner must be independently deployed before staging",
+  );
   const primary = owner[0].bindings.filter(
     (b) => b.type === "d1" && (b.id || b.database_id) === "4bd657ac-8789-403e-a28c-93aba8d0a989",
   );

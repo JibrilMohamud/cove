@@ -32,11 +32,23 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
       b.some((x) => x.name === "COVE_RIGHTS_OWNER_ENABLED" && x.text === "0"),
     "first_paint_original_owner_required",
   );
+  const installed = original.main_module === FIRST_PAINT_WRAPPER;
+  const existingRead = original.modules.find((x) => x.name === FIRST_PAINT_MODULE);
+  const existingFlag = b.find((x) => x.name === "COVE_PRODUCTION_STOREFRONT_READ_ENABLED");
+  const existingLimiter = b.find((x) => x.name === "COVE_STOREFRONT_READ_LIMITER");
   requireValue(
-    !b.some((x) =>
-      ["COVE_PRODUCTION_STOREFRONT_READ_ENABLED", "COVE_STOREFRONT_READ_LIMITER"].includes(x.name),
-    ) && !original.modules.some((x) => [FIRST_PAINT_MODULE, FIRST_PAINT_WRAPPER].includes(x.name)),
-    "first_paint_already_installed",
+    installed
+      ? existingRead &&
+          existingFlag?.text === "1" &&
+          existingLimiter?.type === "ratelimit" &&
+          existingLimiter.namespace_id === "991731904" &&
+          existingLimiter.simple?.limit === 180 &&
+          existingLimiter.simple?.period === 60
+      : !existingRead &&
+          !existingFlag &&
+          !existingLimiter &&
+          !original.modules.some((x) => x.name === FIRST_PAINT_WRAPPER),
+    "first_paint_installation_drift",
   );
   requireValue(
     typeof source === "string" &&
@@ -52,22 +64,37 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
     ),
   });
   const wrapper = `export * from ${JSON.stringify("./" + original.main_module)};\nexport {default} from ${JSON.stringify("./" + original.main_module)};\nexport {CoveStorefrontReadEntrypoint} from './${FIRST_PAINT_MODULE}';\n`;
+  const transport = b.find((x) => x.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT");
+  requireValue(!transport || transport.text === "fetch-v1", "first_paint_transport_drift");
   const result = {
     main_module: FIRST_PAINT_WRAPPER,
-    modules: [
-      ...original.modules,
-      code(FIRST_PAINT_MODULE, source),
-      code(FIRST_PAINT_WRAPPER, wrapper),
-    ],
+    modules: installed
+      ? original.modules.map((x) =>
+          x.name === FIRST_PAINT_MODULE ? code(FIRST_PAINT_MODULE, source) : x,
+        )
+      : [...original.modules, code(FIRST_PAINT_MODULE, source), code(FIRST_PAINT_WRAPPER, wrapper)],
     bindings: [
+      ...(transport
+        ? []
+        : [
+            {
+              name: "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT",
+              type: "plain_text",
+              text: "fetch-v1",
+            },
+          ]),
       ...b.map((x) => ({ name: x.name, type: "inherit", version_id: original.id })),
-      { name: "COVE_PRODUCTION_STOREFRONT_READ_ENABLED", type: "plain_text", text: "1" },
-      {
-        name: "COVE_STOREFRONT_READ_LIMITER",
-        type: "ratelimit",
-        namespace_id: "991731904",
-        simple: { limit: 180, period: 60 },
-      },
+      ...(installed
+        ? []
+        : [
+            { name: "COVE_PRODUCTION_STOREFRONT_READ_ENABLED", type: "plain_text", text: "1" },
+            {
+              name: "COVE_STOREFRONT_READ_LIMITER",
+              type: "ratelimit",
+              namespace_id: "991731904",
+              simple: { limit: 180, period: 60 },
+            },
+          ]),
     ],
     annotations: {
       "workers/message": `Typed first-paint read; existing owner runtime and bindings preserved; source ${reviewedSha}`,
