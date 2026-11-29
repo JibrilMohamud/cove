@@ -6,7 +6,9 @@ const source = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.j
 const producer = JSON.parse(
   fs.readFileSync("wrangler.storefront-candidate-producer.stage.jsonc", "utf8"),
 );
-const stageDb = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const stageDb = "ee57db5e-4e89-4c41-8b56-37d973473098";
+assert.equal(source.account_id, "f51e8ccbc394e2d6016ff8c2c303d54b");
+assert.equal(producer.account_id, source.account_id);
 assert.equal(source.d1_databases?.[0]?.database_id, stageDb);
 assert.equal(producer.d1_databases?.[0]?.database_id, stageDb);
 assert.equal(source.services?.[0]?.service, "cove-thin-core-staging");
@@ -25,7 +27,7 @@ ephemeral.main = "index.mjs";
 ephemeral.preview_urls = false;
 ephemeral.r2_buckets = [{ binding: "PRESENTATION", bucket_name: bucket }];
 ephemeral.vars.COVE_STRANGLER_READ_MODEL = "0";
-ephemeral.vars.FORE_PUBLIC_URL = "https://cove-strangler-m1-staging.cove-jibrilmohamud.workers.dev";
+ephemeral.vars.FORE_PUBLIC_URL = "https://cove-strangler-m1-staging.cove-qa-reads.workers.dev";
 // One CI runner shares a source IP. Lift the synthetic-only per-IP limiter
 // in this transient config so it measures capacity instead of abuse controls.
 // Canonical production limiter behavior remains separately covered by tests.

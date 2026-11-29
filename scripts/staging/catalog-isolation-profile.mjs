@@ -22,6 +22,12 @@ export function catalogIsolationProfile(snapshot) {
     : legacyCatalog;
 }
 export function stageStorageProfile(env) {
+  assert.ok([undefined, "0", "1"].includes(env.COVE_DETACHED_SYNTHETIC_ACCEPTANCE));
+  if (env.COVE_DETACHED_SYNTHETIC_ACCEPTANCE === "1") {
+    assert.equal(env.CLOUDFLARE_ACCOUNT_ID, detachedCatalog.account);
+    assert.notEqual(env.COVE_DETACHED_CATALOG_ACCEPTANCE, "1");
+    return detachedCatalog;
+  }
   assert.ok([undefined, "0", "1"].includes(env.COVE_DETACHED_CATALOG_ACCEPTANCE));
   if (env.COVE_DETACHED_CATALOG_ACCEPTANCE === "1") {
     assert.equal(env.CLOUDFLARE_ACCOUNT_ID, detachedCatalog.account);

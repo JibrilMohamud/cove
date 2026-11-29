@@ -13,7 +13,11 @@ function coordinates(mode, purpose = "publish") {
   assert.ok(["real", "synthetic"].includes(mode));
   assert.ok(["publish", "cleanup"].includes(purpose));
   const deploy = process.env.CLOUDFLARE_API_TOKEN || "";
-  const read = process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN || "";
+  const read =
+    (mode === "synthetic"
+      ? process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN
+      : process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN) || "";
+  if (mode === "synthetic") assert.equal(process.env.COVE_DETACHED_SYNTHETIC_ACCEPTANCE, "1");
   assert.ok(deploy.length >= 20 && read.length >= 20 && deploy !== read);
   const run = process.env.GITHUB_RUN_ID;
   const base = "cove-stage-presentation-" + run + "-" + process.env.GITHUB_RUN_ATTEMPT + "-" + mode;

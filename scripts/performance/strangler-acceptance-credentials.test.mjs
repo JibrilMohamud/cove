@@ -6,14 +6,14 @@ import {checkedStranglerAcceptanceCredentials,stranglerAcceptanceTokenFor,ACCOUN
 const workers="staging-worker-only-upload-credential";
 const d1="staging-d1-read-only-credential";
 const env={CLOUDFLARE_ACCOUNT_ID:ACCOUNT,GITHUB_RUN_ID:"45000012345",
-  COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN:workers,COVE_CF_STAGE_D1_READ_TOKEN:d1,
+  COVE_CF_QA_WORKERS_DEPLOY_TOKEN:workers,COVE_CF_QA_DATA_PLANE_READ_TOKEN:d1,
   CLOUDFLARE_API_TOKEN:workers};
 test("reject broad, reused, missing and wrong-account Cloudflare acceptance credentials",()=>{
   assert.notEqual(STAGING_D1,PRODUCTION_D1);
   assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,CLOUDFLARE_API_TOKEN:"unscoped-broad-token"}));
-  assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,COVE_CF_STAGE_D1_READ_TOKEN:workers}));
+  assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,COVE_CF_QA_DATA_PLANE_READ_TOKEN:workers}));
   assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,CLOUDFLARE_ACCOUNT_ID:"other"}));
-  assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN:""}));
+  assert.throws(()=>checkedStranglerAcceptanceCredentials({...env,COVE_CF_QA_WORKERS_DEPLOY_TOKEN:""}));
 });
 test("only per-run transient Worker GET and DELETE can use staging deploy principal",()=>{
   const c=checkedStranglerAcceptanceCredentials(env);
@@ -43,8 +43,8 @@ test("protected workflow no longer references broad token and preserves human re
   const workflow=readFileSync(".github/workflows/storefront-strangler-safe-integration.yml","utf8");
   assert.ok(!workflow.includes("secrets.CLOUDFLARE_API_TOKEN"));
   for(const expected of [
-    "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
-    "secrets.COVE_CF_STAGE_D1_READ_TOKEN",
+    "secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN",
+    "secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN",
     "environment: cove-production-release-audit",
     "inputs.confirm_protected_cloudflare_action == true",
     "inputs.reviewed_main_sha == github.sha",

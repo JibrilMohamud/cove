@@ -7,7 +7,7 @@ import ts from "typescript";
 import { localBindings } from "./local-api.mjs";
 
 const PROD_DB = "4bd657ac-8789-403e-a28c-93aba8d0a989";
-const STAGE_DB = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const STAGE_DB = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const REAL_SNAPSHOT_DB = "15ce2ea3-17f8-4d99-9015-a78a6a3af05d";
 const configPath = "wrangler.storefront-strangler.stage.jsonc";
 const source = fs.readFileSync(configPath, "utf8");

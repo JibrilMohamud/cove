@@ -60,8 +60,14 @@ function check(source,name){
       assert.ok(job.indexOf("secrets."+token)>approval);
   }else if(name==="protected-staging-only"){
     assert.ok(!job.includes("secrets.CLOUDFLARE_API_TOKEN"));
-    for(const token of ["COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN","COVE_CF_STAGE_DATA_PLANE_READ_TOKEN","COVE_BIOSYNC_PROD_D1_READ_TOKEN"])
+    for(const token of ["COVE_CF_QA_WORKERS_DEPLOY_TOKEN","COVE_CF_QA_DATA_PLANE_READ_TOKEN","COVE_BIOSYNC_PROD_D1_READ_TOKEN"])
       assert.ok(job.indexOf("secrets."+token)>approval);
+  }else if(name==="hosted-acceptance"||name==="verify-existing-isolated-stage-resources"){
+    assert.ok(job.includes("f51e8ccbc394e2d6016ff8c2c303d54b"));
+    assert.ok(job.includes("secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN"));
+    assert.ok(!job.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+    if(name==="hosted-acceptance")assert.ok(job.includes("secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN"));
+    else assert.ok(!/^\s+CLOUDFLARE_API_TOKEN\s*:/m.test(job));
   }else if(name==="authenticated-commerce"){
     assert.ok(!job.includes("secrets.CLOUDFLARE_API_TOKEN"));
     assert.ok(job.includes("CLOUDFLARE_ACCOUNT_ID: f51e8ccbc394e2d6016ff8c2c303d54b"));

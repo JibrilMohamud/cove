@@ -33,8 +33,9 @@ for (const path of workerDeployPaths) {
   test(path + " uses existing narrowly scoped stage Worker credential", () => {
     const source = readFileSync(path, "utf8");
     const rollback=path.endsWith("cove-stage-protected-worker-rollback.yml");
+    const detached=path.endsWith("strangler-stage-core-deploy.yml");
     const production=path.endsWith("deploy-locked-fast-storefront-gateway.yml");
-    const expected=production?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":rollback
+    const expected=production?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":(rollback||detached)
       ?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}"
       :scopedWorkerSecret;
     assertScopedStageWorkerWorkflow(source,expected);

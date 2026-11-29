@@ -7,8 +7,10 @@ const storefront = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.sta
 const producer = JSON.parse(
   fs.readFileSync("wrangler.storefront-candidate-producer.stage.jsonc", "utf8"),
 );
-const stageDbId = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const stageDbId = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const productionDbId = "4bd657ac-8789-403e-a28c-93aba8d0a989";
+assert.equal(storefront.account_id, "f51e8ccbc394e2d6016ff8c2c303d54b");
+assert.equal(producer.account_id, storefront.account_id);
 const db = storefront.d1_databases?.[0];
 const producerDb = producer.d1_databases?.[0];
 assert.equal(db?.database_id, stageDbId);
@@ -26,8 +28,8 @@ const core = storefront.services?.find((x) => x.binding === "CORE")?.service;
 assert.match(bucket || "", /^cove-strangler-private-presentation-stage$/);
 assert.match(core || "", /^cove-thin-core-staging$/);
 const account = process.env.CLOUDFLARE_ACCOUNT_ID || "";
-const token = process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN || "";
-if (account !== "d26430caa63ec55f6612e32f36aca5e9" || token.length < 20)
+const token = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN || "";
+if (account !== "f51e8ccbc394e2d6016ff8c2c303d54b" || token.length < 20)
   throw Error("Missing authorized Cloudflare staging read credentials in CI.");
 
 async function check(label, endpoint, expectedId = "") {

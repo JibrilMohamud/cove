@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 // Inspects only synthetic stage D1. Read-only LIMIT 1 queries verify the
 // exact access path the producer uses. Never publish book IDs, SQL rows or
 // production identifiers in CI logs.
-const id = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const id = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const account = process.env.CLOUDFLARE_ACCOUNT_ID || "";
-const token = process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN || "";
+const token = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN || "";
 assert.match(account, /^[0-9a-f]{32}$/);
-assert.equal(account, "d26430caa63ec55f6612e32f36aca5e9");
+assert.equal(account, "f51e8ccbc394e2d6016ff8c2c303d54b");
 assert.ok(token.length >= 20);
 const endpoint = `https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${id}/query`;
 const sql = `SELECT d.product_id FROM catalog_search_documents d INDEXED BY idx_search_popular_stable

@@ -6,11 +6,11 @@ import { produceHomepagePresentation } from "../../.output/strangler/presentatio
 
 // OUT-OF-BAND, STAGING-ONLY. No production D1 binding, customer traffic,
 // legal owner, rights cache, payment state or public object can be modified.
-const account = "d26430caa63ec55f6612e32f36aca5e9";
-const databaseId = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
+const databaseId = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const bucket = "cove-strangler-private-presentation-stage";
 const run = process.env.GITHUB_RUN_ID || "";
-const token = process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN || "";
+const token = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN || "";
 assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
 assert.match(run, /^[1-9][0-9]{7,14}$/);
 assert.ok(token.length > 20, "A protected workflow credential is required");
