@@ -1,0 +1,24 @@
+{
+  "schema": "cove.production-incident-recovery.v1",
+  "date": "2026-11-29",
+  "sourceBase": "653b61959b335352665b66210f58dc718c64e169",
+  "ownerVersion": "697225e2-5c67-4b86-95af-cdd5d93a17f9",
+  "moduleSha256": "62f9f4f3c7ee07eda084c31511d8f5bc43fd806ab1038553dd14f87b513e84fa",
+  "previousVersion": "7ed49f13-98cf-48bc-840e-23d9931773b4",
+  "previousReviewedVersion": "96d56efa-20e2-4175-a0b8-9e2f34b1c1ad",
+  "gatewayVersion": "25b6a3be-cff4-4fa9-b8c2-15c205121e8b",
+  "inheritedBindingCount": 53,
+  "buildMethod": "Emergency source-equivalent patch of serving module; not an exact CI artifact",
+  "verification": {
+    "publicCatalogFirstPage": 200,
+    "publicCatalogSecondPage": 200,
+    "frankensteinSearch": 200,
+    "anonymousAccount": 200,
+    "authOptions": 200,
+    "unauthorizedEpub": 451
+  },
+  "releaseCertified": false,
+  "legalAuthorizationUnchanged": true,
+  "rollbackExercised": false,
+  "note": "Reviewed deployment manifest remains historical; reconcile a fresh exact-build candidate and rollback evidence before claiming a new release certification."
+}
