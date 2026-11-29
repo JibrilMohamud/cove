@@ -15,7 +15,7 @@ try {
     logLevel: "silent",
   });
   const { resolveNativeWorkerBindings, readonlyPresentationScope } = await import(
-    path.join(root, "bindings.mjs"),
+    path.join(root, "bindings.mjs")
   );
   const d1 = { prepare: () => ({}) };
   const worker = { DB: d1, BUCKET: { name: "r2" }, COVE_SSR_STAGING_GATE_KEY: "native-only" };
