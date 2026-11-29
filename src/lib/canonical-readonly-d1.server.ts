@@ -88,7 +88,13 @@ export function canonicalReadonlyD1(service: CanonicalReadService) {
     // write statements locally too: legacy cache maintenance may call
     // first() on INSERT RETURNING or batch() with DELETE/UPSERT statements.
     // These must not burn REST/D1 capacity merely to be rejected remotely.
-    if (queries.some(({ sql }) => /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE|BEGIN|COMMIT|ROLLBACK)\b/i.test(sql)))
+    if (
+      queries.some(({ sql }) =>
+        /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE|BEGIN|COMMIT|ROLLBACK)\b/i.test(
+          sql,
+        ),
+      )
+    )
       throw new Error("Canonical database is read-only");
     const started = performance.now();
     const response = await service.query(queries);

@@ -37,10 +37,12 @@ export function safeCapacityFailureTiming(headers) {
     "cove_ssr_read_unclassified",
     "cove_ssr_deadline",
   ]);
-  return [...new Set(
-    (headers.get("server-timing") || "").split(",").flatMap((part) => {
-      const m = /^([a-z_]+);dur=0(?:\.0)?$/.exec(part.trim());
-      return m && known.has(m[1]) ? [m[1]] : [];
-    }),
-  )].slice(0, 12);
+  return [
+    ...new Set(
+      (headers.get("server-timing") || "").split(",").flatMap((part) => {
+        const m = /^([a-z_]+);dur=0(?:\.0)?$/.exec(part.trim());
+        return m && known.has(m[1]) ? [m[1]] : [];
+      }),
+    ),
+  ].slice(0, 12);
 }

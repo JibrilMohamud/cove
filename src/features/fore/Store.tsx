@@ -1233,10 +1233,7 @@ export function StorePage({
         query: params.toString(),
       });
     },
-    enabled:
-      typeof window !== "undefined" &&
-      fastAnonymousHome &&
-      !fullCatalogRequested,
+    enabled: typeof window !== "undefined" && fastAnonymousHome && !fullCatalogRequested,
     initialData: initialPreview ? matchingInitial?.catalog : undefined,
     initialDataUpdatedAt: initialPreview ? matchingInitial?.at : undefined,
     // Refresh only the small primary-rights shelf for a reader who stays on
@@ -1371,7 +1368,9 @@ export function StorePage({
   // A failed slow COUNT/facet request must never erase a verified live
   // first-paint shelf. This is display-only; no rights or entitlements
   // are conferred by the preview.
-  const catalogDisplay = result.data?.preview ? (fastPreview ?? result.data) : (result.data ?? fastPreview);
+  const catalogDisplay = result.data?.preview
+    ? (fastPreview ?? result.data)
+    : (result.data ?? fastPreview);
   const books = catalogDisplay?.results || [];
   const home = ["/", "/store"].includes(landingPath) && !filtered && page === 1;
   // Discovery lives after the catalog. Observe its real viewport boundary
@@ -1385,7 +1384,11 @@ export function StorePage({
       setHomeDiscoveryReady(false);
       return;
     }
-    if (homeDiscoveryReady || !discoveryAnchor.current || typeof IntersectionObserver === "undefined")
+    if (
+      homeDiscoveryReady ||
+      !discoveryAnchor.current ||
+      typeof IntersectionObserver === "undefined"
+    )
       return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -1410,12 +1413,20 @@ export function StorePage({
   const recommendations = useQuery<RecommendationResponse>({
     queryKey: ["recommendations-home", visitor, data.user?.id || "anonymous"],
     queryFn: ({ signal }) =>
-      api(`/recommendations/home?visitor=${encodeURIComponent(visitor)}&limit=12`, "GET", undefined, {
-        signal,
-        retryReads: false,
-      }),
+      api(
+        `/recommendations/home?visitor=${encodeURIComponent(visitor)}&limit=12`,
+        "GET",
+        undefined,
+        {
+          signal,
+          retryReads: false,
+        },
+      ),
     enabled:
-      home && homeDiscoveryReady && !!visitor && books.length > 0 &&
+      home &&
+      homeDiscoveryReady &&
+      !!visitor &&
+      books.length > 0 &&
       (merch.isSuccess || merch.isError),
     staleTime: 5 * 60_000,
     retry: false,
@@ -1663,11 +1674,7 @@ export function StorePage({
         <a href="/deals">Deals</a>
       </div>
       {fastAnonymousHome && !taxonomy.data?.nodes?.length && (
-        <button
-          className="button outline"
-          onClick={requestTaxonomy}
-          disabled={taxonomy.isFetching}
-        >
+        <button className="button outline" onClick={requestTaxonomy} disabled={taxonomy.isFetching}>
           {taxonomy.isFetching ? "Loading categories…" : "Load browse categories"}
         </button>
       )}
@@ -1708,13 +1715,17 @@ export function StorePage({
               onClick={requestCatalogDetails}
               disabled={result.isFetching}
             >
-              {result.isFetching ? "Loading filters and totals…" : "Load catalog filters and totals"}
+              {result.isFetching
+                ? "Loading filters and totals…"
+                : "Load catalog filters and totals"}
             </button>
           )}
           <div className="filter-selects">
             <Select
               value={language}
-              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
+              onOpenChange={(open) => {
+                if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+              }}
               onValueChange={(v) => setFilter("language", v === "all" ? null : v)}
             >
               <SelectTrigger aria-label="Book language">
@@ -1731,7 +1742,9 @@ export function StorePage({
             </Select>
             <Select
               value={format}
-              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
+              onOpenChange={(open) => {
+                if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+              }}
               onValueChange={(v) => setFilter("format", v === "all" ? null : v)}
             >
               <SelectTrigger aria-label="Book format">
@@ -1776,7 +1789,9 @@ export function StorePage({
       <div className="search-facets" aria-label="Search filters">
         <Select
           value={taxonomyPath || "all"}
-          onOpenChange={(open) => { if (open && fastAnonymousHome && !taxonomy.data) requestTaxonomy(); }}
+          onOpenChange={(open) => {
+            if (open && fastAnonymousHome && !taxonomy.data) requestTaxonomy();
+          }}
           onValueChange={chooseTaxonomy}
         >
           <SelectTrigger aria-label="Retail category">
@@ -1796,7 +1811,9 @@ export function StorePage({
         </Select>
         <Select
           value={publisher}
-              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
+          onOpenChange={(open) => {
+            if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+          }}
           onValueChange={(v) => setFilter("publisher", v === "all" ? null : v)}
         >
           <SelectTrigger aria-label="Publisher">
@@ -1813,7 +1830,9 @@ export function StorePage({
         </Select>
         <Select
           value={series}
-          onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
+          onOpenChange={(open) => {
+            if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+          }}
           onValueChange={(v) => setFilter("series", v === "all" ? null : v)}
         >
           <SelectTrigger aria-label="Series">
