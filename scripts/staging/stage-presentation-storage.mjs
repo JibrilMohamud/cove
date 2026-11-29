@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { stageStorageProfile } from "./catalog-isolation-profile.mjs";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { parkOwnedWorkers } from "./owned-canary-parked-workers.mjs";
+import { existsSync, readFileSync } from "node:fs";
 
 function coordinates(mode, purpose = "publish") {
   const profile = stageStorageProfile(process.env);
@@ -21,7 +22,17 @@ function coordinates(mode, purpose = "publish") {
   assert.ok(deploy.length >= 20 && read.length >= 20 && deploy !== read);
   const run = process.env.GITHUB_RUN_ID;
   const base = "cove-stage-presentation-" + run + "-" + process.env.GITHUB_RUN_ATTEMPT + "-" + mode;
-  const name = purpose === "cleanup" ? base + "-cleanup" : base;
+  const owned = process.env.COVE_OWNED_PARKED_MAINTENANCE === "1";
+  if (owned) {
+    assert.equal(mode, "real");
+    assert.equal(account, "d26430caa63ec55f6612e32f36aca5e9");
+    assert.equal(process.env.COVE_OWNED_MAINTENANCE_PREFLIGHT_PASSED, "1");
+  }
+  const name = owned
+    ? "cove-owned-presentation-" + purpose
+    : purpose === "cleanup"
+      ? base + "-cleanup"
+      : base;
   return {
     deploy,
     profile,
@@ -51,6 +62,10 @@ async function provider(c, method, suffix = "", body, missingOk = false) {
 }
 export async function removeStagePresentationWorker(mode, purpose = "publish") {
   const c = coordinates(mode, purpose);
+  if (process.env.COVE_OWNED_PARKED_MAINTENANCE === "1") {
+    await parkOwnedWorkers([c.name]);
+    return;
+  }
   const existing = await provider(c, "GET", "/subdomain", undefined, true);
   if (existing === null) return;
   await provider(c, "POST", "/subdomain", { enabled: false, previews_enabled: false });
@@ -171,6 +186,12 @@ export async function withStagePresentationStore(mode, operation, purpose = "pub
   }
 }
 if (process.argv[2] === "--cleanup") {
+  if (
+    process.env.COVE_OWNED_PARKED_MAINTENANCE === "1" &&
+    existsSync("artifacts/owned-storefront/private-presentation.json")
+  ) {
+    await withStagePresentationStore("real", (storage) => storage.delete("US"), "cleanup");
+  }
   await removeStagePresentationWorker(process.argv[3], "publish");
   await removeStagePresentationWorker(process.argv[3], "cleanup");
 }

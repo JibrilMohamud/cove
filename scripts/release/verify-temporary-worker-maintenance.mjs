@@ -18,7 +18,8 @@ export const profiles=Object.freeze({
   "literary-publisher":["fa87170e33c0416b8f022a933dd6fcd5"],
   "native-ssr-stage":["961673f8a5ed4c26b92dab9d3e3731e8"],
   "canonical-phase-stage":["fbeb848836fc43bb8e45888453ef54c2","2e162091770844f189b99c93d13fe28d"],
-  "continuous-publication":["3e0628299bc6495683da396a85f291c8","d0b0b926d4704af0b061e7b87555d490"]
+  "continuous-publication":["3e0628299bc6495683da396a85f291c8","d0b0b926d4704af0b061e7b87555d490"],
+  "owned-canary":["1025df702cd243279b2a892f979e414f","d7777d8d52c646869675647777fdab82","0e31058390864a5a87f4538572b17ce2","90248ad20b994273b8e3f0e5eb09b6f4","82f7255e5a6e405e92bec2279e9a2bbb","f86b32d1dbb8474bbbe2928ce282fde3","aba422fa6eca43edb31e5cd7fecd80f8"]
 });
 export const editor="7e79ec33834341f28dd431ab73884400";
 export const accountKey="com.cloudflare.api.account."+account;
@@ -34,7 +35,7 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.equal(details.status,"active");
   const expiry=Date.parse(details.expires_on||"");
   assert.ok(Number.isFinite(expiry)&&Date.parse(verified.expires_on||"")===expiry&&
-    expiry-now>=Math.max(MIN_REMAINING_MS,({"canonical-phase-stage":65,"continuous-publication":55}[profile]||0)*60*1000)&&expiry-now<=MAX_LIFETIME_MS,"Require expiring exact-Worker authorization with enough time for protected cleanup");
+    expiry-now>=Math.max(MIN_REMAINING_MS,({"canonical-phase-stage":65,"continuous-publication":55,"owned-canary":50}[profile]||0)*60*1000)&&expiry-now<=MAX_LIFETIME_MS,"Require expiring exact-Worker authorization with enough time for protected cleanup");
   // A provider token can carry multiple policies; no companion grant, deny
   // exception, account-wide selector or additional Worker is accepted.
   assert.equal(details.policies?.length,1);
