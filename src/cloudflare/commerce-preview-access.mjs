@@ -31,9 +31,22 @@ async function keys(refresh = false) {
   keyCache = { keys: body.keys, until: Date.now() + 60_000 };
   return keyCache.keys;
 }
-export async function authorizedPreview(request) {
+export const forwardedAssertion = "x-cove-preview-assertion";
+export function previewTokens(request, forwarded = false) {
+  if (forwarded)
+    return [request.headers.get(forwardedAssertion), request.headers.get("cf-access-jwt-assertion")].filter(
+      Boolean,
+    );
+  const cookie = (request.headers.get("cookie") || "")
+    .split(";")
+    .map((value) => value.trim())
+    .find((value) => value.startsWith("CF_Authorization="));
+  return [request.headers.get("cf-access-jwt-assertion"), cookie?.slice("CF_Authorization=".length)].filter(
+    Boolean,
+  );
+}
+async function verifyToken(token) {
   try {
-    const token = request.headers.get("cf-access-jwt-assertion") || "";
     if (token.length > 16384) return false;
     const parts = token.split(".");
     if (parts.length !== 3) return false;
@@ -75,6 +88,15 @@ export async function authorizedPreview(request) {
   } catch {
     return false;
   }
+}
+export async function verifiedPreviewToken(request, forwarded = false) {
+  for (const token of new Set(previewTokens(request, forwarded))) {
+    if (await verifyToken(token)) return token;
+  }
+  return null;
+}
+export async function authorizedPreview(request) {
+  return Boolean(await verifiedPreviewToken(request));
 }
 export function previewResponse(message, status) {
   return new Response(message, {
