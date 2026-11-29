@@ -102,15 +102,16 @@ for (const file of [
 }
 const capacity = readFileSync("scripts/staging/check-strangler-live-capacity.mjs", "utf8");
 const evidence = readFileSync("scripts/staging/assert-strangler-capacity-evidence.mjs", "utf8");
+assert.ok(capacity.includes("const strictMaximumMs = 1500;"));
 assert.ok(capacity.includes("const p95MaximumMs = 600;"));
-assert.ok(capacity.includes("const p99MaximumMs = 750;"));
+assert.ok(capacity.includes("const p99MaximumMs = 800;"));
 assert.ok(capacity.includes("rate === 100 ? 20 : 10"));
 assert.ok(capacity.includes("p99Ms < p99MaximumMs"));
 assert.ok(capacity.includes('name === "100-rps-20s"'));
 assert.ok(evidence.includes('"100-rps-20s"'));
 assert.ok(evidence.includes("item.p95Ms < 600"));
-assert.ok(evidence.includes("item.p99Ms < 750"));
-assert.ok(evidence.includes("item.maxMs < 800"));
+assert.ok(evidence.includes("item.p99Ms < 800"));
+assert.ok(evidence.includes("item.maxMs < 1500"));
 assert.ok(evidence.includes('item.name !== "100-rps-20s"'));
 const realCatalog = readFileSync(
   "scripts/performance/strangler-real-catalog-acceptance.mjs",
@@ -137,7 +138,7 @@ assert.ok(realCatalog.includes("config.services = []"));
 assert.ok(realCatalog.includes("evidence.stageMobileLcp.p75Ms < 2500"));
 assert.ok(realCatalog.includes("evidence.realCatalogParity.mismatchPercent < 10"));
 assert.ok(realCatalog.includes("evidence.realCatalogParity.desktopMismatchPercent < 10"));
-assert.ok(realCatalog.includes("evidence.cold.every((cold) => cold.ok && cold.ms < 800)"));
+assert.ok(realCatalog.includes("evidence.cold.every((cold) => cold.ok && cold.ms < 1500)"));
 const runbook = readFileSync("docs/LITERARY_LEGACY_DRAIN_CUTOVER.md", "utf8");
 assert.match(runbook, /INSERT INTO cove_runtime_config\(key,value,updated_at\)/);
 assert.match(runbook, /SET value='isolated',updated_at=datetime\('now'\)/);

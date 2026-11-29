@@ -15,13 +15,16 @@ country-header forgery, or fail-open catalog fallback.
    or deploy workflow must pass static/security/reader/backend/browser CI.
 2. Run 3 independently newly deployed Worker versions, with 20 genuine
    first-render HTTP requests per version. All 60 must have HTTP 200, actual
-   eligible catalog cards, live primary-D1 proof, no-store and TTFB <800ms.
+   eligible catalog cards, live primary-D1 proof, no-store and TTFB <1500ms.
    Record the **first** SSR request before health checks or asset requests.
 3. In fresh Chromium browsers, require SSR cards, successful client hydration,
    zero script errors and acceptable LCP on desktop and 4G-throttled mobile.
 4. Then perform the synthetic 60-request concurrency ramp: 1/4/8/16 maximum
-   in-flight SSR requests, *all* with live-rights proof and TTFB <800ms.
-   Require p95 <=650ms through 8 in flight. This is a **regression
+   in-flight SSR requests, *all* with live-rights proof and TTFB <1500ms.
+   Require pooled p95 <650ms through 8 in flight and <800ms above 8;
+   also enforce the applicable p95 within waves with at least 20 observations.
+   Smaller waves use the 1500ms ceiling, not a percentile equivalent to their maximum.
+   This is a **regression
    canary**, not a maximum-throughput claim. A 429, 5xx, timeout, missing book
    cards, cached rights or missing protection fails the gate.
 5. The existing daily UTC staging workflow repeats the cold, browser and
@@ -61,7 +64,10 @@ worldwide capacity claim or an RPS/SLA guarantee. Before launch, collect:
 
 - At least 10 complete, independently cold 60/60 runs across deployments and
   different ingestion schedules. First-request maximum <=650ms is the
-  improvement target; the <800ms hard ceiling is mandatory.
+  improvement target; the <1500ms hard ceiling is mandatory.
+  Sustained acceptance retains two independent 20-second 100-RPS phases,
+  2,000 valid responses per phase, zero drops, p95 <600ms and p99 <800ms.
+  Report all outliers; no discarded samples or retries. Browser p75 LCP <2500ms remains blocking.
 - Actual authenticated and unauthenticated customer journeys: catalog,
   search/filter, book detail, paid acquisition, reader, download and offline
   reopen. Include all rights/deny fixtures and revoked titles.

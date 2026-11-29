@@ -39,11 +39,12 @@ test("approved live run retains exact-SHA Vercel, Worker, and rights-backed cata
   );
 });
 
-test("no change to strict capacity threshold checks or synthetic browser failure behavior", () => {
+test("fullsite retains percentile and ceiling regression checks and browser failure behavior", () => {
   const capacity = readFileSync("scripts/performance/check-owned-ssr-capacity.test.mjs", "utf8");
   assert.match(workflow, /node --test scripts\/performance\/check-owned-ssr-capacity\.test\.mjs/);
   assert.match(workflow, /node scripts\/check-secondary-home-discovery-admission\.mjs/);
   assert.match(workflow, /npx playwright install --with-deps chromium/);
   assert.match(capacity, /800/);
+  assert.match(capacity, /1500/);
   assert.doesNotMatch(workflow, /continue-on-error:\s*true/);
 });

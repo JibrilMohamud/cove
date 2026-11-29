@@ -18,14 +18,25 @@ export function canonicalStageP95Limit(concurrency) {
 // Nearest-rank p95 is the maximum for cohorts below 20 observations.
 // Do not convert a percentile objective into an accidental hard ceiling.
 export function stageWaveLatencyPass(times, concurrency) {
-  if (!times.length || times.some((ms) => !Number.isFinite(ms) || ms < 0 || ms >= CANONICAL_STAGE_THRESHOLDS.maxTtfbMs)) return false;
+  if (
+    !times.length ||
+    times.some((ms) => !Number.isFinite(ms) || ms < 0 || ms >= CANONICAL_STAGE_THRESHOLDS.maxTtfbMs)
+  )
+    return false;
   const ordered = [...times].sort((a, b) => a - b);
-  return ordered.length < 20 || ordered[Math.ceil(ordered.length * 0.95) - 1] < canonicalStageP95Limit(concurrency);
+  return (
+    ordered.length < 20 ||
+    ordered[Math.ceil(ordered.length * 0.95) - 1] < canonicalStageP95Limit(concurrency)
+  );
 }
 
 export function stagePooledLatencyPass(rows) {
-  for (const band of [rows.filter((r) => r.concurrency <= 8), rows.filter((r) => r.concurrency > 8)]) {
-    if (!band.length || !stageWaveLatencyPass(band.map((r) => r.ttfbMs), band[0].concurrency)) return false;
+  for (const band of [
+    rows.filter((r) => r.concurrency <= 8),
+    rows.filter((r) => r.concurrency > 8),
+  ]) {
+    if (!band.length || !stageWaveLatencyPass(band.map((r) => r.ttfbMs), band[0].concurrency))
+      return false;
   }
   return true;
 }
