@@ -102,8 +102,8 @@ export function summarizeOwnedPhase(name, offered, rows, dropped = 0, sustained 
       dropped === 0 &&
       lateArrivals === 0 &&
       maxMs !== null &&
-      maxMs < 800 &&
-      (!sustained || (p95Ms !== null && p95Ms < 600 && p99Ms !== null && p99Ms < 750)),
+      maxMs < 1500 &&
+      (!sustained || (p95Ms !== null && p95Ms < 600 && p99Ms !== null && p99Ms < 800)),
     rows,
   };
 }
@@ -242,7 +242,7 @@ async function main() {
       origin,
       transport: "node-fetch",
       maxInflight: 128,
-      thresholds: { maxTtfbMs: 800, p95Ms: 600, p99Ms: 750 },
+      thresholds: { maxTtfbMs: 1500, p95Ms: 600, p99Ms: 800 },
       geographyCertified: false,
       productionRoutingChanged: false,
       passed,

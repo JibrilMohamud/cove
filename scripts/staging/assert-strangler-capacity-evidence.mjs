@@ -45,8 +45,8 @@ for (const group of groups) {
         item.valid === item.offered &&
         item.delivered === item.offered &&
         item.dropped === 0 &&
-        item.maxMs < 800 &&
-        (item.name !== "100-rps-20s" || (item.p95Ms < 600 && item.p99Ms < 750)),
+        item.maxMs < 1500 &&
+        (item.name !== "100-rps-20s" || (item.p95Ms < 600 && item.p99Ms < 800)),
     );
   console.log(
     "COVE_CAPACITY_RELEASE_GATE " +

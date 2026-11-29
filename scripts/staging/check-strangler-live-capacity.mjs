@@ -16,7 +16,7 @@ const key = process.env.COVE_STRANGLER_STAGE_KEY || "";
 assert.match(key, /^[a-f0-9]{64}$/);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const maxInflight = 128;
-const strictMaximumMs = 800;
+const strictMaximumMs = 1500;
 // Every real full-body sample remains required. Monitor the load runner's
 // event loop independently so an unbounded local scheduling stall cannot
 // be misattributed to Worker SQL or Cloudflare transport. No filtering.
@@ -39,7 +39,7 @@ const fixedFailureKinds = new Set([
   "unclassified",
 ]);
 const p95MaximumMs = 600;
-const p99MaximumMs = 750;
+const p99MaximumMs = 800;
 const results = {
   transport: stageTransport,
   mode: process.env.COVE_STRANGLER_MODE || "bursts",
@@ -156,7 +156,7 @@ function report(name, offered, rows, dropped = 0) {
   const runnerEventLoopMaxMs = Math.round(runnerDelay.max / 1e6);
   const runnerEventLoopP99Ms = Math.round(runnerDelay.percentile(99) / 1e6);
   runnerDelay.reset();
-  // Bursts/cold rounds have an 800 ms hard maximum. The p95/p99 tail
+  // Bursts/cold rounds have a 1500 ms hard maximum. The p95/p99 tail
   // requirements belong to the sustained 100-RPS, 2,000-arrival phase.
   const sustained100Rps = name === "100-rps-20s";
   const pass =

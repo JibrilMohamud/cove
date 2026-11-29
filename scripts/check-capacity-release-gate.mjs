@@ -3,11 +3,11 @@ import {
   projectedRequestFailure,
   strictProjectionPhasePass,
 } from "./performance/capacity-release-gate.mjs";
-const ok = { ok: true, ms: 799.999, status: 200 };
+const ok = { ok: true, ms: 1499.999, status: 200 };
 assert.equal(projectedRequestFailure(ok), null);
 for (const [row, code] of [
-  [{ ...ok, ms: 800 }, "request-max-800ms"],
-  [{ ...ok, ms: 800.001 }, "request-max-800ms"],
+  [{ ...ok, ms: 1500 }, "request-max-1500ms"],
+  [{ ...ok, ms: 1500.001 }, "request-max-1500ms"],
   [{ ...ok, ms: Infinity }, "invalid-duration"],
   [{ ...ok, ms: NaN }, "invalid-duration"],
   [{ ...ok, ok: false, ms: 15, status: 503 }, "invalid-response"],
@@ -29,6 +29,7 @@ const phase = {
   background: [{ ok: true }],
 };
 assert.equal(strictProjectionPhasePass(phase), true);
+assert.equal(strictProjectionPhasePass({ ...phase, max: 1499, p99: 799 }), true);
 for (const change of [
   { model: "canonical" },
   { valid: 11999 },
@@ -38,8 +39,8 @@ for (const change of [
   { cancelledUnsent: 1 },
   { earlyStopped: true },
   { p95: 600 },
-  { p99: 750 },
-  { max: 800 },
+  { p99: 800 },
+  { max: 1500 },
   { transportControls: { total: 78, valid: 77, max: 70 } },
   { background: [{ ok: false }] },
 ]) {

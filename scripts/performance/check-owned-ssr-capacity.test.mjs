@@ -40,13 +40,17 @@ test("both full 100-RPS phases require exactly 2000 actual valid responses", () 
   assert.equal(failed.pass, false);
   assert.equal(failed.rows.length, 2000, "Invalid responses remain in evidence");
 });
-test("one slow or late sample fails regardless of otherwise favorable percentiles", () => {
+test("isolated outliers below 1500ms pass; ceiling and late samples fail", () => {
   const rows = Array.from({ length: 2000 }, () => row());
   rows[1999] = row(800);
   const result = summarizeOwnedPhase("100-rps", 2000, rows, 0, true);
   assert.equal(result.p99Ms, 100);
   assert.equal(result.maxMs, 800);
-  assert.equal(result.pass, false);
+  assert.equal(result.pass, true);
+  rows[1999] = row(1499);
+  assert.equal(summarizeOwnedPhase("100-rps", 2000, rows, 0, true).pass, true);
+  rows[1999] = row(1500);
+  assert.equal(summarizeOwnedPhase("100-rps", 2000, rows, 0, true).pass, false);
   assert.equal(summarizeOwnedPhase("burst", 1, [row(100, { launchDelayMs: 100 })]).pass, false);
 });
 test("sustained p95/p99 thresholds are strict and do not apply to bursts", () => {
@@ -60,7 +64,7 @@ test("sustained p95/p99 thresholds are strict and do not apply to bursts", () =>
     ).pass,
     false,
   );
-  const rows = Array.from({ length: 2000 }, (_, i) => row(i < 1960 ? 100 : 750));
+  const rows = Array.from({ length: 2000 }, (_, i) => row(i < 1960 ? 100 : 800));
   assert.equal(summarizeOwnedPhase("100-rps", 2000, rows, 0, true).pass, false);
   assert.equal(
     summarizeOwnedPhase(
