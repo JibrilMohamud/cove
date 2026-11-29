@@ -34,16 +34,18 @@ async function keys(refresh = false) {
 export const forwardedAssertion = "x-cove-preview-assertion";
 export function previewTokens(request, forwarded = false) {
   if (forwarded)
-    return [request.headers.get(forwardedAssertion), request.headers.get("cf-access-jwt-assertion")].filter(
-      Boolean,
-    );
+    return [
+      request.headers.get(forwardedAssertion),
+      request.headers.get("cf-access-jwt-assertion"),
+    ].filter(Boolean);
   const cookie = (request.headers.get("cookie") || "")
     .split(";")
     .map((value) => value.trim())
     .find((value) => value.startsWith("CF_Authorization="));
-  return [request.headers.get("cf-access-jwt-assertion"), cookie?.slice("CF_Authorization=".length)].filter(
-    Boolean,
-  );
+  return [
+    request.headers.get("cf-access-jwt-assertion"),
+    cookie?.slice("CF_Authorization=".length),
+  ].filter(Boolean);
 }
 async function verifyToken(token) {
   try {
