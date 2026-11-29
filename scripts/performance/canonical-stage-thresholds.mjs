@@ -15,27 +15,42 @@ export function canonicalStageP95Limit(concurrency) {
     : CANONICAL_STAGE_THRESHOLDS.p99TtfbMs;
 }
 
-// Nearest-rank p95 is the maximum for cohorts below 20 observations.
-// Do not convert a percentile objective into an accidental hard ceiling.
-export function stageWaveLatencyPass(times, concurrency) {
-  if (
-    !times.length ||
-    times.some((ms) => !Number.isFinite(ms) || ms < 0 || ms >= CANONICAL_STAGE_THRESHOLDS.maxTtfbMs)
-  )
-    return false;
-  const ordered = [...times].sort((a, b) => a - b);
+// Use p75 for 4–23 samples, p95 for 24 or more samples.
+// One to three observations are too few for a useful percentile gate.
+export function cohortLatencyPass(count, maxMs, p75Ms, p95Ms) {
+  if (!Number.isSafeInteger(count) || count < 1) return false;
+  if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs >= 1500) return false;
+  if (count < 4) return true;
+  const value = count < 24 ? p75Ms : p95Ms;
   return (
-    ordered.length < 20 ||
-    ordered[Math.ceil(ordered.length * 0.95) - 1] < canonicalStageP95Limit(concurrency)
+    Number.isFinite(value) && value >= 0 && value <= maxMs && value < (count < 24 ? 650 : 800)
   );
 }
 
+export function cohortTimesPass(times) {
+  if (!times.length || times.some((ms) => !Number.isFinite(ms) || ms < 0)) return false;
+  const ordered = [...times].sort((a, b) => a - b);
+  const rank = (q) => ordered[Math.ceil(ordered.length * q) - 1];
+  return cohortLatencyPass(ordered.length, ordered.at(-1), rank(0.75), rank(0.95));
+}
+
+export function stageWaveLatencyPass(times, concurrency) {
+  canonicalStageP95Limit(concurrency);
+  return cohortTimesPass(times);
+}
+
+// The pooled low/high load-band p95 still catches recurring slow tails.
 export function stagePooledLatencyPass(rows) {
   for (const band of [
     rows.filter((r) => r.concurrency <= 8),
     rows.filter((r) => r.concurrency > 8),
   ]) {
-    if (!band.length || !stageWaveLatencyPass(band.map((r) => r.ttfbMs), band[0].concurrency))
+    const times = band.map((r) => r.ttfbMs).sort((a, b) => a - b);
+    if (
+      !cohortTimesPass(times) ||
+      times.length < 20 ||
+      times[Math.ceil(times.length * 0.95) - 1] >= canonicalStageP95Limit(band[0].concurrency)
+    )
       return false;
   }
   return true;

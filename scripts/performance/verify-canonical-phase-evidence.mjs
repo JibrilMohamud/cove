@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   CANONICAL_STAGE_THRESHOLDS,
   canonicalStageP95Limit,
+  cohortTimesPass,
   stageWaveLatencyPass,
   stagePooledLatencyPass,
 } from "./canonical-stage-thresholds.mjs";
@@ -295,8 +296,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
   // Independently recompute each concurrency p95 from the SAME verified,
   // sample-complete numeric records. The live probe's reported "pass" flag
   // and percentile summaries are untrusted and cannot self-certify a release.
-  // Small cohorts use the ceiling; sufficient cohorts and pooled load bands
-  // independently enforce the reviewed p95 objective.
+  // Small cohorts use p75; larger cohorts and pooled load bands enforce p95.
   const waveCohorts = Object.entries(WAVE_COUNTS).map(([key, count]) => {
     const concurrency = Number(key);
     const rows = records.filter((row) => row.kind === "wave-" + concurrency);
@@ -304,6 +304,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
       .filter((row) => row.status === "valid" && row.ttfbMs !== null)
       .map((row) => row.ttfbMs)
       .sort((a, b) => a - b);
+    const p75Ms = validTimes.length ? validTimes[Math.ceil(validTimes.length * 0.75) - 1] : null;
     const p95Ms = validTimes.length ? validTimes[Math.ceil(validTimes.length * 0.95) - 1] : null;
     const maxMs = validTimes.length ? validTimes.at(-1) : null;
     const p95LimitMs = canonicalStageP95Limit(concurrency);
@@ -315,6 +316,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
       concurrency,
       expected: count,
       valid: validTimes.length,
+      p75Ms,
       p95Ms,
       maxMs,
       p95LimitMs,
@@ -329,7 +331,16 @@ export function evaluateStageCohort({ cold, concurrency }) {
     complete &&
     records.every((row) => row.belowCeiling) &&
     waveCohorts.every((row) => row.pass) &&
-    stagePooledLatencyPass(records.filter((row) => row.kind.startsWith("wave-")).map((row) => ({ concurrency: Number(row.kind.slice(5)), ttfbMs: row.ttfbMs })));
+    cold.every((_, index) =>
+      cohortTimesPass(
+        records.filter((row) => row.kind === "cold-" + (index + 1)).map((row) => row.ttfbMs),
+      ),
+    ) &&
+    stagePooledLatencyPass(
+      records
+        .filter((row) => row.kind.startsWith("wave-"))
+        .map((row) => ({ concurrency: Number(row.kind.slice(5)), ttfbMs: row.ttfbMs })),
+    );
   const categories = Object.create(null);
   for (const row of records) {
     categories[row.measuredDominantInterval] = (categories[row.measuredDominantInterval] || 0) + 1;

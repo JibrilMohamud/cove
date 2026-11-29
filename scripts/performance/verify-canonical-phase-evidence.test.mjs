@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   CANONICAL_STAGE_THRESHOLDS,
   canonicalStageP95Limit,
+  cohortTimesPass,
 } from "./canonical-stage-thresholds.mjs";
 import {
   compactCanonicalPhaseTiming,
@@ -153,17 +154,46 @@ test("independent evidence enforces pooled p95 and permits isolated outliers", (
   assert.throws(() => canonicalStageP95Limit(64));
   const source = concurrency();
   source.results.find((row) => row.concurrency === 8).ttfbMs = 1200;
-  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, true);
+  assert.equal(
+    evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate,
+    true,
+  );
   for (const row of source.results.filter((row) => row.concurrency === 8)) row.ttfbMs = 702;
   source.status = "pass";
   source.summaries = [{ concurrency: 8, p95Ms: 120, pass: true }];
-  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, false);
+  assert.equal(
+    evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate,
+    false,
+  );
+});
+
+test("small cohort p75 and large cohort p95 use exact nearest-rank boundaries", () => {
+  assert.equal(cohortTimesPass([1200]), true);
+  assert.equal(cohortTimesPass([200, 300, 400, 1200]), true);
+  assert.equal(cohortTimesPass([200, 300, 650, 1200]), false);
+  assert.equal(cohortTimesPass([220, 280, 310, 370, 420, 490, 910, 1120]), true);
+  assert.equal(cohortTimesPass([220, 280, 310, 370, 420, 650, 910, 1120]), false);
+  assert.equal(cohortTimesPass([...Array(15).fill(649), ...Array(5).fill(1499)]), true);
+  assert.equal(cohortTimesPass([...Array(14).fill(649), ...Array(6).fill(650)]), false);
+  assert.equal(cohortTimesPass([...Array(31).fill(799), 1499]), true);
+  assert.equal(cohortTimesPass([...Array(30).fill(799), 800, 1499]), false);
+  assert.equal(cohortTimesPass([100, 100, 100, 1500]), false);
+  assert.equal(cohortTimesPass([100, 100, 100, NaN]), false);
+  const trials = cold();
+  for (const row of trials[0].results.slice(0, 6)) row.ttfbMs = 650;
+  assert.equal(
+    evaluateStageCohort({ cold: trials, concurrency: concurrency() }).strictLimitedStagingGate,
+    false,
+  );
 });
 
 test("hard ceiling remains strict regardless of percentiles", () => {
   const source = concurrency();
   source.results.find((row) => row.concurrency === 16).ttfbMs = 1499;
-  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, true);
+  assert.equal(
+    evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate,
+    true,
+  );
   source.results.find((row) => row.concurrency === 16).ttfbMs = 1500;
   const result = evaluateStageCohort({ cold: cold(), concurrency: source });
   assert.equal(result.strictLimitedStagingGate, false);

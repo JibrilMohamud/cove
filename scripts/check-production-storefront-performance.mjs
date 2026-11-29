@@ -1,3 +1,4 @@
+import { cohortTimesPass } from "./performance/canonical-stage-thresholds.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -170,7 +171,7 @@ export function evaluateProbes(results, failures) {
   const hardFailure =
     failures.length > 0 ||
     !completeMatrix ||
-    results.some((result) => !Number.isFinite(result.ttfbMs) || result.ttfbMs < 0 || result.ttfbMs >= strictTtfbTargetMs);
+    !cohortTimesPass(ttfb);
   return {
     p75,
     p95,

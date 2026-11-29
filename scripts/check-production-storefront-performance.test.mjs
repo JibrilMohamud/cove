@@ -57,7 +57,20 @@ test("all supported locales must satisfy strict 1500 ms on every sample", () => 
   const good = evaluateProbes(samples, []);
   assert.equal(good.status, "pass");
   assert.equal(good.slowSamples, 0);
-  assert.equal(evaluateProbes(samples.map((s, i) => i === 0 ? { ...s, ttfbMs: 1200 } : s), []).status, "pass");
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i === 0 ? { ...s, ttfbMs: 1200 } : s)),
+      [],
+    ).status,
+    "pass",
+  );
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i < 6 ? { ...s, ttfbMs: 650 } : s)),
+      [],
+    ).status,
+    "fail",
+  );
   for (const threshold of [1500, 1501, 4000, 7000]) {
     const bad = evaluateProbes(
       samples.map((s, i) => (i === 0 ? { ...s, ttfbMs: threshold } : s)),

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./performance/canonical-stage-thresholds.mjs";
 import { compactCanonicalPhaseTiming } from "./performance/verify-canonical-phase-evidence.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -304,7 +305,8 @@ for (const entry of sequence.slice(1)) await measure(entry);
 const allPass =
   failures.length === 0 &&
   results.length === requestedLanguages.length * 4 &&
-  results.every((r) => Number.isFinite(r.ttfbMs) && r.ttfbMs >= 0 && r.ttfbMs < 1500 && r.cards >= 1);
+  results.every((r) => r.cards >= 1) &&
+  cohortTimesPass(results.map((r) => r.ttfbMs));
 const summary = {
   status: allPass ? "pass" : "fail",
   targetMs: 1500,
