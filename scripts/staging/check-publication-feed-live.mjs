@@ -1,21 +1,21 @@
 // Real public source -> independent leased ledger -> private R2, using native
 // Worker bindings. No source writes, production route, cron or signing keys.
 import { preparePublicationExport } from "./publication-source-readiness.mjs";
+import {
+  createDetachedCaptureMirror,
+  DETACHED_CAPTURE_D1,
+} from "./detached-publication-capture-mirror.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import ts from "typescript";
-import {
-  freshCaptureCoverage,
-  CAPTURE_SOURCE,
-  verifyPinnedCapture,
-} from "./verify-pinned-publication-capture.mjs";
-const account = "d26430caa63ec55f6612e32f36aca5e9";
-const ledger = "b299be94-f885-47a5-9d0b-3a3ac494065a";
+import { freshCaptureCoverage, verifyPinnedCapture } from "./verify-pinned-publication-capture.mjs";
+const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
+const ledger = "e8f413d9-5685-418f-8f16-a10dd985b96b";
 const source = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const token = process.env.CLOUDFLARE_API_TOKEN,
-  readToken = process.env.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN,
+  readToken = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN,
   run = process.env.GITHUB_RUN_ID;
 const metadataToken = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
 assert.ok(token && readToken && metadataToken);
@@ -42,11 +42,7 @@ async function api(method, path, body) {
   if (path.includes("/d1/database/")) {
     assert.equal(method, "POST");
     assert.match(body?.sql || "", /^SELECT\b/i);
-    assert.ok(
-      [ledger, "1825b4a1-0329-408d-9cc2-a40e6a17c822"].some(
-        (id) => path === `/accounts/${account}/d1/database/${id}/query`,
-      ),
-    );
+    assert.ok([ledger].some((id) => path === `/accounts/${account}/d1/database/${id}/query`));
   }
   const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
     method,
@@ -109,6 +105,7 @@ async function deployStage(config) {
   }
 }
 
+const mirror = createDetachedCaptureMirror();
 const names = evidence.workers;
 let cleanupPromise;
 function cleanup() {
@@ -119,6 +116,11 @@ function cleanup() {
       } catch {
         evidence.cleanupFailed = true;
       }
+    }
+    try {
+      await mirror.cleanup();
+    } catch {
+      evidence.cleanupFailed = true;
     }
     save();
   })());
@@ -149,21 +151,9 @@ try {
   // Preserve the working immutable capture. The disposable campaign owns
   // only its export, publish and driver Workers, never the capture itself.
   evidence.captureDependency = await verifyPinnedCapture(metadataToken);
-  async function captureGenerations() {
-    return (
-      await api("POST", `/accounts/${account}/d1/database/${CAPTURE_SOURCE}/query`, {
-        sql: "SELECT country,generation,expires_at FROM cove_publication_source_snapshots ORDER BY country",
-      })
-    )[0].results;
-  }
+  const captureGenerations = mirror.readRows;
+  const readSourceState = mirror.readState;
   const initial = new Map((await captureGenerations()).map((r) => [r.country, r.generation]));
-  async function readSourceState() {
-    return (
-      await api("POST", "/accounts/" + account + "/d1/database/" + CAPTURE_SOURCE + "/query", {
-        sql: "SELECT (SELECT COUNT(*) FROM cove_publication_source_snapshots) available,(SELECT expected_markets FROM cove_publication_source_progress WHERE id=1) expected,(SELECT last_synced_at FROM cove_publication_source_identity WHERE id=1) last_synced",
-      })
-    )[0].results[0];
-  }
   // The immutable typed owner capture is cron-driven. Observe a complete
   // new rotation through read-only D1, never an unsupported HTTP route.
   let sourceRow;
@@ -191,17 +181,24 @@ try {
     assert.equal(c.preview_urls, false);
     assert.ok(!c.routes && !c.route && !c.triggers && !c.queues);
     assert.equal(c.vars.COVE_PUBLICATION_ENABLED, "0");
-    assert.equal(c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id, ledger);
+    assert.equal(
+      c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id,
+      "b299be94-f885-47a5-9d0b-3a3ac494065a",
+    );
+    c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id = ledger;
+    c.account_id = account;
     if (lane === "export") {
       assert.equal(
         c.d1_databases.find((x) => x.binding === "SOURCE_DB").database_id,
         "1825b4a1-0329-408d-9cc2-a40e6a17c822",
       );
+      c.d1_databases.find((x) => x.binding === "SOURCE_DB").database_id = DETACHED_CAPTURE_D1;
       assert.ok(!c.r2_buckets);
     } else {
       assert.equal(c.d1_databases.length, 1);
       assert.ok(!JSON.stringify(c).includes(source));
     }
+    assert.ok(!JSON.stringify(c).includes(source));
     c.name = `cove-pub-${run}-${lane}`;
     names.push(c.name);
     c.vars.COVE_PUBLICATION_ENABLED = "1";
@@ -217,6 +214,7 @@ try {
   names.push(name);
   const config = {
     name,
+    account_id: account,
     main: "publication-driver.mjs",
     workers_dev: true,
     preview_urls: false,
@@ -245,7 +243,7 @@ try {
   // Propagation only; these are publication control calls, never storefront
   // cold/performance samples. Retry failures are retained in the evidence.
   await new Promise((r) => setTimeout(r, 25000));
-  const origin = `https://${name}.cove-jibrilmohamud.workers.dev`;
+  const origin = `https://${name}.cove-qa-reads.workers.dev`;
   async function invoke(path, method = "POST") {
     const r = await fetch(origin + path, {
       method,
@@ -288,7 +286,8 @@ try {
         read: async () => ({ rows: await captureGenerations(), state: await readSourceState() }),
       });
       evidence.exportPreparations ||= [];
-      evidence.exportPreparations.push({ cycle, turn, ...prepared });
+      const transfer = await mirror.transfer(initial);
+      evidence.exportPreparations.push({ cycle, turn, ...prepared, transfer });
       save();
       const exported = await invoke("/export");
       const published = await invoke("/publish");
