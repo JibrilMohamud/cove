@@ -3,24 +3,20 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
 
-const account = "d26430caa63ec55f6612e32f36aca5e9";
-const musicDb = "fe9a9dd2-64b8-451c-a356-9ec71d9ee211";
+const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
+// Dedicated empty disabled shadow, not the archived Commons ledger or its migration target.
+const musicDb = "347f6b8b-e101-4ba2-beb7-15fb38231425";
 const primary = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const name = "cove-music-supply-isolated-qa";
 assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
 const deployToken = process.env.CLOUDFLARE_API_TOKEN;
-const metadataToken = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
-const qaReadToken = process.env.COVE_CF_STAGE_D1_READ_TOKEN;
+const readToken = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN;
 assert.ok(
-  [deployToken, metadataToken, qaReadToken].every((x) => typeof x === "string" && x.length >= 20),
-  "Stage Worker deploy, metadata, and D1-read permissions must use scoped credentials",
+  [deployToken, readToken].every((x) => typeof x === "string" && x.length >= 20),
+  "Detached Worker deploy and read-only data plane credentials are required",
 );
-assert.equal(
-  new Set([deployToken, metadataToken, qaReadToken]).size,
-  3,
-  "Isolated music QA must not reuse a Cloudflare write principal for reads",
-);
-const config = JSON.parse(fs.readFileSync("wrangler.music-supply.qa.jsonc", "utf8"));
+assert.notEqual(deployToken, readToken, "Detached QA must not reuse a write principal for reads");
+const config = JSON.parse(fs.readFileSync("wrangler.music-supply.detached-shadow.jsonc", "utf8"));
 assert.equal(config.name, name);
 assert.equal(config.workers_dev, false);
 assert.equal(config.preview_urls, false);
@@ -41,6 +37,43 @@ assert.deepEqual(
   config.r2_buckets.map((x) => x.bucket_name),
   ["cove-music-supply-qa-20261023"],
 );
+// Migration readiness is verified with a read-only query; deployments never
+// migrate production D1, seed supposed rights, or enable pipeline processors.
+const schema = await fetch(
+  "https://api.cloudflare.com/client/v4/accounts/" + account + "/d1/database/" + musicDb + "/query",
+  {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + readToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      sql: "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'music_%' ORDER BY name",
+    }),
+    signal: AbortSignal.timeout(20000),
+  },
+);
+const inspected = await schema.json();
+assert.ok(schema.ok && inspected.success, "Isolated MUSIC_DB schema inspection failed");
+const found = new Set(inspected.result?.[0]?.results?.map((row) => row.name) || []);
+for (const name of [
+  "music_contracts",
+  "music_masters",
+  "music_publication_outbox",
+  "music_analysis_jobs",
+  "music_source_limits",
+  "music_intake_jobs",
+  "music_quality_jobs",
+  "music_stage_events",
+  "music_human_reviews",
+  "music_open_source_candidates",
+  "music_open_discovery_runs",
+  "music_open_discovery_cursors",
+  "music_open_technical_qa",
+  "music_open_review_cases",
+])
+  assert.ok(found.has(name), "Isolated MUSIC_DB migration missing: " + name);
+
 await build({
   entryPoints: ["src/music-supply/worker.ts"],
   bundle: true,
@@ -60,7 +93,7 @@ const run = spawnSync(
     "wrangler",
     "deploy",
     "--config",
-    "wrangler.music-supply.qa.jsonc",
+    "wrangler.music-supply.detached-shadow.jsonc",
   ],
   {
     encoding: "utf8",
@@ -90,7 +123,7 @@ for (let attempt = 0; attempt < 8; attempt++) {
       name +
       "/settings",
     {
-      headers: { authorization: "Bearer " + metadataToken },
+      headers: { authorization: "Bearer " + readToken },
       signal: AbortSignal.timeout(20000),
     },
   );
@@ -126,42 +159,6 @@ for (let attempt = 0; attempt < 8; attempt++) {
   await new Promise((resolve) => setTimeout(resolve, 1500));
 }
 assert.ok(certified, "Isolated disabled music Worker bindings never converged");
-
-// Migration readiness is verified with a read-only query; deployments never
-// migrate production D1, seed supposed rights, or enable pipeline processors.
-const schema = await fetch(
-  "https://api.cloudflare.com/client/v4/accounts/" + account + "/d1/database/" + musicDb + "/query",
-  {
-    method: "POST",
-    headers: {
-      authorization: "Bearer " + qaReadToken,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      sql: "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'music_%' ORDER BY name",
-    }),
-    signal: AbortSignal.timeout(20000),
-  },
-);
-const inspected = await schema.json();
-assert.ok(schema.ok && inspected.success, "Isolated MUSIC_DB schema inspection failed");
-const found = new Set(inspected.result?.[0]?.results?.map((row) => row.name) || []);
-for (const name of [
-  "music_contracts",
-  "music_masters",
-  "music_publication_outbox",
-  "music_analysis_jobs",
-  "music_source_limits",
-  "music_intake_jobs",
-  "music_quality_jobs",
-  "music_stage_events",
-  "music_human_reviews",
-  "music_open_source_candidates",
-  "music_open_discovery_runs",
-  "music_open_discovery_cursors",
-  "music_open_technical_qa",
-])
-  assert.ok(found.has(name), "Isolated MUSIC_DB migration missing: " + name);
 
 console.log(
   "HOSTED_MUSIC_SUPPLY_SHADOW_PASS current Worker code, complete isolated QA D1 schema/R2, all processing switches disabled, no production bindings or routing.",

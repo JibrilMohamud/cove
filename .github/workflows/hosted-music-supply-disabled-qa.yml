@@ -4,7 +4,7 @@ on:
     paths:
       - "src/music-supply/**"
       - "infra/music/**"
-      - "wrangler.music-supply.qa.jsonc"
+      - "wrangler.music-supply.detached-shadow.jsonc"
       - "scripts/build-isolated-music-supply.mjs"
       - "scripts/staging/deploy-music-supply-qa-shadow.mjs"
       - ".github/workflows/hosted-music-supply-disabled-qa.yml"
@@ -13,7 +13,7 @@ on:
     paths:
       - "src/music-supply/**"
       - "infra/music/**"
-      - "wrangler.music-supply.qa.jsonc"
+      - "wrangler.music-supply.detached-shadow.jsonc"
       - "scripts/build-isolated-music-supply.mjs"
       - "scripts/staging/deploy-music-supply-qa-shadow.mjs"
       - ".github/workflows/hosted-music-supply-disabled-qa.yml"
@@ -63,10 +63,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
-      COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
-      COVE_CF_STAGE_D1_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_D1_READ_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
+      COVE_CF_QA_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: f51e8ccbc394e2d6016ff8c2c303d54b
       CLOUDFLARE_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
