@@ -137,3 +137,29 @@ test("LIVE inspection never creates transactions and cannot turn TEST or zero-or
     false,
   );
 });
+
+test("recent or missing production schedule evidence cannot certify reliability", () => {
+  const value = {
+    schema: "cove.production-release-readiness.v1",
+    observedAtMs: Date.now(),
+    ownerEnabled: true,
+    physicalOwnerEnrolled: true,
+    classifiedProducts: 82247,
+    independentlyAuthorizedScopes: 1,
+    positiveAuthorityReady: true,
+    commerce: { enabled: true, liveConfigured: true, liveWitness: { verified: true } },
+  };
+  for (const scheduledWork of [
+    undefined,
+    { healthy: false },
+    { healthy: false, recentFailures: 1 },
+  ]) {
+    const r = assessProductionReadiness({ ...value, scheduledWork });
+    assert.equal(r.passed, false);
+    assert.ok(r.problems.includes("production_scheduled_reliability_unverified"));
+  }
+  assert.equal(
+    assessProductionReadiness({ ...value, scheduledWork: { healthy: true } }).passed,
+    true,
+  );
+});

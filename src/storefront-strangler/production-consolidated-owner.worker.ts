@@ -111,7 +111,15 @@ export class CoveLegalAuthority extends ExistingLegalAuthority{
     const quarantine=!!productionQuarantineReady(env,sql);
     if(!this.releaseLiveCache||this.releaseLiveCache.until<Date.now())this.releaseLiveCache={until:Date.now()+60000,result:inspectExistingLiveCommerce(env.PRIMARY_DB!,env.STRIPE_SECRET_KEY).catch(()=>({verified:false,reason:"live_commerce_read_verification_unavailable"}))};
     const liveWitness=await this.releaseLiveCache.result;
-    return {schema:"cove.production-release-readiness.v1",observedAtMs:Date.now(),ownerEnabled:env.COVE_RIGHTS_OWNER_ENABLED==="1",physicalOwnerEnrolled:productionOwnerConfigured(env),quarantine,classifiedProducts:head?.product_count||0,independentlyAuthorizedScopes:allows,positiveAuthorityReady:!!currentLegalBaselineReady(sql)&&allows>0&&!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",commerce:{enabled:!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",liveConfigured:env.STRIPE_LIVEMODE==="true"&&/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY||"")&&!!env.STRIPE_WEBHOOK_SECRET,liveWitness}};
+    const minute=Math.floor(Date.now()/60000);
+    let scheduledWork:{healthy:boolean;recentFailures:number;latest:Array<{cron:string;slot:number;state:string}>}={healthy:false,recentFailures:0,latest:[]};
+    try{
+      const latest=PRODUCTION_SCHEDULES.map(cron=>sql.exec<{slot:number;state:string}>("SELECT slot,state FROM cove_production_schedule_receipts WHERE cron=? ORDER BY slot DESC LIMIT 1",cron).toArray()[0]).map((row,i)=>({cron:PRODUCTION_SCHEDULES[i],slot:row?.slot??-1,state:row?.state??"missing"}));
+      const recentFailures=sql.exec<{n:number}>("SELECT COUNT(*) n FROM cove_production_schedule_receipts WHERE slot>=? AND state='failed'",minute-15).toArray()[0].n;
+      const ages=[3,10,15,15,70,1470,1470];
+      scheduledWork={healthy:recentFailures===0&&latest.every((r,i)=>r.state==="complete"&&r.slot<=minute&&minute-r.slot<=ages[i]),recentFailures,latest};
+    }catch{/* Missing durable schedule evidence is never healthy. */}
+    return {schema:"cove.production-release-readiness.v1",observedAtMs:Date.now(),ownerEnabled:env.COVE_RIGHTS_OWNER_ENABLED==="1",physicalOwnerEnrolled:productionOwnerConfigured(env),quarantine,classifiedProducts:head?.product_count||0,independentlyAuthorizedScopes:allows,positiveAuthorityReady:!!currentLegalBaselineReady(sql)&&allows>0&&!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",scheduledWork,contentIngestion:{enabled:!quarantine,held:quarantine,reason:quarantine?"production_catalog_positive_ingestion_quarantined":null},commerce:{enabled:!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",liveConfigured:env.STRIPE_LIVEMODE==="true"&&/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY||"")&&!!env.STRIPE_WEBHOOK_SECRET,liveWitness}};
   }
   protected override productionMaintenanceAdmission():boolean{
     const env=this.env as Env;
@@ -214,6 +222,10 @@ export class CoveLegalAuthority extends ExistingLegalAuthority{
             }
             return this.fetch(request);
           }};
+          if(productionQuarantineConfigured(env)&&x.cron==="*/5 * * * *"){
+            sql.exec("CREATE TABLE IF NOT EXISTS cove_production_schedule_holds(cron TEXT NOT NULL,slot INTEGER NOT NULL,operation TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(cron,slot,operation)) WITHOUT ROWID");
+            sql.exec("INSERT OR IGNORE INTO cove_production_schedule_holds VALUES(?,?,?,?)",x.cron,x.slot,"catalog-positive-ingestion","production_catalog_positive_ingestion_quarantined");
+          }
           scheduleBackendOwnedWork({cron:x.cron},nativeBusinessEnv(env,scheduledPort),{
             waitUntil(promise){const task=Promise.resolve(promise);task.catch(()=>{});tasks.push(task);}
           },true);

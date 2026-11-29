@@ -22,6 +22,8 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
     problems.push("catalog_classification_incomplete");
   if (value?.positiveAuthorityReady !== true || !(value?.independentlyAuthorizedScopes > 0))
     problems.push("no_current_independent_positive_legal_authority");
+  if (value?.scheduledWork?.healthy !== true)
+    problems.push("production_scheduled_reliability_unverified");
   if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");
   if (value?.commerce?.liveConfigured !== true)
     problems.push("stripe_live_configuration_incomplete");

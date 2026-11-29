@@ -1,3 +1,4 @@
+import { productionQuarantineCatalogHold } from "./storefront-strangler/production-quarantine-owner";
 import { seedMusicProfiles } from "./features/fore/music-profiles.server";
 import { assertCronResult, assertCronSettled } from "./lib/cron-result-guard";
 import { scopePublicationOwnerEnv } from "./storefront-strangler/publication-owner-routing.server";
@@ -204,6 +205,11 @@ function terminalIngestionResult(value: unknown) {
 }
 
 async function catalogBatch(request: Request, env: BackendEnv) {
+  const hold = productionQuarantineCatalogHold(env.DB);
+  if (hold) {
+    console.info("Catalog positive ingestion held by the canonical quarantine");
+    return json(hold);
+  }
   let input: CatalogBatchInput = {};
   try {
     input = catalogInput(await request.json());

@@ -78,6 +78,7 @@ assert.equal(crons.length, 7);
 let mf;
 let failUpstream = false;
 let upstreamCalls = 0;
+let catalogUpstreamCalls = 0;
 try {
   const migrations = readdirSync("drizzle")
     .filter((n) => n.endsWith(".sql"))
@@ -103,6 +104,12 @@ try {
   markLocalRegionalSourcesFresh(fixtureDb);
   seedLocalScheduledRecommendationJob(fixtureDb);
   if (production) seedLocalProductionMaintenanceQueues(fixtureDb);
+  if (quarantine)
+    fixtureDb
+      .prepare(
+        "UPDATE catalog_state SET status='failed',next_url='https://fixture.invalid/books/',next_run_at=NULL,last_success_at=NULL,lease_token=NULL,lease_until=NULL WHERE id=1",
+      )
+      .run();
   const common = {
     bundle: true,
     format: "esm",
@@ -189,8 +196,11 @@ try {
       upstreamCalls++;
       if (failUpstream) return new Response(null, { status: 503 });
       const url = new URL(request.url);
-      if (url.origin === "https://fixture.invalid" && url.pathname === "/books/")
+      if (url.origin === "https://fixture.invalid" && url.pathname === "/books/") {
+        catalogUpstreamCalls++;
+        if (quarantine) throw Error("quarantined_positive_catalog_must_not_fetch");
         return Response.json({ results: [], count: 0, next: null, previous: null });
+      }
       if (
         url.origin === "https://fixture.invalid" &&
         /^\/api\/fore\/internal\/ingestion\/audio-(scan|discover|align|track)$/.test(url.pathname)
@@ -501,6 +511,9 @@ try {
     await db.batch(observerDdl.slice(at, at + 25));
   const changes = async () =>
     Number((await db.prepare("SELECT n FROM qa_native_schedule_mutation_count").first()).n);
+  const heldCatalogBefore = quarantine
+    ? await db.prepare("SELECT * FROM catalog_state WHERE id=1").first()
+    : null;
   const results = [];
   for (const cron of crons) {
     const result = await tick(cron);
@@ -509,6 +522,28 @@ try {
     assert.deepEqual(await tick(cron), result, "Exact native tick replay: " + cron);
     assert.equal(await changes(), before, "Replay repeated D1 work: " + cron);
     results.push({ cron, completed: true, replayRepeatedWrites: false });
+  }
+  if (quarantine) {
+    assert.equal(
+      catalogUpstreamCalls,
+      0,
+      "Quarantine must hold due positive ingestion before external requests",
+    );
+    assert.deepEqual(
+      await db.prepare("SELECT * FROM catalog_state WHERE id=1").first(),
+      heldCatalogBefore,
+      "Held ingestion must preserve its actual retry cursor and failure history",
+    );
+    const status = JSON.parse(
+      (
+        await db
+          .prepare("SELECT value FROM cove_runtime_config WHERE key='public_service_status'")
+          .first()
+      ).value,
+    );
+    assert.equal(status.components.find((x) => x.id === "storefront").status, "unavailable");
+    assert.equal(status.components.find((x) => x.id === "downloads").status, "unavailable");
+    assert.equal(status.components.find((x) => x.id === "catalog_ingestion").status, "limited");
   }
   assert.deepEqual(
     await db
@@ -639,6 +674,7 @@ try {
           : "cove.consolidated-owner-native.v1",
         productionMaintenanceMode: production,
         productionQuarantineMode: quarantine,
+        positiveCatalogIngestionHeld: quarantine,
         ...(production ? { positiveRightsEnrolled: false } : {}),
         closedGatewayRollbackRehearsed: production,
         nativeBusinessEntrypoint: true,

@@ -1,3 +1,4 @@
+import { hasProductionQuarantineBusinessDb } from "../../storefront-strangler/production-quarantine-owner";
 import { z } from "zod/v3";
 import type { CoveEnv } from "./api.server";
 import { ApiError, now } from "./service";
@@ -38,6 +39,7 @@ const projectNotice = (row: Notice) => ({
  */
 export async function refreshPublicStatus(env: CoveEnv) {
   const at = now();
+  const quarantine = hasProductionQuarantineBusinessDb(env.DB);
   const [market, catalog, sample, audio, assets] = await Promise.all([
     env.DB.prepare(
       "SELECT 1 ready FROM storefront_markets WHERE market_status='active' LIMIT 1",
@@ -92,34 +94,41 @@ export async function refreshPublicStatus(env: CoveEnv) {
       {
         id: "storefront",
         label: "Bookstore backend",
-        status: market ? "operational" : "unavailable",
-        detail: market
-          ? "The catalog database and storefront configuration responded."
-          : "The storefront is not ready to serve catalog requests.",
+        status: !quarantine && market ? "operational" : "unavailable",
+        detail: quarantine
+          ? "Catalog access is withheld while content authorization is reviewed."
+          : market
+            ? "The catalog database and storefront configuration responded."
+            : "The storefront is not ready to serve catalog requests.",
       },
       {
         id: "downloads",
         label: "Stored ebook downloads",
-        status:
-          storage === "operational" &&
-          assets.results.some(
-            (r) =>
-              ["pending", "retry", "failed", "downloading"].includes(r.epub_status) && r.count > 0,
-          )
+        status: quarantine
+          ? "unavailable"
+          : storage === "operational" &&
+              assets.results.some(
+                (r) =>
+                  ["pending", "retry", "failed", "downloading"].includes(r.epub_status) &&
+                  r.count > 0,
+              )
             ? "limited"
             : storage,
-        detail:
-          storage === "operational"
+        detail: quarantine
+          ? "Downloads are withheld while content authorization is reviewed."
+          : storage === "operational"
             ? `${assets.results.find((r) => r.epub_status === "completed")?.count || 0} EPUBs have stored records; ${assets.results.filter((r) => ["pending", "retry", "downloading"].includes(r.epub_status)).reduce((n, r) => n + r.count, 0)} await storage. A sample storage lookup passed; this is not a full-file integrity audit.`
             : "Stored-media availability could not be confirmed.",
       },
       {
         id: "catalog_ingestion",
         label: "Catalog updates",
-        status: catalogFresh ? "operational" : "limited",
-        detail: catalogFresh
-          ? "The background catalog job has made recent progress."
-          : "Background updates are delayed. Existing indexed titles may still be available.",
+        status: !quarantine && catalogFresh ? "operational" : "limited",
+        detail: quarantine
+          ? "New catalog publication is paused while content authorization is reviewed."
+          : catalogFresh
+            ? "The background catalog job has made recent progress."
+            : "Background updates are delayed. Existing indexed titles may still be available.",
       },
       {
         id: "biosync",

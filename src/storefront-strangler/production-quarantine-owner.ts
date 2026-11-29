@@ -72,3 +72,13 @@ export function quarantineBusinessRoute(request: Request) {
     !url.search && request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund"
   );
 }
+
+/** Catalog normalization can issue new publication/rights commands. While
+ * every scope is denied, hold that optional positive work explicitly. This
+ * brand exists only on an owner-created facade after durable quarantine
+ * admission; request fields and environment strings cannot mint it. */
+export function productionQuarantineCatalogHold(db: unknown) {
+  return hasProductionQuarantineBusinessDb(db)
+    ? { held: true, reason: "production_catalog_positive_ingestion_quarantined", pagesAttempted: 0 }
+    : null;
+}
