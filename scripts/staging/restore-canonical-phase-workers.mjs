@@ -39,7 +39,7 @@ async function putJson(request, url, token, body) {
 export async function restoreOwnedStageWorkers(env, request = fetch) {
   const plan = ownedStageParkPlan(env);
   if (!plan.length) return { parked: 0 };
-  const token = env.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN;
+  const token = env.COVE_CF_PROD_MAINTENANCE_TOKEN;
   assert.ok(typeof token === "string" && token.length >= 20, "Scoped stage Editor token absent");
   let parked = 0;
   for (const { name, version } of plan) {

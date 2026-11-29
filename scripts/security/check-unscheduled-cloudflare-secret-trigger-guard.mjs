@@ -60,7 +60,8 @@ export function verifySecretJobGuard(source, name) {
           ]
         : name === "private-qa"
           ? [
-              "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
+              "secrets.COVE_CF_PROD_MAINTENANCE_TOKEN",
+              "secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
               "secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN",
               "secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN",
             ]
@@ -74,6 +75,10 @@ export function verifySecretJobGuard(source, name) {
     assert.ok(!job.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
     assert.ok(!job.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
     assert.ok(job.includes("verify-temporary-worker-maintenance.mjs disabled-owner-handshake"));
+  }
+  if (name === "private-qa") {
+    assert.ok(!job.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+    assert.ok(job.includes("verify-temporary-worker-maintenance.mjs continuous-publication"));
   }
   for (const credential of credentials) {
     assert.ok(job.includes(credential), "Protected job missing reviewed credential: " + credential);
@@ -131,7 +136,8 @@ for (const [stem, name] of PRIVILEGED_JOBS) {
               "secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
             ]
           : [
-              "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
+              "secrets.COVE_CF_PROD_MAINTENANCE_TOKEN",
+              "secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
               "secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN",
               "secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN",
             ];

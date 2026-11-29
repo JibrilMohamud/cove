@@ -38,9 +38,12 @@ jobs:
       VERCEL: "0"
       COVE_CLOUDFLARE_SSR_PILOT: "1"
       COVE_PAIR_RELEASE_FREEZE: "1"
-      CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
-      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "f51e8ccbc394e2d6016ff8c2c303d54b"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
       CLOUDFLARE_SEND_METRICS: "false"
+      COVE_CF_QA_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN }}
+      COVE_REAL_CATALOG_SNAPSHOT_D1_ID: "3d7cea65-e91b-47b7-8496-2af60ae44d82"
+      COVE_REAL_CATALOG_SNAPSHOT_D1_NAME: "cove-real-catalog-snapshot-20261125"
     steps:
       - name: Checkout exact earlier benchmark revision
         uses: actions/checkout@v6
@@ -68,10 +71,17 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$COVE_CF_QA_DATA_PLANE_READ_TOKEN"
+          test "$CLOUDFLARE_API_TOKEN" != "$COVE_CF_QA_DATA_PLANE_READ_TOKEN"
           test "$(git -C baseline rev-parse HEAD)" = "2ae0431c02da435797e749b9d46201583d47ea91"
           test "$(git -C candidate rev-parse HEAD)" = "6c1e78041708e1d00883beb14565a96d631246e9"
           node --check harness/scripts/performance/cloudflare-paired-regression.mjs
           grep -q 'COVE_SSR_STAGING = "1"' candidate/wrangler.frontend.staging.toml
+      - name: Verify protected detached catalog snapshot receipt
+        working-directory: harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/staging/detached-real-catalog-copy-receipt.mjs --verify
       - name: Independently install and build earlier revision
         working-directory: baseline
         run: |
@@ -109,9 +119,12 @@ jobs:
         run: |
           # The exact allowlist prevents deleting main staging or production.
           # Missing workers are harmless when a build failed before deploy.
+          set -euo pipefail
+          test "$CLOUDFLARE_ACCOUNT_ID" = "f51e8ccbc394e2d6016ff8c2c303d54b"
           for script in cove-perf-baseline-staging cove-perf-current-staging; do
-            curl -sS --max-time 20 -X DELETE \
+            status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X DELETE \
               -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
               "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$script?force=true" \
-              >/dev/null || true
+              )"
+            test "$status" = 200 || test "$status" = 404
           done
