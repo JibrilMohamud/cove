@@ -85,6 +85,7 @@ on:
       - "scripts/performance/cloudflare-concurrency.mjs"
       - "scripts/performance/strict-capacity-response-diagnostics*.mjs"
       - "scripts/check-cloudflare-ssr-staging.mjs"
+      - "scripts/performance/native-ssr-runner-admission*.mjs"
       - "scripts/performance/deploy-cloudflare-staging.mjs"
       - "scripts/cloudflare-deployment-readiness.mjs"
       - "scripts/check-cloudflare-deployment-readiness.mjs"
@@ -164,6 +165,7 @@ jobs:
           node --test scripts/performance/strict-capacity-response-diagnostics.test.mjs
           node scripts/check-cove-request-context.mjs
           node scripts/check-storefront-hedged.mjs
+          node --test scripts/performance/native-ssr-runner-admission.test.mjs
       - name: Build Cloudflare-native frontend
         run: npm run build
       - name: Verify static and SSR artifacts
@@ -191,10 +193,18 @@ jobs:
       group: cove-exclusive-real-primary-cold-acceptance
       queue: max
       cancel-in-progress: false
-    # Use a stable hosted runner with published Playwright system dependencies.
-    # The moving ubuntu-latest 26.04 image hit Ubuntu repository DNS failures.
+    # GitHub's standard runners have no fixed geography. Admit physical US
+    # egress before deployment, never by timed results or spoofed headers.
+    # Every admitted cohort must pass; a wholly ineligible pool fails closed.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slot: us-a, image: ubuntu-24.04 }
+          - { slot: us-b, image: ubuntu-24.04 }
+          - { slot: us-c, image: ubuntu-22.04 }
     environment: cove-production-release-audit
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 25
     env:
       COVE_CLOUDFLARE_SSR_PILOT: "1"
@@ -203,6 +213,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
       CLOUDFLARE_SEND_METRICS: "false"
       COVE_SSR_STAGING_ORIGIN: "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev"
+      COVE_NATIVE_SSR_REQUIRED_COUNTRY: "US"
+      COVE_NATIVE_SSR_SLOT: ${{ matrix.slot }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -219,32 +231,43 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      - name: Admit physical licensed-market runner before any stage request
+        id: geo
+        run: node scripts/performance/native-ssr-runner-admission.mjs admit
       - run: npm ci
+        if: steps.geo.outputs.admitted == 'true'
       - name: Require Cloudflare credentials
+        if: steps.geo.outputs.admitted == 'true'
         shell: bash
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "Cloudflare credential unavailable"; exit 1; }
       - name: Verify independently deployed primary-only D1 Read provider credential and private service
+        if: steps.geo.outputs.admitted == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
         run: node scripts/staging/verify-canonical-readonly-service.mjs --require-distinct-inventory
       - name: Build immutable reviewed production-source staging artifact
+        if: steps.geo.outputs.admitted == 'true'
         run: npm run build
       - name: Verify temporary exact native SSR Worker maintenance authority
+        if: steps.geo.outputs.admitted == 'true'
         env:
           COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
         run: node scripts/release/verify-temporary-worker-maintenance.mjs native-ssr-stage
       - name: Deploy staging only (no custom domain or traffic migration)
+        if: steps.geo.outputs.admitted == 'true'
         run: node scripts/performance/deploy-cloudflare-staging.mjs
       - name: Reject all active SSR versions retaining native production D1
+        if: steps.geo.outputs.admitted == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
         run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory
       - name: Independently cold-deploy and strictly benchmark three times
+        if: steps.geo.outputs.admitted == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -284,18 +307,28 @@ jobs:
             exit 1
           fi
       - name: Install Chromium for independent LCP measurement
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
         run: npx playwright install --with-deps chromium
       - name: Measure protected Worker homepage TTFB and LCP in fresh browsers
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
         run: node scripts/performance/cloudflare-browser.mjs
       - name: Gate concurrent licensed storefront reads (1/4/8/16 in-flight)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
         run: node scripts/performance/cloudflare-concurrency.mjs
+      - name: Record complete licensed cohort only after every gate succeeds
+        if: steps.geo.outputs.admitted == 'true'
+        run: node scripts/performance/native-ssr-runner-admission.mjs complete
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cloudflare-native-ssr-staging-performance
+          name: native-ssr-runner-${{ github.run_attempt }}-${{ matrix.slot }}
+          path: artifacts/native-ssr-runner.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.geo.outputs.admitted == 'true' }}
+        with:
+          name: cloudflare-native-ssr-staging-performance-${{ github.run_attempt }}-${{ matrix.slot }}
           path: |
             artifacts/cloudflare-ssr-staging-performance.json
             artifacts/cloudflare-ssr-staging-performance-1.json
@@ -305,3 +338,28 @@ jobs:
             artifacts/cloudflare-concurrency-performance.json
           if-no-files-found: ignore
           retention-days: 14
+
+  licensed-acceptance:
+    # Fail closed unless every admitted performance cohort succeeds.
+    needs: [verify, deploy-staging]
+    if: >-
+      always() &&
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_isolated_stage_only == true &&
+      inputs.reviewed_main_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-ssr-runner-${{ github.run_attempt }}-*
+          path: artifacts/native-ssr-admission
+      - name: Require all admitted cohorts to pass and at least one licensed cohort
+        env:
+          COVE_NATIVE_SSR_COHORT_RESULT: ${{ needs.deploy-staging.result }}
+        run: node scripts/performance/native-ssr-runner-admission.mjs verify

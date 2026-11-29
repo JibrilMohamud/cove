@@ -25,6 +25,8 @@ export function verifiedFirstPageShelf(
     bootstrap.catalog?.preview !== true ||
     !Array.isArray(bootstrap.catalog.results) ||
     bootstrap.catalog.results.length > 60 ||
+    (bootstrap.catalog.results.length === 0 &&
+      (bootstrap.catalog.count !== 0 || bootstrap.catalog.next !== null)) ||
     !bootstrap.catalog.results.every(
       (book) => book && typeof book.productId === "string" && book.productId.length > 0,
     )

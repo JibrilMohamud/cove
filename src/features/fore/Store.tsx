@@ -1704,7 +1704,7 @@ export function StorePage({
           <span className="catalog-count">
             {result.isFetching && !result.data
               ? "Finding books…"
-              : catalogDisplay?.preview
+              : catalogDisplay?.preview && catalogDisplay.results.length > 0
                 ? "Books available to read"
                 : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
             {catalogDisplay?.ingestion?.status === "running" && <small> · Catalog updating</small>}

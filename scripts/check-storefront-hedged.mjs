@@ -214,6 +214,28 @@ try {
     assert.equal(value, null, "Invalid or unsigned alternate must not publish books");
   }
 
+  // A successful local, territory-verified lean query can prove a lawful
+  // empty shelf; a missing result or empty remote response remains invalid.
+  const empty = {
+    ...payload,
+    catalog: { results: [], count: 0, next: null, preview: true },
+  };
+  for (const [country, body, timing, accepted] of [
+    ["CA", empty, "cove_lean;dur=0.0", true],
+    ["US", empty, "cove_lean;dur=0.0", false],
+    ["CA", empty, "", false],
+    ["CA", { ...empty, catalog: { ...empty.catalog, count: 1 } }, "cove_lean;dur=0", false],
+    ["CA", { ...empty, catalog: { ...empty.catalog, next: "/page2" } }, "cove_lean;dur=0", false],
+  ]) {
+    const local = await hedgedStorefrontBootstrap(
+      source,
+      async () => Response.json(body, { headers: { "server-timing": timing } }),
+      async () => new Response(null, { status: 503 }),
+      { verifiedLocalCountry: country, hedgeAfterMs: 5, timeoutMs: 100 },
+    );
+    assert.equal(Boolean(local), accepted);
+  }
+
   const withoutCountry = new Headers(source.headers);
   withoutCountry.delete("x-vercel-ip-country");
   alternateCalls = 0;
