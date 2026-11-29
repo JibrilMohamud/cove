@@ -103,10 +103,16 @@ try {
   fs.writeFileSync(
     publicConfig,
     owner
-      .browserConfig(interactive ? src.replace(
-        'FORE_PUBLIC_URL = "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev"',
-        'FORE_PUBLIC_URL = "https://checkout-qa.covereads.com"\nCOVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT = "' + owner.expires + '"'
-      ) : src)
+      .browserConfig(
+        interactive
+          ? src.replace(
+              'FORE_PUBLIC_URL = "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev"',
+              'FORE_PUBLIC_URL = "https://checkout-qa.covereads.com"\nCOVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT = "' +
+                owner.expires +
+                '"',
+            )
+          : src,
+      )
       .replace(
         'main = ".output/server/index.mjs"',
         'main = ".output/server/commerce-qa-ingress.mjs"',
@@ -312,33 +318,39 @@ try {
   if (interactive) {
     const end = Math.min(Number(owner.expires) - 60_000, Date.now() + 15 * 60_000);
     assert.ok(end > Date.now(), "Preview owner lifetime exhausted");
-    const message = "Private Stripe TEST checkout ready: https://checkout-qa.covereads.com/ (expires " + new Date(end).toISOString() + "). Sign in, search Cove Synthetic QA Edition, and use a Stripe test card. No production charge. This interactive run is not automated acceptance.";
+    const message =
+      "Private Stripe TEST checkout ready: https://checkout-qa.covereads.com/ (expires " +
+      new Date(end).toISOString() +
+      "). Sign in, search Cove Synthetic QA Edition, and use a Stripe test card. No production charge. This interactive run is not automated acceptance.";
     console.log(message);
-    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
+    if (process.env.GITHUB_STEP_SUMMARY)
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
     // Keep the Stripe CLI relay and private owner alive only for this session.
     while (Date.now() < end) {
       assert.equal(listener.exitCode, null, "Stripe TEST listener exited");
-      await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(0, end-Date.now()))));
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(5000, Math.max(0, end - Date.now()))),
+      );
     }
     console.log("Interactive preview window closed; no certification assertion made.");
   } else {
-  const result = await new Promise((resolve, reject) => {
-    const child = spawn("node", ["scripts/staging/check-deployed-commerce-browser.mjs"], {
-      env,
-      stdio: "inherit",
+    const result = await new Promise((resolve, reject) => {
+      const child = spawn("node", ["scripts/staging/check-deployed-commerce-browser.mjs"], {
+        env,
+        stdio: "inherit",
+      });
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 650000);
+      child.once("error", (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+      child.once("close", (code, signal) => {
+        clearTimeout(timeout);
+        resolve({ code, signal });
+      });
     });
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 650000);
-    child.once("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.once("close", (code, signal) => {
-      clearTimeout(timeout);
-      resolve({ code, signal });
-    });
-  });
-  assert.equal(result.code, 0, "Authenticated deployed browser QA did not pass");
-  console.log("PASS: protected QA customer journey ran against real nonproduction Worker.");
+    assert.equal(result.code, 0, "Authenticated deployed browser QA did not pass");
+    console.log("PASS: protected QA customer journey ran against real nonproduction Worker.");
   }
 } finally {
   // Emit only fixed HTTP statuses, never CLI lines, event IDs or secrets.
