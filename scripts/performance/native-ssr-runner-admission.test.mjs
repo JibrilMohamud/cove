@@ -68,3 +68,20 @@ test("protected diagnostics require the final settled deployment, not just geogr
   }
   assert.doesNotMatch(stage, /cloudflare-eight-burst-stability\.mjs/);
 });
+
+test("protected owner artifacts are retained before frontend cleanup and verified twice", () => {
+  const source = readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml", "utf8");
+  const stage = source.slice(source.indexOf("  deploy-staging:"));
+  const retain = stage.indexOf("node scripts/release/owner-first-paint-artifacts.mjs retain");
+  const before = stage.indexOf(
+    "--owner-first-paint --require-distinct-inventory --require-split-owner",
+  );
+  const build = stage.indexOf("run: npm run build");
+  const after = stage.indexOf("--ssr --require-distinct-inventory --require-split-owner");
+  assert.ok(retain >= 0 && retain < before && before < build && build < after);
+  const verify = source.slice(source.indexOf("  verify:"), source.indexOf("  admit-campaign:"));
+  const proofBefore = verify.indexOf("node scripts/release/owner-first-paint-artifacts.mjs retain");
+  const proofBuild = verify.indexOf("run: npm run build");
+  const proofAfter = verify.indexOf("node scripts/release/owner-first-paint-artifacts.mjs compare");
+  assert.ok(proofBefore >= 0 && proofBefore < proofBuild && proofBuild < proofAfter);
+});
