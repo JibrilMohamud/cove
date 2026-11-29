@@ -8,9 +8,11 @@ const bootstrap = fs.readFileSync(
   "utf8",
 );
 assert.match(bootstrap, /withCompletedAnonymousMarketReads\(/);
+assert.match(bootstrap, /const presentationScope = readonlyPresentationScope\(env\.DB!\)/);
+assert.match(bootstrap, /withCompletedAnonymousMarketReads\([\s\S]*?presentationScope,/);
 assert.match(bootstrap, /env\.COVE_SSR_STAGING === "1"/);
 assert.match(bootstrap, /firstPaintStorefrontShelf\(readEnv, null, trustedCountry, d1Metrics/);
-assert.match(bootstrap, /env\.DB : undefined/);
+assert.match(bootstrap, /presentationScope : undefined/);
 const { code } = await transform(source, { loader: "ts", format: "esm" });
 const { withCompletedAnonymousMarketReads: completed, safeMarketKey } = await import(
   "data:text/javascript;base64," + Buffer.from(code).toString("base64")

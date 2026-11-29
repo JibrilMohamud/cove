@@ -9,6 +9,7 @@ import {
 } from "./storefront-inflight-public-metadata";
 import { withRequestFirstPaintReadBatch } from "./storefront-request-read-batch";
 import type { CoveEnv } from "./api.server";
+import { readonlyPresentationScope } from "../../lib/cloudflare-native-bindings.server";
 import type { FirstPaintD1QueryMetrics } from "./catalog-model.server";
 
 /**
@@ -81,6 +82,7 @@ export async function serveLeanAnonymousBootstrap(
     ? { ...env, DB: withRequestFirstPaintReadBatch(env.DB!) }
     : env;
   const rawDb = readEnv.DB!;
+  const presentationScope = readonlyPresentationScope(env.DB!);
   // Stage evidence: geo-replica metadata sessions stalled for 1.5-5.8s
   // while the concurrently executed primary rights SQL finished in ~90ms.
   // This is PUBLIC presentation data only, but each request needs a fresh
@@ -96,7 +98,7 @@ export async function serveLeanAnonymousBootstrap(
           withInFlightAnonymousMarketReads(rawDb, () => {
             timings.context_joined = 0;
           }),
-          env.DB!,
+          presentationScope,
           () => {
             timings.context_completed_hit = 0;
           },
@@ -155,7 +157,7 @@ export async function serveLeanAnonymousBootstrap(
       preparedShelf
         ? preparedShelf(trustedCountry)
         : firstPaintStorefrontShelf(readEnv, null, trustedCountry, d1Metrics,
-            env.COVE_SSR_STAGING === "1" ? env.DB : undefined),
+            env.COVE_SSR_STAGING === "1" ? presentationScope : undefined),
     ),
     pagePromise,
   ]);

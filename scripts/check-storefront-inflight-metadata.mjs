@@ -136,9 +136,10 @@ try {
   );
   assert.match(bootstrap, /env\.COVE_SSR_STAGING === "1"/);
   assert.match(bootstrap, /withInFlightAnonymousMarketReads\(rawDb/);
+  assert.match(bootstrap, /const presentationScope = readonlyPresentationScope\(env\.DB!\)/);
   assert.match(
     bootstrap,
-    /firstPaintStorefrontShelf\(readEnv, null, trustedCountry, d1Metrics,\s*env\.COVE_SSR_STAGING === "1" \? env\.DB : undefined\)/,
+    /firstPaintStorefrontShelf\(readEnv, null, trustedCountry, d1Metrics,\s*env\.COVE_SSR_STAGING === "1" \? presentationScope : undefined\)/,
   );
   assert.match(bootstrap, /context\.rightsCountry !== trustedCountry/);
   assert.match(bootstrap, /await timed\("limit", enforceFirstPaintRateLimit/);
