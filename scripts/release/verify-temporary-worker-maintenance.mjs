@@ -7,6 +7,8 @@ const ingress="9fd58acf99854aa2908b2159e885191e";
 const handoff="c1299777099247d3b86e2e469b8e37e9";
 export const profiles=Object.freeze({
   owner:[owner],
+  "disabled-owner-handshake":["422892c2209c4542bda33ef488167d26"],
+  "disabled-backend-deploy":["8737ad3ed26b459a84ce1c5bc50aeb8a","422892c2209c4542bda33ef488167d26"],
   "sounds-disable":["8737ad3ed26b459a84ce1c5bc50aeb8a","4cd2947cb2fd421a9be1e03ec9639910"],
   "biosync-activate":[owner,ingress],
   gateway:["9695f5250e7c490b9d80b586f547afc7"],

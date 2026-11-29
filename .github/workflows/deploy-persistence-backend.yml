@@ -232,22 +232,25 @@ jobs:
           EOF
           fi
 
-      # Worker secrets are owned by Cloudflare. Wrangler preserves them on deploy.
-      # Keep dashboard-owned configuration (including existing audio URLs) intact.
-      - name: Check deployment credentials
+      # No standing editor or account-wide deployment authority.
+      - name: Verify temporary exact backend and verifier maintenance authority
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: node scripts/release/verify-temporary-worker-maintenance.mjs disabled-backend-deploy
+
+      - name: Require separate production metadata and maintenance credentials
         id: deploy_auth
         shell: bash
         env:
-          CF_TOKEN: ${{ secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN }}
+          CF_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           CF_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
-          CF_PROBE_WORKERS_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
         run: |
-          if [ -n "$CF_TOKEN" ] && [ -n "$CF_METADATA_READ_TOKEN" ] && [ -n "$CF_PROBE_WORKERS_TOKEN" ] && [ "$CF_TOKEN" != "$CF_METADATA_READ_TOKEN" ] && [ "$CF_TOKEN" != "$CF_PROBE_WORKERS_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Protected production deploy requires distinct scoped backend Editor, metadata reader and ephemeral-handshake Worker credentials."
-          fi
+          set -euo pipefail
+          test "${#CF_TOKEN}" -ge 20
+          test "${#CF_METADATA_READ_TOKEN}" -ge 20
+          test "$CF_TOKEN" != "$CF_METADATA_READ_TOKEN"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Deny direct production D1 schema migration from deployment CI
         # No production D1-write token may enter this pipeline. Use a
@@ -270,7 +273,7 @@ jobs:
         id: deploy
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN }}
+          apiToken: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           accountId: "d26430caa63ec55f6612e32f36aca5e9"
           command: deploy --config wrangler.backend.deploy.toml --keep-vars
 
@@ -285,9 +288,10 @@ jobs:
         if: ${{ steps.deploy_auth.outputs.enabled == 'true' && (inputs.worker_name == '' || inputs.worker_name == 'cove-persistence-backend') && (inputs.d1_database_id == '' || inputs.d1_database_id == '4bd657ac-8789-403e-a28c-93aba8d0a989') }}
         env:
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
-          COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
-        run: node scripts/prove-production-owner-handshake.mjs
+        run: node scripts/prove-production-owner-handshake.mjs --backend-deploy
 
       - name: Require consecutive live catalog responses after backend deployment
         # Credential/DO handshake alone did not catch the burst of 5xx during
