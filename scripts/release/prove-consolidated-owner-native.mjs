@@ -315,6 +315,22 @@ try {
     });
     assert.equal(scope.allowed, false);
     assert.equal(scope.baselineAllowed, false);
+    let blanket = await invoke("quarantine-capture", {challenge:"c".repeat(64)});
+    while (!blanket.complete) {
+      const input = {captureId:blanket.captureId,index:blanket.nextIndex};
+      blanket = await invoke("quarantine-capture-next",input);
+      if (blanket.nextIndex > input.index) {
+        const replay = await invoke("quarantine-capture-next",input);
+        assert.equal(replay.replayed,true);
+        assert.equal(replay.productCount,blanket.productCount);
+      }
+    }
+    assert.equal(blanket.productCount,capture.productCount);
+    const blanketDenial = await invoke("quarantine-publish",{captureId:blanket.captureId});
+    assert.equal(blanketDenial.independentlyAuthorized,0);
+    assert.equal(blanketDenial.allUnknownScopesDenied,true);
+    assert.equal(blanketDenial.authorizing,false);
+    assert.equal((await invoke("inspect",{productId:"unknown-native-product",territory:"US",format:"ebook",channel:"retail"})).baselineAllowed,false);
     console.log(
       "PASS: actual production all-deny baseline capture, exact page recovery, atomic publication and unknown-scope denial",
       JSON.stringify({ products: capture.productCount, scopes: capture.scopeCount }),

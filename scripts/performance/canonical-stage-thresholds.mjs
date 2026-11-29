@@ -6,6 +6,25 @@ export const CANONICAL_STAGE_THRESHOLDS = Object.freeze({
   p99TtfbMs: 800,
   p95TtfbMs: 650,
 });
+export const RELEASE_PERFORMANCE_POLICY = Object.freeze({
+  schema: "cove.release-performance-policy.v1",
+  maxTtfbMs: 1500,
+  smallCohortP75Ms: 650,
+  largeCohortP95Ms: 800,
+  sustainedP95Ms: 600,
+  sustainedP99Ms: 800,
+  browserLcpP75Ms: 2500,
+});
+export function sustainedLatencyPass(maxMs, p95Ms, p99Ms) {
+  return (
+    [maxMs, p95Ms, p99Ms].every((x) => Number.isFinite(x) && x >= 0) &&
+    p95Ms <= p99Ms &&
+    p99Ms <= maxMs &&
+    maxMs < RELEASE_PERFORMANCE_POLICY.maxTtfbMs &&
+    p95Ms < RELEASE_PERFORMANCE_POLICY.sustainedP95Ms &&
+    p99Ms < RELEASE_PERFORMANCE_POLICY.sustainedP99Ms
+  );
+}
 
 export function canonicalStageP95Limit(concurrency) {
   if (![1, 4, 8, 16, 32].includes(concurrency))
@@ -19,10 +38,14 @@ export function canonicalStageP95Limit(concurrency) {
 // One to three observations are too few for a useful percentile gate.
 export function cohortLatencyPass(count, maxMs, p75Ms, p95Ms) {
   if (!Number.isSafeInteger(count) || count < 1) return false;
-  if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs >= 1500) return false;
+  if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs >= RELEASE_PERFORMANCE_POLICY.maxTtfbMs)
+    return false;
   if (count < 4) return true;
   const value = count < 24 ? p75Ms : p95Ms;
-  const limit = count < 24 ? 650 : 800;
+  const limit =
+    count < 24
+      ? RELEASE_PERFORMANCE_POLICY.smallCohortP75Ms
+      : RELEASE_PERFORMANCE_POLICY.largeCohortP95Ms;
   return Number.isFinite(value) && value >= 0 && value <= maxMs && value < limit;
 }
 

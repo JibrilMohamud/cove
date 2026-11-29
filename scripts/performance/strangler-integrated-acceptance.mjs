@@ -1,6 +1,10 @@
 // Immutable-SHA hosted acceptance. Dedicated synthetic D1 only; no customer traffic.
 import assert from "node:assert/strict";
-import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
+import {
+  cohortTimesPass,
+  sustainedLatencyPass,
+  RELEASE_PERFORMANCE_POLICY,
+} from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -272,7 +276,7 @@ try {
   assert.equal(dropped, 0, "Offered arrivals dropped");
   assert.equal(summary.valid, offered, "Sustained requests failed");
   assert.ok(
-    summary.p95 < 600 && summary.p99 < 800 && summary.max < 1500,
+    sustainedLatencyPass(summary.max, summary.p95, summary.p99),
     "Integrated 100-RPS tails exceeded release envelope",
   );
   // Report actual rendered LCP of this deployed, bearer-gated Worker,
@@ -347,7 +351,7 @@ try {
   save();
   assert.equal(mobileLcp.length, 5, "Stage mobile LCP observations must exist");
   assert.ok(
-    evidence.stageMobileLcp.p75Ms < 2500 &&
+    evidence.stageMobileLcp.p75Ms < RELEASE_PERFORMANCE_POLICY.browserLcpP75Ms &&
       mobileSamples.every((sample) => sample.status === 200 && !sample.pageErrors.length),
     "Stage mobile LCP or browser errors exceeded the preview acceptance gate",
   );

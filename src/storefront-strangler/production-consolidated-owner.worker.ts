@@ -1,9 +1,10 @@
 /* eslint-disable prettier/prettier -- private production persistence candidate */
 import {createCurrentLegalOwnerServiceSchema,handleCurrentLegalOwnerService,CURRENT_LEGAL_BASELINE_PREFIX} from "./current-legal-owner-service";
-import {invalidateCurrentLegalBaseline,hashLegalBaseline} from "./current-legal-owner-baseline";
+import {invalidateCurrentLegalBaseline,hashLegalBaseline,currentLegalBaselineReady} from "./current-legal-owner-baseline";
 import {bindProductionQuarantineBusinessDb,productionOwnerConfigured,productionQuarantineConfigured,productionQuarantineReady,quarantineNegativeCommand,quarantineBusinessRoute,QUARANTINE_STATUS,type QuarantineEnv} from "./production-quarantine-owner";
 import {WorkerEntrypoint} from "cloudflare:workers";
 export {CoveStorefrontReadEntrypoint} from "./owner-first-paint-entrypoint";
+export {CoveReleaseReadiness} from "./production-release-readiness";
 import {handleLiteraryOwnerService,type LiteraryOwnerServiceEnv} from "./literary-owner-service";
 import {LITERARY_READ_ROUTE,LITERARY_HANDOFF_ROUTE,LITERARY_PUBLICATION_ROUTE} from "./literary-owner-protocol";
 import {readPublicationSource} from "./publication-source-reader";
@@ -99,6 +100,14 @@ function scheduleInput(raw:unknown){
   return {cron:x.cron,slot:Number(x.slot)};
 }
 export class CoveLegalAuthority extends ExistingLegalAuthority{
+  async releaseReadiness(){
+    const env=this.env as Env,sql=this.ctx.storage.sql as AuthoritySql;
+    let head;
+    try{head=sql.exec<{generation:number;product_count:number;scope_count:number;valid_until_ms:number;owner_epoch:number;withdrawal_sequence:number}>("SELECT g.* FROM cove_baseline_head h JOIN cove_baseline_generations g ON g.generation=h.generation WHERE h.singleton=1 AND g.state='sealed'").toArray()[0];}catch{return {schema:"cove.production-release-readiness.v1",observedAtMs:Date.now(),initialized:false,problem:"canonical_baseline_absent"};}
+    const allows=head?sql.exec<{n:number}>("SELECT COUNT(*) n FROM cove_baseline_decisions WHERE generation=? AND verdict='allow' AND valid_until_ms>?",head.generation,Date.now()).toArray()[0]?.n||0:0;
+    const quarantine=!!productionQuarantineReady(env,sql);
+    return {schema:"cove.production-release-readiness.v1",observedAtMs:Date.now(),ownerEnabled:env.COVE_RIGHTS_OWNER_ENABLED==="1",physicalOwnerEnrolled:productionOwnerConfigured(env),quarantine,classifiedProducts:head?.product_count||0,independentlyAuthorizedScopes:allows,positiveAuthorityReady:!!currentLegalBaselineReady(sql)&&allows>0&&!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",commerce:{enabled:!quarantine&&productionOwnerConfigured(env)&&env.COVE_RIGHTS_OWNER_ENABLED==="1",liveConfigured:env.STRIPE_LIVEMODE==="true"&&/^sk_live_/.test(env.STRIPE_SECRET_KEY||"")&&!!env.STRIPE_WEBHOOK_SECRET}};
+  }
   protected override productionMaintenanceAdmission():boolean{
     const env=this.env as Env;
     return productionOwnerConfigured(env)&&(!productionQuarantineConfigured(env)||

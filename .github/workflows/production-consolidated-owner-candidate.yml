@@ -47,6 +47,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/release/production-consolidation.test.mjs scripts/release/archive-production-biosync-bridge.test.mjs
+      - run: node --test scripts/release/production-owner-cutover.test.mjs
       - run: python3 -m unittest scripts.audio_pipeline.test_biosync_production_owner_transport
       - run: python3 -m py_compile scripts/audio_pipeline/biosync_canary.py scripts/audio_pipeline/biosync_production_owner_transport.py
       - run: node --test scripts/release/activate-production-literary-budget-owner.test.mjs
@@ -83,3 +84,6 @@ jobs:
       - name: Exercise all seven production-mode schedules in disposable workerd
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs --production-maintenance'
+      - name: Exercise full catalog denial capture, quarantine and all seven schedules
+        run: |
+          npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs --production-quarantine'

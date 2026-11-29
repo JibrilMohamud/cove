@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
+import { cohortTimesPass, sustainedLatencyPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
@@ -107,9 +107,7 @@ export function summarizeOwnedPhase(name, offered, rows, dropped = 0, sustained 
       maxMs !== null &&
       maxMs < 1500 &&
       times.every((ms) => Number.isFinite(ms) && ms >= 0) &&
-      (sustained
-        ? p95Ms !== null && p95Ms < 600 && p99Ms !== null && p99Ms < 800
-        : cohortTimesPass(times)),
+      (sustained ? sustainedLatencyPass(maxMs, p95Ms, p99Ms) : cohortTimesPass(times)),
     rows,
   };
 }

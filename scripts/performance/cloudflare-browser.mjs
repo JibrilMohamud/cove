@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier -- Keep privacy-redacted LCP diagnostics next to the observational gate. */
 import assert from "node:assert/strict";
-import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
+import { cohortTimesPass, RELEASE_PERFORMANCE_POLICY } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs/promises";
 import { chromium, devices } from "@playwright/test";
 import { safeCapacityFailureTiming } from "./strict-capacity-response-diagnostics.mjs";
@@ -286,7 +286,8 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
       r.cards > 0 &&
       Number.isFinite(r.lcpMs) &&
       Number.isFinite(r.ttfbMs) &&
-      r.ttfbMs >= 0 && r.ttfbMs < 1500,
+      r.ttfbMs >= 0 &&
+      r.ttfbMs < 1500,
   );
   const lcpP75Ms = percentile(samples.map((r) => r.lcpMs).filter(Number.isFinite), 0.75);
   const times = samples.map((r) => r.ttfbMs);
@@ -294,7 +295,11 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
     profile,
     ttfbP75Ms: percentile(times, 0.75),
     lcpP75Ms,
-    pass: samples.length === 4 && valid && cohortTimesPass(times) && lcpP75Ms < 2500,
+    pass:
+      samples.length === 4 &&
+      valid &&
+      cohortTimesPass(times) &&
+      lcpP75Ms < RELEASE_PERFORMANCE_POLICY.browserLcpP75Ms,
   };
 });
 const report = {

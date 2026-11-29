@@ -1,4 +1,7 @@
-import { cohortTimesPass } from "./performance/canonical-stage-thresholds.mjs";
+import {
+  cohortTimesPass,
+  RELEASE_PERFORMANCE_POLICY,
+} from "./performance/canonical-stage-thresholds.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +15,7 @@ export const requestedLanguages = [
   "de-DE,de;q=0.9",
   "ar-SA,ar;q=0.9",
 ];
-export const strictTtfbTargetMs = 1500;
+export const strictTtfbTargetMs = RELEASE_PERFORMANCE_POLICY.maxTtfbMs;
 
 /** Deterministic round-robin order prevents the first cold locale from
  * always being English. No network or private visitor fields are used. */
