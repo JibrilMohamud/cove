@@ -25,7 +25,14 @@ async function message(request, timestamp) {
   if (body.byteLength > maxBodyBytes) throw Error("Preview request too large");
   const digest = hex(await crypto.subtle.digest("SHA-256", body));
   return encoder.encode(
-    JSON.stringify(["cove-preview-v1", timestamp, request.method, url.pathname, url.search, digest]),
+    JSON.stringify([
+      "cove-preview-v1",
+      timestamp,
+      request.method,
+      url.pathname,
+      url.search,
+      digest,
+    ]),
   );
 }
 export async function signBridgeRequest(request, secret) {
