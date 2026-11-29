@@ -21,7 +21,7 @@ export function allowedProjectionProducer(env: ProjectionProducerEnv) {
   return (
     env.COVE_SSR_STAGING === "1" &&
     env.COVE_STRANGLER_MODE === "isolated-evaluation" &&
-    env.COVE_STRANGLER_DATABASE_ID === "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3" &&
+    env.COVE_STRANGLER_DATABASE_ID === "ee57db5e-4e89-4c41-8b56-37d973473098" &&
     typeof env.DB?.prepare === "function" &&
     typeof env.PRESENTATION?.put === "function"
   );
