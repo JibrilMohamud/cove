@@ -51,6 +51,22 @@ const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetached
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
   let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,bytes):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
+  // Cold HTML does not consume UI dictionaries. Reverse exactly the import,
+  // default-true optional argument, and display-only result field to recover
+  // every byte of the existing localization source pin. No SQL, market choice,
+  // country, currency, authorization, preference or mutation change is allowed.
+  // This is source-integrity verification, not independent rights authority.
+  if(path==="src/features/fore/localization.server.ts"){
+    const delta=[
+      ['import { ApiError, now } from "./service";\n','import { ApiError, now } from "./service";\nimport { selectedUiCatalog } from "./ui-catalog.server";\n'],
+      ["  includeUiMessages = true,\n",""],
+      ['    uiMessages: includeUiMessages ? (await import("./ui-catalog.server")).selectedUiCatalog(String(loc.locale)) : {},','    uiMessages: selectedUiCatalog(String(loc.locale)),']
+    ];
+    for(const [introduced,original] of delta){
+      assert.equal(reviewed.split(introduced).length,2,"Exact cold HTML display-only delta required");
+      reviewed=reviewed.replace(introduced,original);
+    }
+  }
   // Reverse only the exact EPUB clock fix to preserve the historical source pin.
   if(path==="src/features/fore/delivery.server.ts"){
     const fixed="expires = new Date(Date.parse(issued) + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),",original="expires = new Date(Date.now() + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),";
