@@ -30,7 +30,11 @@ test("acceptance requires one real licensed passing cohort and all receipts", ()
     ),
   );
   assert.throws(() =>
-    verifyReceipts([{ ...receipts[0], state: "admitted" }, ...receipts.slice(1)], identity, "success"),
+    verifyReceipts(
+      [{ ...receipts[0], state: "admitted" }, ...receipts.slice(1)],
+      identity,
+      "success",
+    ),
   );
   assert.throws(() =>
     verifyReceipts([{ ...receipts[0], attempt: "0" }, ...receipts.slice(1)], identity, "success"),
