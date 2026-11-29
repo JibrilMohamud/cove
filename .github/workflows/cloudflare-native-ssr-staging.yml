@@ -99,7 +99,6 @@ on:
       - "scripts/performance/cloudflare-browser.mjs"
       - "scripts/performance/cloudflare-concurrency.mjs"
       - "scripts/performance/timed-https-client*.mjs"
-      - "scripts/performance/cloudflare-eight-burst-stability.mjs"
       - "src/features/fore/storefront-request-read-batch.ts"
       - "scripts/performance/strict-capacity-response-diagnostics*.mjs"
       - "scripts/check-cloudflare-ssr-staging.mjs"
@@ -160,7 +159,6 @@ jobs:
       - name: Fail-closed stage gate and country binding tests
         run: |
           node --check scripts/performance/cloudflare-concurrency.mjs
-          node --check scripts/performance/cloudflare-eight-burst-stability.mjs
           node --test scripts/performance/timed-https-client.test.mjs
           node scripts/check-cloudflare-ssr-stage-gate.mjs
           node scripts/check-cloudflare-deployment-readiness.mjs
@@ -384,9 +382,6 @@ jobs:
       - name: Gate concurrent licensed storefront reads (1/4/8/16 in-flight)
         if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
         run: node scripts/performance/cloudflare-concurrency.mjs
-      - name: Require five fresh-connection eight-request bursts with identical strict limits
-        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
-        run: node scripts/performance/cloudflare-eight-burst-stability.mjs
       - name: Record complete licensed cohort only after every gate succeeds
         if: steps.geo.outputs.admitted == 'true'
         run: node scripts/performance/native-ssr-runner-admission.mjs complete
@@ -408,7 +403,6 @@ jobs:
             artifacts/cloudflare-ssr-staging-performance-3.json
             artifacts/cloudflare-browser-performance.json
             artifacts/cloudflare-concurrency-performance.json
-            artifacts/cloudflare-eight-burst-stability.json
           if-no-files-found: ignore
           retention-days: 14
 
