@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   authorizedPreview,
+  audience,
   forwardedAssertion,
   previewHost,
   upstreamHost,
 } from "../../src/cloudflare/commerce-preview-access.mjs";
+import { bridgeHeader, signBridgeRequest, verifyBridgeRequest } from "../../src/cloudflare/commerce-preview-bridge-auth.mjs";
 import gateway from "../../src/cloudflare/commerce-preview-gateway.mjs";
 import { commerceQaIngress } from "../../src/cloudflare/commerce-qa-ingress.mjs";
 test("interactive Access JWT is independently verified; expiry and audience fail closed", async () => {
@@ -47,13 +49,16 @@ test("interactive Access JWT is independently verified; expiry and audience fail
   };
   const originalFetch = globalThis.fetch;
   let proxied = 0;
+  const bridgeSecret = "c".repeat(64);
+  const gatewayEnv = { COVE_QA_PREVIEW_BRIDGE_SECRET: bridgeSecret };
   globalThis.fetch = async (input) => {
     const url = new URL(typeof input === "string" ? input : input.url);
     if (url.hostname === "wispy-pond-d440.cloudflareaccess.com")
       return Response.json({ keys: [publicKey] });
     proxied++;
     assert.equal(url.hostname, upstreamHost);
-    assert.ok(input.headers.get(forwardedAssertion));
+    assert.ok(await verifyBridgeRequest(input, bridgeSecret));
+    assert.equal(input.headers.has(forwardedAssertion), false);
     assert.equal(input.headers.has("cf-access-jwt-assertion"), false);
     return new Response("ok", {
       headers: {
@@ -79,23 +84,35 @@ test("interactive Access JWT is independently verified; expiry and audience fail
       await authorizedPreview(request(good.slice(0, good.lastIndexOf(".") + 1) + "AA")),
       false,
     );
-    assert.equal((await gateway.fetch(request())).status, 401);
+    assert.equal((await gateway.fetch(request(), gatewayEnv)).status, 401);
     assert.equal(proxied, 0);
-    const result = await gateway.fetch(request(good));
+    const result = await gateway.fetch(request(good), gatewayEnv);
     assert.equal(result.status, 200);
     assert.equal(proxied, 1);
     const cookieRequest = new Request("https://" + previewHost + "/", {
       headers: { cookie: "CF_Authorization=" + good },
     });
     assert.equal(await authorizedPreview(cookieRequest), true);
-    assert.equal((await gateway.fetch(cookieRequest)).status, 200);
+    assert.equal((await gateway.fetch(cookieRequest, gatewayEnv)).status, 200);
     assert.equal(proxied, 2);
+    assert.equal(
+      (await gateway.fetch(request(), gatewayEnv, { access: { aud: audience } })).status,
+      200,
+    );
+    assert.equal(proxied, 3);
+    assert.equal(
+      (await gateway.fetch(request(), gatewayEnv, { access: { aud: "other" } })).status,
+      401,
+    );
+    assert.equal(proxied, 3);
+    const minimalToken = await sign({ type: undefined, email: undefined, iat: undefined });
+    assert.equal(await authorizedPreview(request(minimalToken)), true);
     assert.doesNotMatch(result.headers.get("set-cookie"), /domain=/i);
     const app = {
       async fetch(req) {
         assert.equal(req.headers.get("authorization"), "Bearer " + "b".repeat(64));
         assert.equal(req.headers.has("cf-access-jwt-assertion"), false);
-        assert.equal(req.headers.has(forwardedAssertion), false);
+        assert.equal(req.headers.has(bridgeHeader), false);
         return new Response("ok");
       },
     };
@@ -106,11 +123,14 @@ test("interactive Access JWT is independently verified; expiry and audience fail
       STRIPE_LIVEMODE: "false",
       COVE_LEGAL_WRITER_PRIMARY_ID: "f9354381-bd9f-496b-bd05-d6f62a32ec0c",
       COVE_SSR_STAGING_GATE_KEY: "b".repeat(64),
+      COVE_QA_PREVIEW_BRIDGE_SECRET: bridgeSecret,
     };
-    assert.equal((await ingress.fetch(request(good, upstreamHost), env)).status, 401);
-    const forwarded = new Request("https://" + upstreamHost + "/", {
-      headers: { [forwardedAssertion]: good },
+    const forwarded = new Request("https://" + upstreamHost + "/api/fore/checkout/quote", {
+      method: "POST",
+      body: '{"product":"qa"}',
     });
+    forwarded.headers.set(bridgeHeader, await signBridgeRequest(forwarded, bridgeSecret));
+    assert.equal((await ingress.fetch(forwarded, env)).status, 401);
     assert.equal(
       (
         await ingress.fetch(forwarded, {
@@ -122,16 +142,23 @@ test("interactive Access JWT is independently verified; expiry and audience fail
     );
     assert.equal(
       (
-        await ingress.fetch(request(good, upstreamHost), {
-          ...env,
-          COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT: String(Date.now() + 60000),
-        })
+        await ingress.fetch(
+          new Request(forwarded.url, {
+            method: "POST",
+            headers: forwarded.headers,
+            body: '{"product":"tampered"}',
+          }),
+          {
+            ...env,
+            COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT: String(Date.now() + 60000),
+          },
+        )
       ).status,
-      200,
+      401,
     );
     assert.equal(
       (
-        await ingress.fetch(request(good, upstreamHost), {
+        await ingress.fetch(forwarded, {
           ...env,
           COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT: String(Date.now() - 1),
         })
