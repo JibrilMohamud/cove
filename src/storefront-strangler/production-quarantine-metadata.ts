@@ -1,0 +1,35 @@
+/* eslint-disable prettier/prettier -- closed bibliographic projection, not a legal authorization */
+import type { CatalogDB } from "../features/fore/catalog-model.server";
+import type { CatalogBook } from "../features/fore/client";
+export function quarantineUnavailable() {
+  return Response.json({error:"This service is temporarily unavailable while Cove verifies distribution rights."},{status:451,headers:{"cache-control":"private, no-store"}});
+}
+export function quarantineBookMetadata(book: CatalogBook): CatalogBook {
+  return {id:book.id,productId:book.productId,sourceExternalId:book.sourceExternalId,publicProductId:book.publicProductId,publicEditionId:book.publicEditionId,title:book.title,authors:(book.authors||[]).map(a=>({name:a.name})),languages:book.languages||[],subjects:[],bookshelves:[],formats:{},download_count:0,downloadable:false,readingAvailability:{state:"unavailable"}};
+}
+type MetadataRow={public_id:string;edition_public_id:string|null;title:string;language:string;authors_json:string};
+export async function quarantineCatalogResponse(request: Request, db: CatalogDB) {
+  const p=new URL(request.url).searchParams;
+  const reply=(body: unknown,status=200)=>Response.json(body,{status,headers:{"cache-control":"private, no-store"}});
+  const page=Number(p.get("page")||1),limit=Number(p.get("limit")||24);
+  const q=(p.get("q")||p.get("search")||"").trim().toLowerCase();
+  const sort=p.get("sort")||(q?"relevance":"popular");
+  const languages=p.getAll("language").flatMap(v=>v.split(",")).filter(v=>v&&v!=="all");
+  const formats=p.getAll("format").flatMap(v=>v.split(",")).filter(v=>v&&v!=="all");
+  if(!Number.isInteger(page)||page<1||page>500||!Number.isInteger(limit)||limit<1||limit>60||q.length>160||languages.length>12||languages.some(v=>!/^[a-zA-Z0-9-]{2,16}$/.test(v))||formats.length>6)return reply({error:"Invalid catalog search."},400);
+  const permitted=new Set(["search","q","page","limit","sort","currency","language","format","_vercel_share"]);
+  if([...p.keys()].some(k=>!permitted.has(k))||!["popular","relevance","title","ascending"].includes(sort))return reply({error:"Only title, author, language and format browsing is available during rights verification."},451);
+  const where=["p.source_name='gutenberg'","p.storefront_status='active'","d.suppressed=0","p.public_id IS NOT NULL","e.release_status='available'"];
+  const values: unknown[]=[];
+  if(q){where.push("(instr(lower(d.title),?)>0 OR instr(lower(d.contributors_text),?)>0 OR d.isbn13=?)");values.push(q,q,q);}
+  if(languages.length){where.push("lower(e.language) IN ("+languages.map(()=>"?").join(",")+")");values.push(...languages.map(v=>v.toLowerCase()));}
+  if(formats.length&&!formats.includes("ebook"))where.push("1=0");
+  const from=" FROM catalog_search_documents d JOIN products p ON p.id=d.product_id JOIN editions e ON e.id=p.edition_id WHERE "+where.join(" AND ");
+  const order=["title","ascending"].includes(sort)||q?"d.title COLLATE NOCASE,p.id":"d.download_count DESC,p.id";
+  const result=await db.prepare("SELECT p.public_id,e.public_id edition_public_id,e.title,e.language,(SELECT json_group_array(c.name) FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=e.id AND ec.role='author') authors_json"+from+" ORDER BY "+order+" LIMIT ? OFFSET ?").bind(...values,limit,(page-1)*limit).all<MetadataRow>();
+  const total=await db.prepare("SELECT COUNT(*) n"+from).bind(...values).first<{n:number}>();
+  const count=Number(total?.n||0);
+  const results=result.results.map(r=>({id:r.public_id,publicProductId:r.public_id,publicEditionId:r.edition_public_id||undefined,title:r.title,authors:(JSON.parse(r.authors_json||"[]") as string[]).map(name=>({name})),languages:[r.language],subjects:[],bookshelves:[],formats:{},download_count:0,downloadable:false,readingAvailability:{state:"unavailable"}}));
+  p.delete("_vercel_share");p.set("page",String(page+1));
+  return reply({results,count,next:page*limit<count&&page<500?"/api/fore/catalog?"+p.toString():null,cached:false,warning:"Catalog metadata only. Reading, downloads and purchases are unavailable while distribution rights are verified.",search:{queryId:null,backend:"metadata-only",processingTimeMs:0,pageSize:limit}});
+}

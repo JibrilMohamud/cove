@@ -1,3 +1,4 @@
+/* eslint-disable prettier/prettier -- explicit recovery route allowlist */
 import {
   maintenanceBusinessRoute,
   productionPersistenceEnrolled,
@@ -65,8 +66,33 @@ export function quarantineNegativeCommand(request: Request) {
     negativeCommands.has(url.pathname)
   );
 }
+const customerRecoveryRoutes = new Set([
+  "GET /api/fore/account",
+  "GET /api/fore/auth/options",
+  "GET /api/fore/auth/security",
+  "GET /api/fore/auth/google",
+  "GET /api/fore/auth/callback",
+  "GET /api/fore/storefront/context",
+  "GET /api/fore/health/live",
+  "GET /api/fore/health/ready",
+  "GET /api/fore/service-status",
+  ...[
+    "signup", "login", "verify", "resend", "reset", "email", "change-password",
+    "mfa/enroll", "mfa/verify", "mfa/unenroll", "passkey/registration/start",
+    "passkey/registration/verify", "passkey/authentication/start",
+    "passkey/authentication/verify", "passkey/update", "passkey/delete",
+    "sessions/signout-others", "logout", "password", "username",
+  ].map((route) => "POST /api/fore/auth/" + route),
+]);
+export function quarantineCustomerRecoveryRoute(request: Request) {
+  const url = new URL(request.url);
+  return (
+    customerRecoveryRoutes.has(request.method + " " + url.pathname) &&
+    (request.method === "GET" || !url.search)
+  );
+}
 export function quarantineBusinessRoute(request: Request) {
-  if (maintenanceBusinessRoute(request)) return true;
+  if (maintenanceBusinessRoute(request) || quarantineCustomerRecoveryRoute(request)) return true;
   const url = new URL(request.url);
   return (
     !url.search && request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund"

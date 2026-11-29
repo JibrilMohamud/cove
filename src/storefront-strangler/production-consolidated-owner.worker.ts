@@ -3,6 +3,8 @@ import {createCurrentLegalOwnerServiceSchema,handleCurrentLegalOwnerService,CURR
 import {invalidateCurrentLegalBaseline,hashLegalBaseline,currentLegalBaselineReady} from "./current-legal-owner-baseline";
 import {bindProductionQuarantineBusinessDb,productionOwnerConfigured,productionQuarantineConfigured,productionQuarantineReady,quarantineNegativeCommand,quarantineBusinessRoute,QUARANTINE_STATUS,type QuarantineEnv} from "./production-quarantine-owner";
 import {WorkerEntrypoint} from "cloudflare:workers";
+import {quarantineCatalogResponse,quarantineUnavailable} from "./production-quarantine-metadata";
+import {enforceFirstPaintRateLimit} from "../features/fore/storefront-read-rate-limit.server";
 import {inspectExistingLiveCommerce} from "./production-live-commerce-readiness";
 export {CoveStorefrontReadEntrypoint} from "./owner-first-paint-entrypoint";
 export {CoveReleaseReadiness} from "./production-release-readiness";
@@ -288,7 +290,14 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env>{
     if(productionQuarantineConfigured(env)){
       const status=await ownerCall(env,QUARANTINE_STATUS,{});
       if(status.status!==200||(await status.json() as {ready?:unknown}).ready!==true)return refuse();
-      if(!quarantineBusinessRoute(request))return refuse(451);
+      if(request.method==="GET"&&new URL(request.url).pathname==="/api/fore/catalog"){
+        try{
+          const business=nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT));
+          await enforceFirstPaintRateLimit(business,"quarantine-catalog:"+(request.headers.get("x-cove-client-ip")||"anonymous").slice(0,128),180);
+          return await quarantineCatalogResponse(request,business.DB);
+        }catch(error){return Response.json({error:"Catalog metadata is temporarily unavailable."},{status:503,headers:noStore});}
+      }
+      if(!quarantineBusinessRoute(request))return quarantineUnavailable();
     }else if(!maintenanceBusinessRoute(request))return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
     // no remotely supplied SQL, no second primary binding.

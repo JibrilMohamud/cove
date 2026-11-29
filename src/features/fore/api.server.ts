@@ -59,6 +59,8 @@ import { optionalCatalogIngestionSummary } from "./catalog-ingestion-summary.ser
 import { restoreReadingBackup } from "./reading-restore.server";
 import { issueOfflineEpubLicense, offlineEpubVerificationKey } from "./offline-epub.server";
 import { handleCommunity, migrateLegacy } from "./community.server";
+import { hasProductionQuarantineBusinessDb } from "../../storefront-strangler/production-quarantine-owner";
+import { quarantineBookMetadata } from "../../storefront-strangler/production-quarantine-metadata";
 import {
   handleSocial,
   recordReadingProgress,
@@ -1195,7 +1197,8 @@ async function account(env: CoveEnv, request: Request) {
   const user = identity(request);
   if (!user) return { user: null, library: [], annotations: [], bookmarks: [], definitions: [] };
   const db = database(env);
-  await migrateLegacy(env, user.id);
+  const quarantine = hasProductionQuarantineBusinessDb(env.DB);
+  if (!quarantine) await migrateLegacy(env, user.id);
   const [profile, readingStates, annotations, definitions] = await Promise.all([
     db.prepare("SELECT name FROM profiles WHERE user_id=?").bind(user.id).first(),
     db
@@ -1227,7 +1230,7 @@ async function account(env: CoveEnv, request: Request) {
   );
   const library = readingStates.results.flatMap((row) => {
     const book = books.get(String(row.product_id));
-    return book ? [libraryRow(row, book)] : [];
+    return book ? [libraryRow(row, quarantine ? quarantineBookMetadata(book) : book)] : [];
   });
   return {
     user: { ...user, name: profile?.name || user.name, registered: !!profile },
