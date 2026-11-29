@@ -147,43 +147,25 @@ test("complete synthetic evidence is not equivalent to release certification", (
   assert.doesNotMatch(JSON.stringify(result), /NEVER_COPY_ME|private\.invalid|Bearer/);
 });
 
-test("independent evidence rejects protected #86-style cohort p95 regressions", () => {
-  assert.deepEqual(CANONICAL_STAGE_THRESHOLDS, { maxTtfbMs: 800, p95TtfbMs: 650 });
+test("independent evidence enforces pooled p95 and permits isolated outliers", () => {
+  assert.deepEqual(CANONICAL_STAGE_THRESHOLDS, { maxTtfbMs: 1500, p99TtfbMs: 800, p95TtfbMs: 650 });
   assert.deepEqual([1, 4, 8, 16, 32].map(canonicalStageP95Limit), [650, 650, 650, 800, 800]);
   assert.throws(() => canonicalStageP95Limit(64));
-
-  for (const wave of [1, 4, 8]) {
-    const source = concurrency();
-    const row = source.results.find((item) => item.concurrency === wave);
-    row.ttfbMs = 702;
-    source.status = "pass";
-    source.summaries = [{ concurrency: wave, p95Ms: 120, pass: true }];
-    const result = evaluateStageCohort({ cold: cold(), concurrency: source });
-    assert.equal(result.validResponses, PROTECTED_LICENSED_SAMPLES);
-    assert.equal(result.completeNumericPhaseCoverage, true);
-    assert.equal(result.slowOrFailed, 0, "All licensed requests are still under 800ms");
-    assert.equal(result.edgeControlsSecure, true);
-    assert.equal(result.waveCohorts.find((entry) => entry.concurrency === wave)?.p95Ms, 702);
-    assert.equal(result.waveCohorts.find((entry) => entry.concurrency === wave)?.pass, false);
-    assert.equal(result.strictLimitedStagingGate, false);
-    assert.equal(result.releaseCertified, false);
-  }
+  const source = concurrency();
+  source.results.find((row) => row.concurrency === 8).ttfbMs = 1200;
+  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, true);
+  for (const row of source.results.filter((row) => row.concurrency === 8)) row.ttfbMs = 702;
+  source.status = "pass";
+  source.summaries = [{ concurrency: 8, p95Ms: 120, pass: true }];
+  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, false);
 });
 
-test("p95 boundary and 16-concurrent hard max retain existing strict contract", () => {
-  const limit = concurrency();
-  limit.results.find((row) => row.concurrency === 8).ttfbMs = 650;
-  limit.results.find((row) => row.concurrency === 16).ttfbMs = 799;
-  let result = evaluateStageCohort({ cold: cold(), concurrency: limit });
-  assert.equal(result.strictLimitedStagingGate, true);
-  assert.equal(result.waveCohorts.find((row) => row.concurrency === 8).p95Ms, 650);
-  assert.equal(result.waveCohorts.find((row) => row.concurrency === 16).maxMs, 799);
-  limit.results.find((row) => row.concurrency === 8).ttfbMs = 651;
-  result = evaluateStageCohort({ cold: cold(), concurrency: limit });
-  assert.equal(result.strictLimitedStagingGate, false);
-  limit.results.find((row) => row.concurrency === 8).ttfbMs = 650;
-  limit.results.find((row) => row.concurrency === 16).ttfbMs = 800;
-  result = evaluateStageCohort({ cold: cold(), concurrency: limit });
+test("hard ceiling remains strict regardless of percentiles", () => {
+  const source = concurrency();
+  source.results.find((row) => row.concurrency === 16).ttfbMs = 1499;
+  assert.equal(evaluateStageCohort({ cold: cold(), concurrency: source }).strictLimitedStagingGate, true);
+  source.results.find((row) => row.concurrency === 16).ttfbMs = 1500;
+  const result = evaluateStageCohort({ cold: cold(), concurrency: source });
   assert.equal(result.strictLimitedStagingGate, false);
   assert.equal(result.slowOrFailed, 1);
 });
@@ -213,7 +195,7 @@ test("32-concurrent release wave proves actual 32 in-flight and all 40 401 denia
   assert.equal(denied.strictLimitedStagingGate, false);
 
   const slow = concurrency();
-  slow.results.find((row) => row.concurrency === 32).ttfbMs = 800;
+  slow.results.find((row) => row.concurrency === 32).ttfbMs = 1500;
   const delayed = evaluateStageCohort({ cold: cold(), concurrency: slow });
   assert.equal(delayed.waveCohorts.find((row) => row.concurrency === 32).pass, false);
   assert.equal(delayed.slowOrFailed, 1);

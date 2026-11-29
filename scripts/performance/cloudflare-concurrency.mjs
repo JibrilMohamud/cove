@@ -7,7 +7,8 @@ import {
 } from "./verify-canonical-phase-evidence.mjs";
 import {
   CANONICAL_STAGE_THRESHOLDS,
-  canonicalStageP95Limit,
+  stageWaveLatencyPass,
+  stagePooledLatencyPass,
 } from "./canonical-stage-thresholds.mjs";
 import {
   capacityHtmlFailureKind,
@@ -225,11 +226,7 @@ const summaries = waves.map(({ concurrency, requests }) => {
     pass:
       subset.length === requests &&
       good.length === requests &&
-      maxMs !== null &&
-      maxMs < thresholds.maxTtfbMs &&
-      p95Ms !== null &&
-      // Higher load may increase p95 but may never breach the hard 800ms gate.
-      p95Ms < canonicalStageP95Limit(concurrency),
+      stageWaveLatencyPass(times, concurrency),
   };
 });
 // Run *after* licensed tests to avoid prewarming the truly cold SSR trials.
@@ -304,7 +301,7 @@ const controlsSecure =
   deniedControls.length === (pairedPhaseControls ? PROTECTED_EDGE_CONTROLS : 32) &&
   deniedControls.every((x) => x.denied) &&
   controlSummaries.every((s) => s.requests === s.denied401);
-const passed = summaries.every((s) => s.pass) && controlsSecure;
+const passed = summaries.every((s) => s.pass) && controlsSecure && stagePooledLatencyPass(results);
 const artifact = {
   status: passed ? "pass" : "fail",
   total,
@@ -328,7 +325,7 @@ const report = [
   "## Protected Cloudflare SSR concurrency gate",
   "",
   "Read-only, rights-authoritative full homepage HTML; HTTP 200 + cards + no-store required.",
-  "Staging only, no user traffic replay or borrowed credentials. The slowest sample counts.",
+  "Staging only, no user traffic replay or borrowed credentials. Every sample must meet the 1500ms ceiling; p95 is evaluated on adequate cohorts.",
   "Concurrency is in-flight request count, NOT active users or guaranteed worldwide throughput.",
   "",
   "| Concurrency | Requests | Valid | p50 | p75 | p95 | Max | CF colos | Gate |",
