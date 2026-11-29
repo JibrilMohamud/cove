@@ -33,9 +33,11 @@ export function stageTransportCounters() {
 export function setStageTransportOrigin(url) {
   const target = new URL(url);
   assert.equal(target.protocol, "https:");
-  assert.match(
-    target.hostname,
-    /^(?:cove-arch-[0-9]+-[0-9]+|cove-strangler-m1-staging)\.cove-jibrilmohamud\.workers\.dev$/,
+  assert.ok(
+    /^(?:cove-arch-[0-9]+-[0-9]+|cove-strangler-m1-staging)\.cove-jibrilmohamud\.workers\.dev$/.test(
+      target.hostname,
+    ) || target.hostname === "cove-strangler-m1-staging.cove-qa-reads.workers.dev",
+    "Unapproved protected stage origin",
   );
   assert.equal(target.port, "");
   if (target.origin === origin) return;

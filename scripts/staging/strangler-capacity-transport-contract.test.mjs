@@ -77,3 +77,13 @@ test("100RPS campaign validates every decompressed response off the runner's hea
   for(const phase of ["cove_limit","cove_presentation","cove_context","cove_catalog","cove_catalog_sql"])
     assert.ok(harness.includes(phase),"Worst samples must retain the numeric "+phase+" Worker phase");
 });
+
+test("detached capacity explicitly selects the exact QA transport before requests",async()=>{
+  assert.match(harness,/setStageTransportOrigin\(origin\);/);
+  const {setStageTransportOrigin,stageFetch,closeStageTransport}=await import("./strangler-http-transport.mjs");
+  setStageTransportOrigin("https://cove-strangler-m1-staging.cove-qa-reads.workers.dev");
+  assert.throws(()=>setStageTransportOrigin("https://unrelated.cove-qa-reads.workers.dev"));
+  assert.throws(()=>setStageTransportOrigin("https://covereads.com"));
+  await assert.rejects(stageFetch("https://cove-strangler-m1-staging.cove-jibrilmohamud.workers.dev/"),/Never send stage credentials/);
+  closeStageTransport();
+});
