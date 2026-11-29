@@ -60,6 +60,8 @@ export async function hedgedStorefrontBootstrap(
   options: {
     hedgeAfterMs?: number;
     timeoutMs?: number;
+    /** Only the in-Worker, country-verified lean primary may prove an empty shelf. */
+    verifiedLocalCountry?: string;
     onPhase?: (
       phase: HedgedStorefrontPhase,
       outcome: HedgedStorefrontOutcome,
@@ -149,6 +151,14 @@ export async function hedgedStorefrontBootstrap(
         return { phase, kind: "unavailable" };
       }
       const value: StorefrontBootstrap = await response.json();
+      const verifiedEmpty =
+        phase === "primary" &&
+        /^[A-Z]{2}$/.test(options.verifiedLocalCountry || "") &&
+        value?.context?.rightsCountry === options.verifiedLocalCountry &&
+        /(?:^|,)\s*cove_lean;dur=0(?:\.0+)?(?:\s*,|$)/.test(response.headers.get("server-timing") || "") &&
+        value.catalog?.preview === true &&
+        value.catalog.count === 0 &&
+        value.catalog.next === null;
       if (
         !value ||
         !/^[A-Z]{2}$/.test(value.context?.rightsCountry || "") ||
@@ -158,7 +168,7 @@ export async function hedgedStorefrontBootstrap(
         !value.page ||
         !value.page.query ||
         !Array.isArray(value.catalog?.results) ||
-        value.catalog.results.length === 0 ||
+        (value.catalog.results.length === 0 && !verifiedEmpty) ||
         !value.catalog.results.every((book) => typeof book?.productId === "string") ||
         typeof value.catalogQuery !== "string" ||
         !Number.isFinite(value.at) ||

@@ -167,6 +167,9 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
       // when the trusted platform-country assertion is available. The hedge
       // implementation still denies mismatched/unauthorized responses.
       hedgeAfterMs: 325,
+      verifiedLocalCountry: localRightsAuthority
+        ? source.headers.get("x-cove-client-country") || undefined
+        : undefined,
       timeoutMs: 8_000,
       onDeadline: (state) => {
         deadline.expired = state;
