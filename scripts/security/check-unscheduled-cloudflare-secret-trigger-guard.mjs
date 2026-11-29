@@ -55,7 +55,8 @@ export function verifySecretJobGuard(source, name) {
       : name === "verify-disabled-owner"
         ? [
             "secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN",
-            "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
+            "secrets.COVE_CF_PROD_MAINTENANCE_TOKEN",
+            "secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
           ]
         : name === "private-qa"
           ? [
@@ -69,6 +70,11 @@ export function verifySecretJobGuard(source, name) {
       !job.includes("secrets.CLOUDFLARE_API_TOKEN"),
       "Scoped protected jobs must never receive the broad D1-write token",
     );
+  if (name === "verify-disabled-owner") {
+    assert.ok(!job.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+    assert.ok(!job.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
+    assert.ok(job.includes("verify-temporary-worker-maintenance.mjs disabled-owner-handshake"));
+  }
   for (const credential of credentials) {
     assert.ok(job.includes(credential), "Protected job missing reviewed credential: " + credential);
     assert.ok(job.indexOf("environment: cove-production-release-audit") < job.indexOf(credential));
@@ -121,7 +127,8 @@ for (const [stem, name] of PRIVILEGED_JOBS) {
         : name === "verify-disabled-owner"
           ? [
               "secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN",
-              "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
+              "secrets.COVE_CF_PROD_MAINTENANCE_TOKEN",
+              "secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN",
             ]
           : [
               "secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
