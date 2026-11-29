@@ -181,7 +181,7 @@ jobs:
           CLOUDFLARE_SEND_METRICS: "false"
         run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
 
-  licensed-staging-cohort:
+  deploy-staging:
     needs: verify
     if: >-
       github.repository == 'JibrilMohamud/cove' &&
@@ -339,9 +339,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  deploy-staging:
-    # Retain the stable aggregate job name used by release operators.
-    needs: [verify, licensed-staging-cohort]
+  licensed-acceptance:
+    # Fail closed unless every admitted performance cohort succeeds.
+    needs: [verify, deploy-staging]
     if: >-
       always() &&
       github.repository == 'JibrilMohamud/cove' &&
@@ -361,5 +361,5 @@ jobs:
           path: artifacts/native-ssr-admission
       - name: Require all admitted cohorts to pass and at least one licensed cohort
         env:
-          COVE_NATIVE_SSR_COHORT_RESULT: ${{ needs.licensed-staging-cohort.result }}
+          COVE_NATIVE_SSR_COHORT_RESULT: ${{ needs.deploy-staging.result }}
         run: node scripts/performance/native-ssr-runner-admission.mjs verify

@@ -155,7 +155,9 @@ export async function hedgedStorefrontBootstrap(
         phase === "primary" &&
         /^[A-Z]{2}$/.test(options.verifiedLocalCountry || "") &&
         value?.context?.rightsCountry === options.verifiedLocalCountry &&
-        /(?:^|,)\s*cove_lean;dur=0(?:\.0+)?(?:\s*,|$)/.test(response.headers.get("server-timing") || "") &&
+        /(?:^|,)\s*cove_lean;dur=0(?:\.0+)?(?:\s*,|$)/.test(
+          response.headers.get("server-timing") || "",
+        ) &&
         value.catalog?.preview === true &&
         value.catalog.count === 0 &&
         value.catalog.next === null;

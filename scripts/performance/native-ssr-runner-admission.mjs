@@ -88,7 +88,12 @@ async function main() {
       ),
     );
     verifyReceipts(receipts, id, process.env.COVE_NATIVE_SSR_COHORT_RESULT);
-    console.log(JSON.stringify({ licensedCohorts: receipts.filter((r) => r.state === "passed").length, passed: true }));
+    console.log(
+      JSON.stringify({
+        licensedCohorts: receipts.filter((r) => r.state === "passed").length,
+        passed: true,
+      }),
+    );
   } else {
     throw new Error("Unknown runner admission command");
   }

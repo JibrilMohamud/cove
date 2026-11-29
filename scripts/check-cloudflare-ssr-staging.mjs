@@ -179,7 +179,11 @@ async function assertRightsIsolation() {
   assert.match(expected.context.rightsCountry, /^[A-Z]{2}$/);
   if (process.env.COVE_NATIVE_SSR_REQUIRED_COUNTRY) {
     assert.equal(process.env.COVE_NATIVE_SSR_REQUIRED_COUNTRY, "US");
-    assert.equal(expected.context.rightsCountry, "US", "Actual Worker country must match admitted US runner");
+    assert.equal(
+      expected.context.rightsCountry,
+      "US",
+      "Actual Worker country must match admitted US runner",
+    );
   }
   // A GitHub runner can enter Cloudflare through a non-US colo (e.g. YUL).
   // Current merchandise has no independently authorized Canadian editions.
