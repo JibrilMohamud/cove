@@ -102,11 +102,6 @@ try {
     },
   };
   seedLocalCatalogFixture(fixtureDb);
-  if (quarantine) {
-    fixtureDb
-      .prepare("UPDATE products SET public_id='prd_'||lower(hex(randomblob(16))) WHERE source_name='gutenberg' AND public_id IS NULL")
-      .run();
-  }
   markLocalRegionalSourcesFresh(fixtureDb);
   seedLocalScheduledRecommendationJob(fixtureDb);
   if (production) seedLocalProductionMaintenanceQueues(fixtureDb);

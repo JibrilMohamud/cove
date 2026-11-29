@@ -3,7 +3,7 @@ import {createCurrentLegalOwnerServiceSchema,handleCurrentLegalOwnerService,CURR
 import {invalidateCurrentLegalBaseline,hashLegalBaseline,currentLegalBaselineReady} from "./current-legal-owner-baseline";
 import {bindProductionQuarantineBusinessDb,productionOwnerConfigured,productionQuarantineConfigured,productionQuarantineReady,quarantineNegativeCommand,quarantineBusinessRoute,QUARANTINE_STATUS,type QuarantineEnv} from "./production-quarantine-owner";
 import {WorkerEntrypoint} from "cloudflare:workers";
-import {quarantineCatalogResponse,quarantineUnavailable} from "./production-quarantine-metadata";
+import {quarantineAccountResponse,quarantineCatalogResponse,quarantineUnavailable} from "./production-quarantine-metadata";
 import {enforceFirstPaintRateLimit} from "../features/fore/storefront-read-rate-limit.server";
 import {inspectExistingLiveCommerce} from "./production-live-commerce-readiness";
 export {CoveStorefrontReadEntrypoint} from "./owner-first-paint-entrypoint";
@@ -304,7 +304,11 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env>{
     }else if(!maintenanceBusinessRoute(request))return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
     // no remotely supplied SQL, no second primary binding.
-    return backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
+    const response=await backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
+    if(productionQuarantineConfigured(env)&&request.method==="GET"&&new URL(request.url).pathname==="/api/fore/account"){
+      try{return await quarantineAccountResponse(response);}catch{return reply({error:"Account information is temporarily unavailable."},503);}
+    }
+    return response;
   }
   async attestDisabledOwner(){
     if(!productionOwnerConfigured(this.env))throw Error("production_persistence_not_enrolled");
