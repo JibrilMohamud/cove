@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import {releaseDeployment} from "../release/release-deployment.mjs";
+import {verifyProductionRollbackVersions} from "./protected-rollback-production-bindings.mjs";
 import {readFileSync,writeFileSync} from "node:fs";
 const ACCOUNT="f51e8ccbc394e2d6016ff8c2c303d54b";
 const PRODUCTION_ACCOUNT="d26430caa63ec55f6612e32f36aca5e9";
@@ -107,7 +108,7 @@ if(phase==="capture-a"){
   const prod=await currentId(PRODUCTION);
   assert.equal(prod,PINNED_PROD_VERSION,
     "Production version drift; refuse to treat this as controlled rollback");
-  // Read-only rollback-candidate preflight: version 450 must still exist
+  // Read-only preflight of the reviewed D1-unbound gateway rollback pair.
   // and retain the same binding types/names and runtime compatibility as
   // the pinned production version. This does NOT establish D1 schema or
   // payment-state rollback compatibility.
@@ -116,23 +117,7 @@ if(phase==="capture-a"){
     [PINNED_PROD_VERSION,PREVIOUS_PROD_VERSION].map(id=>
       cloudflare("GET",PRODUCTION,"/versions/"+id)),
   );
-  assert.ok(versions.every(x=>typeof x.id==="string"),"Both exact immutable versions must exist");
-  assert.ok(versions.every(x=>!(x.resources?.bindings||[]).some(b=>b.type==="d1")),"Neither production rollback version may restore a direct D1 writer");
-  const bindShape=v=>(v.resources?.bindings||[]).map(b=>b.type+":"+b.name).sort();
-  assert.deepEqual(bindShape(versions[0]),bindShape(versions[1]),
-    "Archived production rollback candidate has incompatible binding names/types");
-  assert.deepEqual(
-    versions[0].resources?.script_runtime,
-    versions[1].resources?.script_runtime,
-    "Archived production version has different Worker runtime settings",
-  );
-  for(const x of versions){
-    const bindings=x.resources?.bindings||[];
-    assert.ok(bindings.some(b=>b.type==="d1"&&b.name==="DB"&&
-      b.database_id==="4bd657ac-8789-403e-a28c-93aba8d0a989"));
-    assert.ok(bindings.some(b=>b.type==="durable_object_namespace"&&
-      b.name==="LEGAL_AUTHORITY"&&b.script_name==="cove-legal-authority-production"));
-  }
+  verifyProductionRollbackVersions(versions,releaseDeployment.owner.script);
   const original=await currentId(name);
   writeFileSync(root+"/original.json",JSON.stringify({original,prod}),{mode:0o600});
   console.log(JSON.stringify({event:"cove_isolated_original_verified",ready:true,

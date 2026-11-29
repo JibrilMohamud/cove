@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
+import {releaseDeployment} from "../release/release-deployment.mjs";
 const source=readFileSync(".github/workflows/deploy-persistence-backend.yml","utf8");
 const header="      - name: Validate deployment inputs\n";
 const next="      - name: Verify strict production guest-catalog release probe behavior\n";
@@ -43,9 +44,19 @@ assert.match(source,/inputs\.apply_migrations == true/);
 assert.match(source,/Deny direct production D1 schema migration/);
 assert.doesNotMatch(source,/retry-production-d1-migrations\.mjs/);
 assert.doesNotMatch(source,/secrets\.CLOUDFLARE_API_TOKEN/);
-assert.match(source,/secrets\.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN/);
+assert.doesNotMatch(source,/secrets\.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN/);
+assert.match(source,/verify-temporary-worker-maintenance\.mjs disabled-backend-deploy/);
+assert.match(source,/secrets\.COVE_CF_PROD_MAINTENANCE_TOKEN/);
+const retiredStep=source.match(/      - name: Reject legacy direct-writer deployment after consolidated cutover\n        run: \|\n          node --input-type=module -e '([^\n]+)'/);
+assert.ok(retiredStep,"Legacy direct-writer deployment must retain its early cutover guard");
+assert.ok(retiredStep.index<source.indexOf("secrets.COVE_CF_PROD_MAINTENANCE_TOKEN"),"Retired deployment must refuse before credentials enter a step");
+if(releaseDeployment.cutoverVerified){
+  const retired=spawnSync(process.execPath,["--input-type=module","-e",retiredStep[1]],{encoding:"utf8",timeout:15000});
+  assert.equal(retired.status,1,"Actual legacy deployment guard must reject the completed cutover");
+  assert.match(retired.stderr,/Legacy primary-bound backend deployment is retired/);
+}
 assert.match(source,/github\.event_name == 'workflow_dispatch'/);
 assert.match(source,/github\.ref == 'refs\/heads\/main'/);
 assert.doesNotMatch(source,/COVE_PRODUCTION_PERSISTENCE_AUTO_DEPLOY/);
 assert.doesNotMatch(source,/^  push:/m);
-console.log("PASS: protected manual-only backend Editor deployment and no direct D1 migrations");
+console.log("PASS: retired direct-writer deployment refuses before temporary authority; no direct D1 migrations");
