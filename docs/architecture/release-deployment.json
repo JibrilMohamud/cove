@@ -5,25 +5,60 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "482a99f1-bd63-4b63-9c77-b72723d005f7",
-    "enabled": false
+    "version": "3b7465d4-2b5b-4021-93c7-18cee0849a79",
+    "enabled": true,
+    "versionPreviewsDisabled": true,
+    "moduleSha256": "225d1ddc0c5c5d1ade61c5b76f6c5956fa9775188755cc5fcd59b746c7c46ace"
   },
   "gateway": {
     "script": "cove-persistence-backend",
-    "version": "686d3cf4-7518-4a98-a1a9-d1780fcb786a",
-    "primaryBound": true
+    "version": "25b6a3be-cff4-4fa9-b8c2-15c205121e8b",
+    "primaryBound": false,
+    "versionPreviewsDisabled": true,
+    "moduleSha256": "a8893bb00a1719f23bd05b5ace34d2f6ed080b6dbbbf3a363e0499e38fac9296"
   },
   "readOnly": {
     "script": "cove-canonical-d1-readonly",
     "version": "f252025f-04c4-4e71-a9e9-134ee3f4c6c3"
   },
-  "rollback": null,
-  "readinessUrl": null,
-  "cutoverVerified": false,
+  "rollback": {
+    "ownerVersion": "fa444bda-f930-408c-966a-b69510b6717e",
+    "gatewayVersion": "189125c0-3f07-470b-9280-a3869fef4017",
+    "providerVerified": true,
+    "verifiedAt": "2026-11-29T14:15:49.274Z"
+  },
+  "readinessUrl": "https://cove-production-owner-verifier.cove-jibrilmohamud.workers.dev/readiness",
+  "cutoverVerified": true,
   "retiredCredentials": [
     "Cove GitHub Deployments",
     "COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
-    "Cove Protected Worker Version Upload"
+    "Cove Protected Worker Version Upload",
+    "COVE_CF_PROD_MAINTENANCE_TOKEN",
+    "Cove bounded consolidated cutover 20261129"
   ],
-  "minimumCatalogProducts": 82247
+  "minimumCatalogProducts": 82247,
+  "sourceSha": "4e81853d2f91a3b2440dc743916a6d18326ba072",
+  "observedAt": "2026-11-29T14:19:46.840231Z",
+  "publicOrigin": "https://www.covereads.com",
+  "previewIsolation": {
+    "coveScripts": 474,
+    "versionPreviewsDisabled": true,
+    "customDomains": ["api.covereads.com", "ssr-canary.covereads.com"],
+    "customDomainPreviewsDisabled": true
+  },
+  "schedules": [
+    "* * * * *",
+    "*/5 * * * *",
+    "*/10 * * * *",
+    "7-57/10 * * * *",
+    "23 * * * *",
+    "17 3 * * *",
+    "41 4 * * *"
+  ],
+  "classification": {
+    "products": 82247,
+    "independentlyAuthorizedScopes": 0,
+    "quarantine": true,
+    "releaseReady": false
+  }
 }

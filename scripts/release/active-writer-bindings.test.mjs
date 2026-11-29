@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectActiveWriterBindings } from "./active-writer-bindings.mjs";
+import {
+  inspectActiveWriterBindings,
+  inspectWorkerPreviewIsolation,
+} from "./active-writer-bindings.mjs";
 import { evaluatePhysicalWriterInventory } from "./certify-exclusive-primary-d1.mjs";
 
 const BASE = "/accounts/d26430caa63ec55f6612e32f36aca5e9/workers/scripts/outsider";
@@ -98,4 +101,25 @@ test("mixed production owner versions cannot certify exclusivity", () => {
   });
   assert.equal(report.certified, false);
   assert.ok(report.problems.includes("production_owner_active_version_ambiguous"));
+});
+
+test("inactive version previews block exclusivity even when active versions have no D1", async () => {
+  for (const value of [
+    undefined,
+    {},
+    { enabled: true },
+    { enabled: true, previews_enabled: true },
+    { enabled: false, previews_enabled: true },
+  ])
+    await assert.rejects(
+      inspectWorkerPreviewIsolation(async () => value, BASE),
+      /preview_access_not_disabled/,
+    );
+  for (const enabled of [true, false]) {
+    const evidence = await inspectWorkerPreviewIsolation(async (path) => {
+      assert.equal(path, BASE + "/subdomain");
+      return { enabled, previews_enabled: false };
+    }, BASE);
+    assert.equal(evidence.versionPreviewsDisabled, true);
+  }
 });

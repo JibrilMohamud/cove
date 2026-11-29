@@ -28,3 +28,13 @@ export async function inspectActiveWriterBindings(get, base) {
     bindings: versions.flatMap((version) => version.bindings),
   };
 }
+
+// Version preview URLs can execute an inactive historical D1-bound upload.
+// Inspect this separately from production traffic allocation. Unknown state
+// fails closed; disabling ordinary workers.dev routing is not required.
+export async function inspectWorkerPreviewIsolation(get, base) {
+  const value = await get(base + "/subdomain");
+  if (typeof value?.enabled !== "boolean" || value?.previews_enabled !== false)
+    throw Error("writer_audit_version_preview_access_not_disabled");
+  return { versionPreviewsDisabled: true };
+}

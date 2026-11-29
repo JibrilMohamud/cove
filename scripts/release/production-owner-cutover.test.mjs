@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import {
   ownerBindings,
   gatewayBindings,
@@ -7,6 +9,9 @@ import {
   PRIMARY,
   OWNER,
   controlModule,
+  executeCutover,
+  BACKEND,
+  VERIFIER,
 } from "./production-owner-cutover.mjs";
 const owner = () => ({
   id: "owner-version",
@@ -84,4 +89,80 @@ test("temporary private controller only classifies denials and executes the fixe
   assert.ok(code.includes("quarantine-capture-next"));
   assert.ok(code.includes("cutover_control_expired_or_unauthorized"));
   assert.ok(!code.includes("rawSql") && !code.includes("STRIPE_SECRET_KEY"));
+});
+test("parking control activates only existing control-free versions and keeps every schedule paused", async () => {
+  const directory = mkdtempSync(tmpdir() + "/cove-park-control-test-");
+  const state = {
+    schema: "cove.production-owner-cutover.v1",
+    sha: "1".repeat(40),
+    steps: [],
+    active: { [OWNER]: "old-owner", [BACKEND]: "gateway", [VERIFIER]: "control" },
+    originals: { [BACKEND]: backend() },
+    denial: { productCount: 82247 },
+    legacySchedulesStopped: true,
+    cutover: false,
+    cleanOwnerVersion: "clean-owner",
+    readinessVersion: "readonly",
+    verifierUrl: "https://fixture.invalid",
+  };
+  writeFileSync(directory + "/checkpoint.json", JSON.stringify(state));
+  const active = { ...state.active },
+    calls = [];
+  const request = async (x) => {
+    calls.push(x);
+    const name = x.path.split("/").at(-2);
+    if (x.path.endsWith("/deployments")) {
+      if (x.method === "POST") {
+        assert.equal(
+          x.body.versions[0].version_id,
+          name === OWNER ? state.cleanOwnerVersion : state.readinessVersion,
+        );
+        active[name] = x.body.versions[0].version_id;
+        return { success: true, result: {} };
+      }
+      return {
+        success: true,
+        result: { deployments: [{ versions: [{ version_id: active[name], percentage: 100 }] }] },
+      };
+    }
+    if (x.method === "GET" && x.path.includes("/versions/"))
+      return {
+        success: true,
+        result: {
+          bindings: x.path.includes("/" + OWNER + "/")
+            ? [
+                ...owner().bindings,
+                ...[
+                  "COVE_PRODUCTION_PERSISTENCE_OWNER_ENABLED",
+                  "COVE_RIGHTS_OWNER_ENABLED",
+                  "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED",
+                ].map((name) => ({ name, text: "1" })),
+              ]
+            : gatewayBindings(backend()),
+        },
+      };
+    throw Error("Unexpected provider request");
+  };
+  try {
+    await executeCutover("park-control", {
+      directory,
+      sha: state.sha,
+      request,
+      send: async (url) => {
+        assert.equal(url, "https://fixture.invalid/readiness");
+        return Response.json({ physicalOwnerEnrolled: true, classifiedProducts: 82247 });
+      },
+    });
+    assert.ok(!calls.some((x) => x.path.includes("/schedules")));
+    assert.ok(!calls.some((x) => x.path.endsWith("/versions") && x.method === "POST"));
+    assert.deepEqual(
+      calls.filter((x) => x.method === "POST").map((x) => x.path.split("/").at(-2)),
+      [OWNER, VERIFIER],
+    );
+    const after = JSON.parse(readFileSync(directory + "/checkpoint.json"));
+    assert.equal(after.cutover, false);
+    assert.equal(after.cleaned, true);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
