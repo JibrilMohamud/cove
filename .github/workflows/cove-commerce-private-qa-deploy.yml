@@ -27,6 +27,9 @@ on:
       - "scripts/staging/run-protected-deployed-commerce-qa.mjs"
       - "scripts/staging/commerce-browser-readiness*.mjs"
       - "src/cloudflare/commerce-qa-ingress.mjs"
+      - "src/cloudflare/commerce-preview-*.mjs"
+      - "scripts/staging/commerce-preview-access.test.mjs"
+      - ".github/workflows/private-interactive-checkout-preview.yml"
       - "scripts/staging/detached-commerce-owner*.mjs"
       - "scripts/staging/verify-detached-commerce-bridge*.mjs"
       - "scripts/staging/cleanup-qa-offline-epub-signing-key.mjs"
@@ -65,6 +68,8 @@ jobs:
         run: node scripts/staging/check-commerce-qa-stage-write-gate.mjs
       - name: Verify isolated account and split credential policy
         run: node scripts/staging/check-detached-commerce-credentials.mjs --offline
+      - name: Prove interactive preview authorization and isolation
+        run: node --test scripts/staging/commerce-preview-access.test.mjs
       - name: Prove run-bound bridge readiness and unauthorized denial
         run: node --test scripts/staging/verify-detached-commerce-bridge.test.mjs scripts/staging/commerce-browser-readiness.test.mjs
       - name: Prove the exact hosted royalty fixture through full-schema owner settlement
