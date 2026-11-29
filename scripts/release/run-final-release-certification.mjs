@@ -34,6 +34,8 @@ export const FINAL_CHILDREN = [
 ];
 export function finalVerdict(report) {
   const problems = [...(report.production?.assessment?.problems || [])];
+  if (report.production?.assessment?.passed !== true)
+    problems.push("production_legal_and_commerce_readiness_unverified");
   if (report.production?.deploymentVerified !== true)
     problems.push("production_deployment_unverified");
   if (

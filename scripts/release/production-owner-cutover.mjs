@@ -225,10 +225,11 @@ export async function executeCutover(
     state.subdomains = {};
     for (const name of [OWNER, BACKEND, VERIFIER]) {
       const id = await active(name);
-      state.originals[name] = {
-        ...(await version(name, id)),
-        bindings: (await api("GET", "/workers/scripts/" + name + "/settings")).bindings || [],
-      };
+      const immutable = await version(name, id);
+      // /settings may describe an inactive upload; inherit ONLY the actual
+      // serving version's resources, including opaque secret references.
+      state.originals[name] = { ...immutable, bindings: immutable.bindings || [] };
+      assert.equal(await active(name), id, "Deployment changed during snapshot: " + name);
       state.active[name] = id;
       state.schedules[name] = (
         await api("GET", "/workers/scripts/" + name + "/schedules")
