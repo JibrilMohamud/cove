@@ -174,7 +174,9 @@ test("signed-in avatar menu owns personal navigation outside public Community", 
     expect((await preferences.json()).profile).toBeTruthy();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "Profile visibility", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Profile visibility", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Who can follow", exact: true })).toBeVisible();
     const [network] = await Promise.all([
       page.waitForResponse(
