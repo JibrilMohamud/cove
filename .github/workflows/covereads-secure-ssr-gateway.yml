@@ -4,6 +4,9 @@ on:
     paths:
       - "src/storefront-strangler/**"
       - "scripts/staging/prepare-owned-storefront.mjs"
+      - "scripts/staging/owned-canary-parked-workers*.mjs"
+      - "scripts/staging/stage-presentation-storage.mjs"
+      - "scripts/release/verify-temporary-worker-maintenance.mjs"
       - "scripts/staging/isolated-presentation-read*.mjs"
       - "scripts/staging/seed-versioned-presentation.mjs"
       - "scripts/check-owned-storefront-integration.mjs"
@@ -124,10 +127,11 @@ jobs:
     timeout-minutes: 30
     env:
       COVE_OWNED_PREPARED_ACCEPTANCE: "1"
+      COVE_OWNED_PARKED_MAINTENANCE: "1"
       VERCEL: "0"
       COVE_CLOUDFLARE_SSR_PILOT: "1"
       CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
-      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_OWNED_CANARY_MAINTENANCE_TOKEN }}
       COVE_CF_STAGE_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
       COVE_REAL_CATALOG_SNAPSHOT_D1_ID: "15ce2ea3-17f8-4d99-9015-a78a6a3af05d"
       COVE_REAL_CATALOG_SNAPSHOT_D1_NAME: "cove-real-catalog-snapshot-20261125"
@@ -164,6 +168,14 @@ jobs:
         run: |
           npm run build
           node scripts/build-storefront-strangler.mjs
+      - name: Verify expiring exact-Worker authorization and all deny-only pins
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_OWNED_CANARY_MAINTENANCE_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: |
+          node scripts/release/verify-temporary-worker-maintenance.mjs owned-canary
+          node scripts/staging/owned-canary-parked-workers.mjs verify
+          echo "COVE_OWNED_MAINTENANCE_PREFLIGHT_PASSED=1" >> "$GITHUB_ENV"
       - name: Deploy isolated typed authority, shared homepage, private application and protected ingress
         shell: bash
         run: |
@@ -179,8 +191,8 @@ jobs:
           sleep 75
       - name: Verify missing/forged credential, authorized manifest, denial of mutation and no direct backend
         run: node scripts/check-covereads-canary-deny.mjs
-      - name: Attach ONLY protected gateway to owned canary domain
-        run: node scripts/covereads-owned-canary-domain.mjs attach
+      - name: Verify fixed owned canary domain remains exact
+        run: node scripts/staging/owned-canary-parked-workers.mjs domain
       - name: Verify owned TLS canary cannot expose any anonymous static assets
         id: owned-security
         run: node scripts/check-covereads-owned-canary-live.mjs
@@ -256,30 +268,14 @@ jobs:
             artifacts/owned-storefront/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Detach owned canary and delete ONLY the four isolated test Workers
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          failures=0
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::No token to verify temporary Worker cleanup"
-            exit 1
-          fi
-          rm -f .owned-*-secrets.json
-          # Even if canary security fails, detach custom domain first.
-          node scripts/covereads-owned-canary-domain.mjs detach || failures=1
-          for name in cove-asset-auth-gateway cove-asset-auth-stage cove-owned-homepage-stage cove-owned-homepage-authority cove-owned-geo-measurement; do
-            response="$(curl --retry 3 --retry-delay 2 -sS --max-time 25 -w '\n%{http_code}' -X DELETE \
-              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$name?force=true")"
-            code="$(printf '%s' "$response" | tail -n 1)"
-            if [ "$code" != "200" ] && [ "$code" != "404" ]; then
-              echo "::error::Ephemeral Worker cleanup failed for $name (HTTP $code)"
-              failures=1
-            fi
-          done
-          exit "$failures"
-      - name: Retire run-scoped presentation helper
-        if: always()
+      - name: Restore deny-only gateway immediately
+        if: always() && env.COVE_OWNED_MAINTENANCE_PREFLIGHT_PASSED == '1'
+        run: node scripts/staging/owned-canary-parked-workers.mjs park-gateway
+      - name: Retire run-scoped presentation data and park helpers
+        if: always() && env.COVE_OWNED_MAINTENANCE_PREFLIGHT_PASSED == '1'
         run: node scripts/staging/stage-presentation-storage.mjs --cleanup real
+      - name: Restore and verify all seven exact deny-only versions
+        if: always() && env.COVE_OWNED_MAINTENANCE_PREFLIGHT_PASSED == '1'
+        run: |
+          rm -f .owned-*-secrets.json
+          node scripts/staging/owned-canary-parked-workers.mjs park-all

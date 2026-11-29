@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { parkOwnedWorkers } from "../staging/owned-canary-parked-workers.mjs";
 import { parseOwnedGeoEvidence } from "./owned-geo-evidence.mjs";
 import {
   routeCandidates,
@@ -230,16 +231,8 @@ try {
   );
 } finally {
   fs.rmSync(secrets, { force: true });
-  const deleted = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${name}?force=true`,
-    {
-      method: "DELETE",
-      headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN },
-      signal: AbortSignal.timeout(20000),
-      redirect: "error",
-    },
-  );
-  report.cleanup = deleted.status === 200 || deleted.status === 404;
+  await parkOwnedWorkers([name]);
+  report.cleanup = true;
   save();
   assert.equal(report.cleanup, true, "Temporary geographic measurement adapter cleanup failed");
 }

@@ -105,7 +105,7 @@ jobs:
           git diff --check
       - name: Verify least-privilege credentials, production pins and parked 401-only stage versions
         env:
-          COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           COVE_CF_STAGE_D1_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_D1_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
@@ -122,7 +122,7 @@ jobs:
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.phase.staging.toml
       - name: Update pre-existing private phase reader without creating a Worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -133,7 +133,7 @@ jobs:
           echo "COVE_PHASE_READER_DEPLOYED=1" >> "$GITHUB_ENV"
       - name: Install independently audited D1 Read secret into isolated private reader
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           COVE_CF_STAGE_D1_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_D1_READ_TOKEN }}
         shell: bash
         run: |
@@ -144,7 +144,7 @@ jobs:
           sleep 30
       - name: Update pre-existing authenticated SSR stage Worker without customer routes
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -155,7 +155,7 @@ jobs:
         id: cold
         continue-on-error: true
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
         shell: bash
         run: |
@@ -219,15 +219,15 @@ jobs:
       - name: ALWAYS restore fixed deny-only staging versions and disable public ingress
         if: always() && env.COVE_PHASE_STAGE_PREFLIGHT_PASSED == '1'
         env:
-          COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
         run: node scripts/staging/restore-canonical-phase-workers.mjs
       - name: ALWAYS verify production pins, disabled owner and parked stage isolation
         if: always()
         env:
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
           # Immutable /versions/{id} requires Scripts Read/Write, not Metadata Read.
-          # Reuse this already validated narrow deploy credential, no new scope.
-          COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+          # Reuse the exact-Worker expiring maintenance credential, no new scope.
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
         run: node scripts/staging/phase-stage-control-plane.mjs postflight
       - name: Archive numeric-only evidence; NEVER upload raw payloads or credentials
         if: always()

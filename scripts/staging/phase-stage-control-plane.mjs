@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
+import { verifyMaintenance } from "../release/verify-temporary-worker-maintenance.mjs";
 
 const ACCOUNT = "d26430caa63ec55f6612e32f36aca5e9";
 const PRODUCTION_PERSISTENCE_VERSION = "401f2af2-6e69-4611-8110-1d127af6eecf";
 const PRIVATE_READ_VERSION = "f252025f-04c4-4e71-a9e9-134ee3f4c6c3";
 const PRODUCTION_LEGAL_OWNER_VERSION = "3463ff93-f077-40bf-a4d5-fb7bfc143cd5";
 const D1_READ = "192192df92ee43ac90f2aeeffce67e35";
-const WORKERS_SCRIPTS_WRITE = "e086da7e2179491d91ee5f35b3ca210a";
 const STAGE_READER = "cove-canonical-phase-readonly-staging";
 const STAGE_SSR = "cove-storefront-phase-staging";
 // One-time admin-provisioned, non-routable 401-only versions. Protected deploy
@@ -266,24 +266,17 @@ export async function verifyParkedPostflight(
 }
 
 async function tokenPreflight() {
-  const deploy = process.env.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN;
+  const deploy = process.env.COVE_CF_PROD_MAINTENANCE_TOKEN;
   const d1Read = process.env.COVE_CF_STAGE_D1_READ_TOKEN;
   const inventory = process.env.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN;
   const metadata = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
   const values = [deploy, d1Read, inventory, metadata];
   assert.ok(values.every((v) => typeof v === "string" && v.length >= 20));
   assert.equal(new Set(values).size, values.length, "Protected credentials must be distinct");
-  const [deployIdentity, readIdentity] = await Promise.all([
-    get(deploy, "/accounts/" + ACCOUNT + "/tokens/verify"),
-    get(d1Read, "/accounts/" + ACCOUNT + "/tokens/verify"),
-  ]);
-  assert.ok(/^[a-f0-9]{32}$/.test(deployIdentity?.id || ""));
+  await verifyMaintenance("canonical-phase-stage");
+  const readIdentity = await get(d1Read, "/accounts/" + ACCOUNT + "/tokens/verify");
   assert.ok(/^[a-f0-9]{32}$/.test(readIdentity?.id || ""));
-  const [deployDetails, readDetails] = await Promise.all([
-    get(inventory, "/accounts/" + ACCOUNT + "/tokens/" + deployIdentity.id),
-    get(inventory, "/accounts/" + ACCOUNT + "/tokens/" + readIdentity.id),
-  ]);
-  assertExactTokenPolicy(deployDetails, WORKERS_SCRIPTS_WRITE);
+  const readDetails = await get(inventory, "/accounts/" + ACCOUNT + "/tokens/" + readIdentity.id);
   assertExactTokenPolicy(readDetails, D1_READ);
 }
 
@@ -322,7 +315,7 @@ export async function inspectProtectedStage(command) {
   await pinnedProduction(metadata);
   if (command === "preflight") {
     await tokenPreflight();
-    await stageParked(metadata, process.env.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN);
+    await stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN);
   } else if (command === "stage") {
     await verifyStage(metadata);
   } else {
@@ -330,7 +323,7 @@ export async function inspectProtectedStage(command) {
     // agree. Preserve all parked/production assertions; only boundedly retry
     // an already-restored version/subdomain that has not converged yet.
     await verifyParkedPostflight(() =>
-      stageParked(metadata, process.env.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN),
+      stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN),
     );
   }
   return {

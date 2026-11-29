@@ -7,7 +7,10 @@ const read=path=>readFileSync(path,"utf8");
 test("continuous publication QA is protected and cannot use the broad bearer",()=>{
   const w=read(".github/workflows/continuous-publication-qa.yml");
   assert.ok(!w.includes("secrets.CLOUDFLARE_API_TOKEN"));
-  for(const name of ["COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN","COVE_CF_STAGE_DATA_PLANE_READ_TOKEN",
+  assert.ok(!w.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+  assert.ok(w.indexOf("node scripts/release/verify-temporary-worker-maintenance.mjs continuous-publication") < w.indexOf("run: node scripts/staging/deploy-continuous-publication-qa.mjs"));
+  assert.ok(w.includes("node scripts/release/verify-temporary-worker-maintenance.mjs continuous-publication"));
+  for(const name of ["COVE_CF_PROD_MAINTENANCE_TOKEN","COVE_CF_STAGE_DATA_PLANE_READ_TOKEN",
     "COVE_CF_WORKERS_METADATA_READ_TOKEN"])
     assert.ok(w.includes("secrets."+name),"Missing scoped principal "+name);
   for(const pair of [
