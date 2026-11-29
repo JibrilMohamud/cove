@@ -163,3 +163,12 @@ test("recent or missing production schedule evidence cannot certify reliability"
     true,
   );
 });
+
+test("complete real-catalog search/browser acceptance is required and deferred to performance phase", () => {
+  const catalog = FINAL_CHILDREN.find(
+    (x) => x.name === "fast-storefront-real-catalog-acceptance.yml",
+  );
+  assert.deepEqual(catalog.jobs, ["protected-real-catalog-acceptance"]);
+  assert.equal(catalog.inputs.confirm_real_catalog_readonly, "true");
+  assert.equal(catalog.phase, "final-performance");
+});

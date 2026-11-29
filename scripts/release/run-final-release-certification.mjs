@@ -31,6 +31,12 @@ export const FINAL_CHILDREN = [
     jobs: ["isolate-deploy-two-versions-and-restore"],
     inputs: { confirm_isolated_worker_rehearsal: "true" },
   },
+  {
+    name: "fast-storefront-real-catalog-acceptance.yml",
+    jobs: ["protected-real-catalog-acceptance"],
+    inputs: { confirm_real_catalog_readonly: "true" },
+    phase: "final-performance",
+  },
 ];
 export function finalVerdict(report) {
   const problems = [...(report.production?.assessment?.problems || [])];
@@ -95,56 +101,66 @@ export async function certifyFinalRelease(env = process.env) {
   // Child proofs remain distinct: TEST does not stand in for LIVE, and an
   // all-deny catalog does not stand in for a commercial legal baseline.
   // Only isolated QA mutations overlap. The parent never holds a child's lock.
-  await Promise.all(
-    FINAL_CHILDREN.map(async (task) => {
-      let result;
+  const executeChild = async (task) => {
+    let result;
+    try {
+      result = await runChild(task, sha);
+    } catch (error) {
+      result = {
+        workflow: task.name,
+        passed: false,
+        conclusion: "dispatch-or-evidence-failure",
+        detail: error.message.split("\n")[0].slice(0, 500),
+      };
+    }
+    report.children.push(result);
+    save();
+    console.log(JSON.stringify(result));
+    if (result.runId) {
+      const destination = dir + "/children/" + task.name.replace(".yml", "");
+      mkdirSync(destination, { recursive: true });
       try {
-        result = await runChild(task, sha);
+        gh([
+          "run",
+          "download",
+          String(result.runId),
+          "-R",
+          "JibrilMohamud/cove",
+          "--dir",
+          destination,
+        ]);
       } catch (error) {
-        result = {
-          workflow: task.name,
-          passed: false,
-          conclusion: "dispatch-or-evidence-failure",
-          detail: error.message.split("\n")[0].slice(0, 500),
-        };
+        result.artifactNote = error.message.split("\n")[0].slice(0, 300);
       }
-      report.children.push(result);
-      save();
-      console.log(JSON.stringify(result));
-      if (result.runId) {
-        const destination = dir + "/children/" + task.name.replace(".yml", "");
-        mkdirSync(destination, { recursive: true });
+      if (!result.passed) {
         try {
-          gh([
-            "run",
-            "download",
-            String(result.runId),
-            "-R",
-            "JibrilMohamud/cove",
-            "--dir",
-            destination,
-          ]);
-        } catch (error) {
-          result.artifactNote = error.message.split("\n")[0].slice(0, 300);
-        }
-        if (!result.passed) {
-          try {
-            writeFileSync(
-              destination + "/failure.log",
-              gh(["run", "view", String(result.runId), "-R", "JibrilMohamud/cove", "--log-failed"]),
-            );
-          } catch {}
-        }
+          writeFileSync(
+            destination + "/failure.log",
+            gh(["run", "view", String(result.runId), "-R", "JibrilMohamud/cove", "--log-failed"]),
+          );
+        } catch {}
       }
-      save();
-    }),
-  );
+    }
+    save();
+  };
+  const substantiveChildren = FINAL_CHILDREN.filter((task) => task.phase !== "final-performance");
+  await Promise.all(substantiveChildren.map(executeChild));
   const substantive =
     report.production?.deploymentVerified === true &&
     report.production.assessment.passed &&
+    report.children.length === substantiveChildren.length &&
     report.children.every((x) => x.passed);
   if (substantive) {
+    // This complete-catalog behavior/browser exercise shares the physical
+    // audit lock and includes load checks. It runs only after all substantive
+    // proofs, never concurrently with the audit or another mutable fixture.
+    for (const task of FINAL_CHILDREN.filter((task) => task.phase === "final-performance"))
+      await executeChild(task);
     try {
+      assert.ok(
+        report.children.every((x) => x.passed),
+        "Full real-catalog acceptance failed",
+      );
       execFileSync(process.execPath, ["scripts/performance/certify-public-production.mjs"], {
         stdio: "inherit",
         timeout: 900000,
