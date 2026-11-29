@@ -33,12 +33,15 @@ for (const path of workerDeployPaths) {
   test(path + " uses existing narrowly scoped stage Worker credential", () => {
     const source = readFileSync(path, "utf8");
     const rollback=path.endsWith("cove-stage-protected-worker-rollback.yml");
-    const detached=path.endsWith("strangler-stage-core-deploy.yml");
+    const detached=path.endsWith("strangler-stage-core-deploy.yml")||path.endsWith("cloudflare-paired-release-freeze.yml");
+    const native=path.endsWith("cloudflare-native-ssr-staging.yml");
     const production=path.endsWith("deploy-locked-fast-storefront-gateway.yml");
-    const expected=production?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":(rollback||detached)
+    const expected=(production||native)?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":(rollback||detached)
       ?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}"
       :scopedWorkerSecret;
     assertScopedStageWorkerWorkflow(source,expected);
+    if(native){assert.ok(source.includes("node scripts/release/verify-temporary-worker-maintenance.mjs native-ssr-stage"));assert.ok(!source.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));}
+    if(detached){assert.ok(source.includes("f51e8ccbc394e2d6016ff8c2c303d54b"));assert.ok(!source.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));}
     if(rollback){
       assert.ok(source.includes("CLOUDFLARE_ACCOUNT_ID: f51e8ccbc394e2d6016ff8c2c303d54b"));
       assert.ok(!source.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));

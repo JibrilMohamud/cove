@@ -4,7 +4,7 @@ import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance} from "./verify-temporary-worker-maintenance.mjs";
 const now=Date.parse("2026-11-28T12:00:00Z");
-const expiry=new Date(now+60*60*1000).toISOString();
+const expiry=new Date(now+90*60*1000).toISOString();
 const verified={id:"a".repeat(32),status:"active",expires_on:expiry};
 const make=profile=>({...verified,policies:[{effect:"allow",permission_groups:[{id:editor,name:"Individual Workers Editor"}],resources:{[accountKey]:Object.fromEntries(profiles[profile].map(id=>["com.cloudflare.edge.worker.script."+id,"*"]))}}]});
 test("temporary exact Worker scopes only",()=>{
@@ -19,6 +19,8 @@ test("temporary exact Worker scopes only",()=>{
   ];
   for(const mutate of mutations){const x=make("owner");mutate(x);assert.throws(()=>checkMaintenancePolicy(verified,x,"owner",now));}
   assert.throws(()=>checkMaintenancePolicy(verified,make("owner"),"gateway",now));
+  const short=new Date(now+45*60*1000).toISOString();
+  for(const profile of ["canonical-phase-stage","continuous-publication"])assert.throws(()=>checkMaintenancePolicy({...verified,expires_on:short},{...make(profile),expires_on:short},profile,now));
 });
 test("only GET metadata with independently authenticated token",async()=>{
   const env={GITHUB_REPOSITORY:"JibrilMohamud/cove",GITHUB_REF:"refs/heads/main",GITHUB_EVENT_NAME:"workflow_dispatch",COVE_CF_PROD_MAINTENANCE_TOKEN:"w".repeat(32),COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN:"r".repeat(32)};

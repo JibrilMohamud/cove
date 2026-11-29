@@ -27,9 +27,8 @@ const policy = (group) => ({
   ],
 });
 
-test("separately scoped D1 Read and Workers Scripts Write tokens only", () => {
+test("separately scoped provider D1 Read token only", () => {
   assert.doesNotThrow(() => assertExactTokenPolicy(policy(d1Group), d1Group));
-  assert.doesNotThrow(() => assertExactTokenPolicy(policy(writeGroup), writeGroup));
   const broad = policy(d1Group);
   broad.policies[0].permission_groups.push({ id: writeGroup });
   assert.throws(() => assertExactTokenPolicy(broad, d1Group));
@@ -184,15 +183,16 @@ test("one-time seeded deny-only Workers must be exactly parked before and after 
     assert.throws(() => assertParkedStage({ ...parked, ...change }));
 });
 
-test("immutable version evidence uses existing Workers Scripts Write, not metadata-only token", () => {
+test("immutable version evidence uses expiring exact-Worker maintenance, not metadata-only token", () => {
   const stage = readFileSync("scripts/staging/phase-stage-control-plane.mjs", "utf8");
   const workflow = readFileSync(
     ".github/workflows/cove-protected-canonical-phase-staging.yml",
     "utf8",
   );
+  assert.match(stage, /await verifyMaintenance\("canonical-phase-stage"\)/);
   assert.match(stage, /index < 2 \? deploy : metadata/);
   assert.match(stage, /get\(index < 2 \? deploy : metadata, path\)/);
-  assert.match(stage, /stageParked\(metadata, process\.env\.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN\)/);
+  assert.match(stage, /stageParked\(metadata, process\.env\.COVE_CF_PROD_MAINTENANCE_TOKEN\)/);
   assert.match(
     workflow,
     /name: ALWAYS verify production pins, disabled owner and parked stage isolation/,
@@ -204,7 +204,7 @@ test("immutable version evidence uses existing Workers Scripts Write, not metada
   );
   assert.match(
     postflight,
-    /COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: \$\{\{ secrets\.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN \}\}/,
+    /COVE_CF_PROD_MAINTENANCE_TOKEN: \$\{\{ secrets\.COVE_CF_PROD_MAINTENANCE_TOKEN \}\}/,
   );
   assert.match(
     postflight,
@@ -357,6 +357,6 @@ test("production pin check occurs outside the stage-only postflight convergence 
   const source = readFileSync("scripts/staging/phase-stage-control-plane.mjs", "utf8");
   assert.match(
     source,
-    /await pinnedProduction\(metadata\);[\s\S]*?await verifyParkedPostflight\(\(\) =>\s*stageParked\(metadata, process\.env\.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN\)/,
+    /await pinnedProduction\(metadata\);[\s\S]*?await verifyParkedPostflight\(\(\) =>\s*stageParked\(metadata, process\.env\.COVE_CF_PROD_MAINTENANCE_TOKEN\)/,
   );
 });

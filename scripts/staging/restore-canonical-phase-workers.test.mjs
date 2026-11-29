@@ -12,7 +12,7 @@ const approved = {
   COVE_PHASE_STAGE_PREFLIGHT_PASSED: "1",
   COVE_PHASE_READER_CREATE_ATTEMPTED: "1",
   COVE_PHASE_SSR_CREATE_ATTEMPTED: "1",
-  COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: token,
+  COVE_CF_PROD_MAINTENANCE_TOKEN: token,
 };
 const prefix =
   "https://api.cloudflare.com/client/v4/accounts/" +
@@ -109,7 +109,7 @@ test("partial update rolls back only attempted names; preflight denial never mut
 
 test("restoration fails closed on provider denial or error envelope", async () => {
   await assert.rejects(
-    () => restoreOwnedStageWorkers({ ...approved, COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: "" }),
+    () => restoreOwnedStageWorkers({ ...approved, COVE_CF_PROD_MAINTENANCE_TOKEN: "" }),
     /Scoped stage Editor token absent/,
   );
   for (const reply of [
@@ -134,7 +134,7 @@ test("workflow updates existing named Workers; safe restore before independent p
   const f = src.indexOf("run: node scripts/staging/phase-stage-control-plane.mjs postflight");
   assert.ok(p > 0 && p < a && a < b && b < c && c < d && d < e && e < f);
   assert.match(src, /if: always\(\) && env.COVE_PHASE_STAGE_PREFLIGHT_PASSED == '1'/);
-  assert.match(src, /COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN:/);
+  assert.match(src, /COVE_CF_PROD_MAINTENANCE_TOKEN:/);
   assert.doesNotMatch(src, /wrangler delete|delete-canonical-phase-workers\.mjs/);
   assert.doesNotMatch(
     src,
