@@ -50,6 +50,6 @@ test("protected diagnostics require the final settled deployment, not just geogr
   const ready = stage.indexOf('echo "ready=true" >> "$GITHUB_OUTPUT"');
   assert.ok(ready > stage.indexOf("node scripts/wait-cloudflare-native-deployment.mjs"));
   assert.ok(ready < stage.indexOf("node scripts/check-cloudflare-ssr-staging.mjs"));
-  assert.equal(stage.match(/steps\.cold\.outputs\.ready == 'true'/g)?.length, 3);
+  assert.equal(stage.match(/steps\.cold\.outputs\.ready == 'true'/g)?.length, 4);
   assert.match(stage, /steps\.chromium\.outcome == 'success'/);
 });

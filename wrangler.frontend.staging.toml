@@ -2,8 +2,11 @@
 # route or disable COVE_SSR_STAGING until geo-rights and rollout are approved.
 name = "cove-storefront-ssr-staging"
 main = ".output/server/index.mjs"
-# Keep Nitro bundle minification, but avoid a second Wrangler transform
-# until the Cloudflare SSR/D1 runtime is proven compatible.
+# Preserve Nitro's tested ESM lazy boundaries rather than recombining the
+# complete reader/account application into the anonymous ingress module.
+no_bundle = true
+find_additional_modules = true
+# Nitro already minifies each module.
 minify = false
 compatibility_date = "2026-10-17"
 compatibility_flags = ["nodejs_compat"]
@@ -17,6 +20,11 @@ workers_dev = true
 # Do not add placement here while evaluating edge vs Smart Placement.
 # Authentication, rate limits, rights authority, no-store and the strict
 # <800ms gate remain unchanged. No production DNS/traffic migration.
+
+[[rules]]
+type = "ESModule"
+globs = ["**/*.mjs"]
+fallthrough = true
 
 [assets]
 directory = "./.output/public"
@@ -71,3 +79,15 @@ COVE_SSR_STAGING = "1"
 
 # Secret COVE_SSR_STAGING_GATE_KEY is created by the deploy action, never
 # present here. Missing/invalid secret causes every request to fail closed.
+
+# Protected staging performance spans distinguish caller/service/native-D1
+# execution. No SDK, payload logging, or response path depends on tracing.
+[observability]
+enabled = true
+head_sampling_rate = 1
+[observability.logs]
+enabled = true
+invocation_logs = true
+[observability.traces]
+enabled = true
+head_sampling_rate = 1

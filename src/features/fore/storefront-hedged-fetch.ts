@@ -21,6 +21,11 @@ export function sanitizedStorefrontBackendTiming(value: string | null): string[]
     "catalog_sql",
     "catalog_rpc",
     "owner_primary",
+    "owner_d1",
+    "owner_sql",
+    "owner_handler",
+    "owner_calls",
+    "owner_statements",
     "catalog_rest_headers",
     "catalog_rest_body",
     "catalog_rest_decode",
@@ -36,7 +41,7 @@ export function sanitizedStorefrontBackendTiming(value: string | null): string[]
   ]);
   const parts = (value || "").split(",").map((part) => part.trim());
   const durations = parts
-    .map((part) => part.match(/^cove_([a-z_]+);dur=([0-9]+(?:\.[0-9]+)?)$/))
+    .map((part) => part.match(/^cove_([a-z0-9_]+);dur=([0-9]+(?:\.[0-9]+)?)$/))
     .filter((match): match is RegExpMatchArray => !!match)
     .filter((match) => known.has(match[1]) && Number(match[2]) <= 12_000)
     .map((match) => `cove_backend_${match[1]};dur=${match[2]}`);
@@ -45,7 +50,7 @@ export function sanitizedStorefrontBackendTiming(value: string | null): string[]
     .filter((match): match is RegExpMatchArray => !!match)
     .filter((match) => Number(match[2]) <= (match[1] === "catalog_attempts" ? 50 : 100_000_000))
     .map((match) => `cove_backend_${match[1]};desc="${match[2]}"`);
-  return [...durations, ...counters].slice(0, 13);
+  return [...durations, ...counters].slice(0, 24);
 }
 
 /**

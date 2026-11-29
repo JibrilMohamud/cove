@@ -1,3 +1,4 @@
+import { withRequestFirstPaintReadBatch } from "../features/fore/storefront-request-read-batch";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import type { CoveEnv } from "../features/fore/api.server";
 import { serveLeanAnonymousBootstrap } from "../features/fore/storefront-anonymous-bootstrap.server";
@@ -43,9 +44,51 @@ export function checkedOwnerFirstPaintInput(raw: unknown): OwnerFirstPaintInput 
 }
 /** This facade is private to the closed, source-controlled bootstrap. No
  * caller-supplied SQL, D1 handle, account identity or generic query RPC exists.
- * Every statement opens its own first-primary session and verifies the native
+ * Each request batches its two initial reads in one first-primary session.
+ * Later fallback statements open fresh first-primary sessions. Verify every native
  * D1 primary receipt. Accidental cache/telemetry writes fail before prepare. */
-export function ownerFirstPaintReadDb(primary: NativeDb): CatalogDB {
+export type OwnerReadMetrics = {
+  calls: number;
+  statements: number;
+  bindingMs: number;
+  sqlMs: number;
+};
+export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetrics): CatalogDB {
+  const descriptions = new WeakMap<object, { sql: string; values: unknown[] }>();
+  const verify = (result: unknown) => {
+    const receipt = result as {
+      success?: boolean;
+      results?: unknown[];
+      meta?: {
+        served_by_primary?: boolean;
+        changes?: number;
+        duration?: number;
+        timings?: { sql_duration_ms?: number };
+      };
+    };
+    if (
+      receipt?.success !== true ||
+      !Array.isArray(receipt.results) ||
+      receipt.meta?.served_by_primary !== true ||
+      (receipt.meta.changes !== undefined && receipt.meta.changes !== 0)
+    )
+      throw Error("owner_first_paint_primary_unverified");
+    const sqlMs = receipt.meta.timings?.sql_duration_ms ?? receipt.meta.duration;
+    if (metrics && typeof sqlMs === "number" && Number.isFinite(sqlMs) && sqlMs >= 0)
+      metrics.sqlMs += sqlMs;
+  };
+  const measure = async <T>(statements: number, run: () => Promise<T>) => {
+    const began = performance.now();
+    if (metrics) {
+      metrics.calls++;
+      metrics.statements += statements;
+    }
+    try {
+      return await run();
+    } finally {
+      if (metrics) metrics.bindingMs += performance.now() - began;
+    }
+  };
   const prepared = (sql: string, values: unknown[] = []) => {
     if (
       typeof sql !== "string" ||
@@ -59,34 +102,46 @@ export function ownerFirstPaintReadDb(primary: NativeDb): CatalogDB {
     )
       throw Error("owner_first_paint_source_write_denied");
     const all = async <T>() => {
-      const result = await primary
-        .withSession("first-primary")
-        .prepare(sql)
-        .bind(...values)
-        .all<T>();
-      const receipt = result as typeof result & {
-        success?: boolean;
-        meta?: { served_by_primary?: boolean; changes?: number };
-      };
-      if (
-        receipt.success !== true ||
-        receipt.meta?.served_by_primary !== true ||
-        (receipt.meta.changes !== undefined && receipt.meta.changes !== 0)
-      )
-        throw Error("owner_first_paint_primary_unverified");
+      const result = await measure(1, () =>
+        primary
+          .withSession("first-primary")
+          .prepare(sql)
+          .bind(...values)
+          .all<T>(),
+      );
+      verify(result);
       return result;
     };
-    return Object.freeze({
+    // Internal methods stay configurable for the request-owned batch proxy.
+    // This object never crosses the private intent boundary.
+    const statement = {
       bind: (...next: unknown[]) => prepared(sql, next),
       all,
       first: async <T>() => (await all<T>()).results[0] ?? null,
       run: async () => {
         throw Error("owner_first_paint_write_denied");
       },
-    });
+    };
+    descriptions.set(statement, { sql, values });
+    return statement;
   };
+  const base = { prepare: (sql: string) => prepared(sql) };
+  const grouped = withRequestFirstPaintReadBatch(base, async (statements) => {
+    const session = primary.withSession("first-primary");
+    const native = statements.map((statement) => {
+      const description = descriptions.get(statement);
+      if (!description) throw Error("owner_first_paint_foreign_statement");
+      return session.prepare(description.sql).bind(...description.values);
+    });
+    const results = await measure(native.length, () => session.batch(native));
+    if (!Array.isArray(results) || results.length !== native.length)
+      throw Error("owner_first_paint_batch_incomplete");
+    // Validate the complete receipt set before resolving either queued read.
+    results.forEach(verify);
+    return results;
+  });
   return Object.freeze({
-    prepare: (sql: string) => prepared(sql),
+    prepare: (sql: string) => grouped.prepare(sql),
     batch: async () => {
       throw Error("owner_first_paint_batch_denied");
     },
@@ -112,8 +167,9 @@ export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown)
   // Reuse the exact current market, taxonomy, source/contract/DRM rights,
   // offer and public DTO implementation. The owner independently admits the
   // rate limit; there is no positive grant, snapshot or legal flag change.
+  const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
   const result = await serveLeanAnonymousBootstrap(request, {
-    DB: ownerFirstPaintReadDb(env.PRIMARY_DB),
+    DB: ownerFirstPaintReadDb(env.PRIMARY_DB, metrics),
     FORE_ENVIRONMENT: "production",
     FORE_DEFAULT_TERRITORY: "US",
     COVE_STOREFRONT_READ_LIMITER: env.COVE_STOREFRONT_READ_LIMITER,
@@ -128,6 +184,9 @@ export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown)
     country: input.country,
     primaryId: OWNER_FIRST_PAINT_PRIMARY,
     body,
-    timing: result.headers.get("server-timing") || "",
+    timing:
+      (result.headers.get("server-timing") || "") +
+      `, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_owner_statements;dur=${metrics.statements}`,
+    metrics,
   };
 }

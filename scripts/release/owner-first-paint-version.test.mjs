@@ -91,3 +91,18 @@ test("upgrade only the private read module and inherit every active binding", ()
     active.bindings.map((x) => ({ name: x.name, type: "inherit", version_id: active.id })),
   );
 });
+
+
+test("upgrade fetch-v1 to verified HTML fetch-v2 without changing any other binding or original module", () => {
+  const initial = prepareOwnerFirstPaintVersion(original, source, "a".repeat(40));
+  const active = {...initial, id:"eb477470-1800-42ea-b8b6-b3dbe830b1f0",
+    bindings:[...original.bindings, ...initial.bindings.filter(x => x.type !== "inherit")]
+      .map(x => x.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT" ? {...x,text:"fetch-v1"}:x)};
+  const next = prepareOwnerFirstPaintVersion(active, source+"// v2", "b".repeat(40));
+  assert.equal(next.bindings.length, active.bindings.length);
+  assert.deepEqual(next.bindings[0],{name:"COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT",type:"plain_text",text:"fetch-v2"});
+  assert.deepEqual(next.bindings.slice(1), active.bindings.filter(x => x.name !== "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT")
+    .map(x => ({name:x.name,type:"inherit",version_id:active.id})));
+  assert.deepEqual(next.modules[0],active.modules[0]);
+  assert.deepEqual(next.modules.at(-1),active.modules.at(-1));
+});

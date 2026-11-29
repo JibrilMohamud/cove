@@ -1,11 +1,17 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { readOwnerFirstPaint, type OwnerFirstPaintEnv } from "./owner-first-paint";
+import { ownerFirstPaintHtml } from "./owner-first-paint-html";
 import { bootstrapFailureKind } from "./failure";
 
 /** Named private binding only. The owner's default ingress never dispatches here. */
 export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPaintEnv> {
   async fetch(request: Request) {
-    if (request.url !== "https://owner.internal/first-paint" || request.method !== "POST")
+    const entered = performance.now();
+    const html = request.url === "https://owner.internal/first-paint/html";
+    if (
+      (!html && request.url !== "https://owner.internal/first-paint") ||
+      request.method !== "POST"
+    )
       return new Response(null, { status: 404 });
     if (
       request.headers.get("content-type") !== "application/json" ||
@@ -13,12 +19,28 @@ export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPai
     )
       return new Response(null, { status: 400 });
     try {
-      if (this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v1")
+      if (
+        !["fetch-v1", "fetch-v2"].includes(
+          this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT || "",
+        ) ||
+        (html && this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v2")
+      )
         throw Error("owner_first_paint_fetch_not_enrolled");
       const body = await request.text();
       if (body.length > 4096) return new Response(null, { status: 400 });
       const reply = await readOwnerFirstPaint(this.env, JSON.parse(body));
-      return Response.json(reply, { headers: { "cache-control": "no-store" } });
+      const response = html
+        ? ownerFirstPaintHtml(reply, entered)
+        : Response.json(reply, { headers: { "cache-control": "no-store" } });
+      console.info(
+        JSON.stringify({
+          event: "owner_first_paint_complete",
+          trace: reply.nonce,
+          clockMs: performance.now() - entered,
+          ...reply.metrics,
+        }),
+      );
+      return response;
     } catch (error) {
       // Only a closed vocabulary crosses the service boundary. No provider
       // text, SQL, caller input, token or raw exception is serialized/logged.

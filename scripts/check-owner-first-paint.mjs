@@ -13,6 +13,7 @@ try {
     stdin: {
       contents: `export * from './src/storefront-strangler/owner-first-paint';
     export * from './src/lib/owner-first-paint-client';
+    export * from './src/storefront-strangler/owner-first-paint-html';
     export {serveLeanAnonymousBootstrap} from './src/features/fore/storefront-anonymous-bootstrap.server';`,
       resolveDir: process.cwd(),
       loader: "ts",
@@ -34,12 +35,19 @@ try {
   let allow = true,
     primary = true,
     sessions = 0,
-    reads = 0;
+    reads = 0,
+    batchMode = "valid";
   const db = {
     withSession(mode) {
       assert.equal(mode, "first-primary");
       sessions++;
       return {
+        async batch(statements) {
+          const rows = await Promise.all(statements.map((s) => s.all()));
+          if (batchMode === "partial") return rows.slice(0, 1);
+          if (batchMode === "mixed-primary") rows.at(-1).meta.served_by_primary = false;
+          return rows;
+        },
         prepare(sql) {
           assert.match(sql, /^\s*(SELECT|WITH)\b/i);
           reads++;
@@ -75,7 +83,18 @@ try {
   assert.ok(first.catalog.results.length > 1);
   assert.equal(first.context.rightsCountry, "US");
   assert.equal(first.context.currency, "USD");
-  assert.ok(sessions >= 2 && reads === sessions);
+  assert.equal(sessions, 1, "Two initial reads share one request-owned native batch");
+  assert.equal(reads, 2);
+  for (const [mode, reason] of [
+    ["partial", /batch_incomplete/],
+    ["mixed-primary", /primary_unverified/],
+  ]) {
+    batchMode = mode;
+    await assert.rejects(call, reason);
+  }
+  batchMode = "valid";
+  const solo = await p.ownerFirstPaintReadDb(db).prepare("SELECT 1 AS value").all();
+  assert.equal(solo.results[0].value, 1, "A lone queued statement flushes without hanging");
   const product = first.catalog.results[0];
   await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
     .bind(product.editionId)
@@ -153,6 +172,50 @@ try {
       /receipt_denied/,
     );
   }
+  const htmlPort = {
+    async fetch(r) {
+      assert.equal(new URL(r.url).pathname, "/first-paint/html");
+      const reply = await p.readOwnerFirstPaint(env, await r.json());
+      return p.ownerFirstPaintHtml(reply, performance.now());
+    },
+  };
+  const htmlReply = await p.ownerFirstPaintHtmlResponse(request, htmlPort);
+  assert.equal(htmlReply.response.bodyUsed, false, "Caller forwards the request-owned stream");
+  assert.match(await htmlReply.response.text(), /book-card/);
+  for (const [header, value] of [
+    ["x-cove-owner-schema", "other"],
+    ["x-cove-owner-nonce", "b".repeat(32)],
+    ["x-cove-owner-country", "CA"],
+    ["x-cove-owner-primary", "other"],
+    ["content-length", "1048577"],
+    ["content-length", "0"],
+    ["content-type", "application/json"],
+    ["cache-control", "public"],
+  ]) {
+    await assert.rejects(
+      () =>
+        p.ownerFirstPaintHtmlResponse(request, {
+          async fetch(r) {
+            const good = await htmlPort.fetch(r);
+            good.headers.set(header, value);
+            return good;
+          },
+        }),
+      /receipt_denied/,
+    );
+  }
+  await assert.rejects(
+    () =>
+      p.ownerFirstPaintHtmlResponse(request, {
+        async fetch() {
+          return Response.json(
+            { schema: "cove.owner-first-paint-error.v1", failure: "rate-limited" },
+            { status: 429 },
+          );
+        },
+      }),
+    /owner_first_paint:rate-limited/,
+  );
   let ownerCalls = 0;
   const clientEnv = {
     ...local,

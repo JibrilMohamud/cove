@@ -26,9 +26,12 @@ function firstPaintRead(sql: string): boolean {
   );
 }
 
-export function withRequestFirstPaintReadBatch<T extends object>(db: T): T {
+export function withRequestFirstPaintReadBatch<T extends object>(
+  db: T,
+  sendBatch?: (statements: Statement[]) => Promise<unknown[]>,
+): T {
   const native = db as T & ReadDatabase;
-  if (typeof native.batch !== "function") return db;
+  if (!sendBatch && typeof native.batch !== "function") return db;
   const pending: PendingRead[] = [];
   let open = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,7 +42,11 @@ export function withRequestFirstPaintReadBatch<T extends object>(db: T): T {
     const reads = pending.splice(0);
     // Native prepared statements only; the proxy never reaches batch().
     void Promise.resolve()
-      .then(() => native.batch(reads.map((read) => read.statement)))
+      .then(() =>
+        sendBatch
+          ? sendBatch(reads.map((read) => read.statement))
+          : native.batch(reads.map((read) => read.statement)),
+      )
       .then((results) => {
         if (
           !Array.isArray(results) ||

@@ -65,7 +65,7 @@ async function verifyFirstPaintOwner() {
   );
   assert.ok(
     owner[0].bindings.some(
-      (b) => b.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT" && b.text === "fetch-v1",
+      (b) => b.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT" && b.text === "fetch-v2",
     ),
     "Private fetch owner must be independently deployed before staging",
   );

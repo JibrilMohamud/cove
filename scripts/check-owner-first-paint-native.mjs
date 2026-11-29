@@ -36,7 +36,7 @@ try {
     export class ClosedOwner extends CoveStorefrontReadEntrypoint {
       constructor(ctx,env){super(ctx,{...env,PRIMARY_DB:{withSession(mode){
         if(mode!=='first-primary')throw Error('fixture_not_primary');
-        return {prepare(sql){return {bind(...values){return {async all(){
+        return {async batch(statements){return Promise.all(statements.map(s=>s.all()));},prepare(sql){return {bind(...values){return {async all(){
           const response=await fetch('https://fixture.invalid/select',{method:'POST',body:JSON.stringify({sql,values})});
           if(!response.ok)throw Error('fixture_read_failed');return response.json();
         }}}}}};
@@ -72,7 +72,7 @@ try {
         bindings: {
           FORE_ENVIRONMENT: "production",
           COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "1",
-          COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT: "fetch-v1",
+          COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT: "fetch-v2",
           COVE_RIGHTS_OWNER_PRIMARY_ID: "4bd657ac-8789-403e-a28c-93aba8d0a989",
         },
         ratelimits: {
