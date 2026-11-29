@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import {pathToFileURL} from "node:url";
 import {inspectAccountBucketWriteEvidence,isBucketWriteCandidate,verifiedAccountBucketGroup} from "./account-r2-bucket-evidence.mjs";
 import {createPhysicalWriterReadTransport} from "./physical-d1-writer-read-transport.mjs";
-import {inspectActiveWriterBindings} from "./active-writer-bindings.mjs";
+import {inspectActiveWriterBindings,inspectWorkerPreviewIsolation} from "./active-writer-bindings.mjs";
 import {inspectSinglePrincipalCoverage} from "./single-principal-coverage.mjs";
 
 const PRODUCTION_DB="4bd657ac-8789-403e-a28c-93aba8d0a989";
@@ -593,7 +593,8 @@ async function main(){
           throw error;
         }
       },root+"/workers/scripts/"+script.id);
-      return {name:script.id,...active};
+      const previews=await inspectWorkerPreviewIsolation(async path=>(await transport.get(path,workersToken)).result,root+"/workers/scripts/"+script.id);
+      return {name:script.id,...active,...previews};
     }));
     workers.push(...group);
   }
@@ -616,6 +617,7 @@ async function main(){
   console.log(JSON.stringify({
     ...report,
     bindingEvidenceSource:"active-immutable-versions",
+    versionPreviewIsolationVerified:workers.every(w=>w.versionPreviewsDisabled===true),
     verifiedAccountBucketWritePolicies:accountBucketEvidence.verifiedPolicyCount,
     accountBucketMutationsAreReadOnly:false,
     activeVersionCount:workers.reduce((sum,worker)=>sum+worker.activeVersionCount,0),

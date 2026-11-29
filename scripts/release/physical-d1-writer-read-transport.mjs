@@ -6,8 +6,8 @@
  */
 const ACCOUNT='d26430caa63ec55f6612e32f36aca5e9';
 const RETRY_MS=[20000,40000,80000];
-// Two deployment reads plus immutable bindings for each serving version.
-// 460 current Workers take ~1,400 calls, still globally paced at <=2/sec.
+// Two deployment reads, immutable bindings and version-preview isolation.
+// 474 current Workers take ~1,900 calls, still globally paced at <=2/sec.
 const MAX_REQUESTS=3000;
 const MAX_429=5;
 const MAX_429_WAIT_MS=180000;
@@ -40,7 +40,7 @@ function safePath(path){
   // Exact metadata for one object-storage scope; no capability or data mutation.
   if(path==='/accounts/'+ACCOUNT+'/tokens/permission_groups?scope=com.cloudflare.edge.r2.bucket')return true;
   if(path==='/accounts/'+ACCOUNT+'/workers/scripts')return true;
-  return new RegExp('^/accounts/'+ACCOUNT+'/workers/scripts/[a-z0-9_-]{3,128}/(?:deployments|versions/[a-f0-9-]{36})$').test(path);
+  return new RegExp('^/accounts/'+ACCOUNT+'/workers/scripts/[a-z0-9_-]{3,128}/(?:subdomain|deployments|versions/[a-f0-9-]{36})$').test(path);
 }
 export function retryAfterMs(header,now){
   if(typeof header!=='string'||!header.trim())return 0;

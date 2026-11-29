@@ -9,7 +9,7 @@ import {
 } from "./canonical-stage-thresholds.mjs";
 import { validateHtml, percentile } from "../check-production-storefront-performance.mjs";
 
-const origin = "https://covereads.com";
+const origin = "https://www.covereads.com";
 const pause = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 export function assessPublicSamples(rows, offered, { sustained = false } = {}) {
   const times = rows.map((x) => x.ttfbMs);
@@ -68,7 +68,7 @@ async function geographic() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         type: "http",
-        target: "covereads.com",
+        target: "www.covereads.com",
         locations,
         limit: 4,
         measurementOptions: {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { releaseDeployment as manifest } from "./release-deployment.mjs";
 import { CRONS, assertSafePair } from "./production-owner-cutover.mjs";
+import { inspectWorkerPreviewIsolation } from "./active-writer-bindings.mjs";
 import { readActiveWorkerVersions } from "../read-active-worker-versions.mjs";
 
 export function assessProductionReadiness(value, minimumProducts = 82247, now = Date.now()) {
@@ -98,6 +99,7 @@ export async function verifyFinalProduction(env = process.env, send = fetch) {
       expected.version,
       "Production manifest version drift: " + role,
     );
+    await inspectWorkerPreviewIsolation(get, base);
     observed[role] = versions[0];
   }
   assertSafePair(observed.owner, observed.gateway);

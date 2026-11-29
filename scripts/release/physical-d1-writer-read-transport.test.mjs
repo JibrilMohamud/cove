@@ -124,3 +124,15 @@ test('release script requires separate protected scopes and repeats Worker revis
  assert.match(flow,/environment: cove-production-release-audit/);
  assert.match(flow,/timeout-minutes: 55/);
 });
+
+
+test('preview routing metadata remains GET-only within the exact reviewed account',async()=>{
+ const c=clock();let calls=0;
+ const client=createPhysicalWriterReadTransport({...c,fetchImpl:async(url,init)=>{
+   calls++;assert.equal(init.method,'GET');assert.ok(url.endsWith('/subdomain'));return ok({enabled:true,previews_enabled:false});
+ }});
+ await client.get(SCRIPTS+'/cove-persistence-backend/subdomain',TOKEN);
+ for(const path of [SCRIPTS+'/cove-persistence-backend/subdomain?enabled=true',SCRIPTS+'/cove-persistence-backend/subdomain/enable','/accounts/other-account/workers/scripts/backend/subdomain'])
+   await assert.rejects(client.get(path,TOKEN),/endpoint_denied/);
+ assert.equal(calls,1);
+});
