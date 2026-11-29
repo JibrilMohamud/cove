@@ -22,8 +22,10 @@ country-header forgery, or fail-open catalog fallback.
 4. Then perform the synthetic 60-request concurrency ramp: 1/4/8/16 maximum
    in-flight SSR requests, *all* with live-rights proof and TTFB <1500ms.
    Require pooled p95 <650ms through 8 in flight and <800ms above 8;
-   also enforce the applicable p95 within waves with at least 20 observations.
-   Smaller waves use the 1500ms ceiling, not a percentile equivalent to their maximum.
+   For individual cohorts of 4–23 samples (including each 20-request cold deployment),
+   require nearest-rank p75 <650ms. For cohorts of 24 or more require p95 <800ms.
+   Cohorts of 1–3 samples use the hard ceiling only; every sample must be <1500ms.
+   These cohort gates supplement, rather than replace, pooled p95 and sustained-load gates.
    This is a **regression
    canary**, not a maximum-throughput claim. A 429, 5xx, timeout, missing book
    cards, cached rights or missing protection fails the gate.

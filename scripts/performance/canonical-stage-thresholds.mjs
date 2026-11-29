@@ -22,9 +22,8 @@ export function cohortLatencyPass(count, maxMs, p75Ms, p95Ms) {
   if (!Number.isFinite(maxMs) || maxMs < 0 || maxMs >= 1500) return false;
   if (count < 4) return true;
   const value = count < 24 ? p75Ms : p95Ms;
-  return (
-    Number.isFinite(value) && value >= 0 && value <= maxMs && value < (count < 24 ? 650 : 800)
-  );
+  const limit = count < 24 ? 650 : 800;
+  return Number.isFinite(value) && value >= 0 && value <= maxMs && value < limit;
 }
 
 export function cohortTimesPass(times) {

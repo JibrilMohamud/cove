@@ -168,10 +168,7 @@ export function evaluateProbes(results, failures) {
     requestedLanguages.every((language) =>
       [1, 2, 3, 4].every((sample) => unique.has(`${language}|${sample}`)),
     );
-  const hardFailure =
-    failures.length > 0 ||
-    !completeMatrix ||
-    !cohortTimesPass(ttfb);
+  const hardFailure = failures.length > 0 || !completeMatrix || !cohortTimesPass(ttfb);
   return {
     p75,
     p95,

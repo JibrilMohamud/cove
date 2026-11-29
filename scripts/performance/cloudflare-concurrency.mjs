@@ -325,7 +325,7 @@ const report = [
   "## Protected Cloudflare SSR concurrency gate",
   "",
   "Read-only, rights-authoritative full homepage HTML; HTTP 200 + cards + no-store required.",
-  "Staging only, no user traffic replay or borrowed credentials. Every sample must meet the 1500ms ceiling; p95 is evaluated on adequate cohorts.",
+  "Staging only, no user traffic replay or borrowed credentials. Every sample must meet the 1500ms ceiling; cohort p75/p95 and pooled p95 gates apply.",
   "Concurrency is in-flight request count, NOT active users or guaranteed worldwide throughput.",
   "",
   "| Concurrency | Requests | Valid | p50 | p75 | p95 | Max | CF colos | Gate |",
