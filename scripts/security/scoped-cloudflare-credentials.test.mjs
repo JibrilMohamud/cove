@@ -80,7 +80,10 @@ test("paid real-schema QA is manual, separate-principal and fail-closed", () => 
   const production = readFileSync(".github/workflows/deploy-persistence-backend.yml","utf8");
   const paid = readFileSync(".github/workflows/paid-legal-full-schema-private-qa.yml","utf8");
   assert.ok(!production.includes("secrets.CLOUDFLARE_API_TOKEN"));
-  assert.ok(production.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
+  assert.ok(production.includes("secrets.COVE_CF_PROD_MAINTENANCE_TOKEN"));
+  assert.ok(!production.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
+  assert.ok(!production.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+  assert.ok(production.includes("verify-temporary-worker-maintenance.mjs disabled-backend-deploy"));
   assert.ok(production.includes("Deny direct production D1 schema migration"));
   assert.ok(!paid.includes("secrets.CLOUDFLARE_API_TOKEN"));
   assert.ok(!paid.includes("secrets.COVE_CF_PAID_QA_D1_WRITE_TOKEN"));

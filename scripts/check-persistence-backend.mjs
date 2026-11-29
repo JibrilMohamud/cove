@@ -209,7 +209,12 @@ assert.match(deployWorkflow, /Deny direct production D1 schema migration/);
 assert.ok(deployWorkflow.includes("inputs.apply_migrations == true"));
 assert.ok(!deployWorkflow.includes("run: node scripts/staging/retry-production-d1-migrations.mjs"));
 assert.ok(!deployWorkflow.includes("secrets.CLOUDFLARE_API_TOKEN"));
-assert.ok(deployWorkflow.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
+assert.ok(deployWorkflow.includes("secrets.COVE_CF_PROD_MAINTENANCE_TOKEN"));
+assert.ok(!deployWorkflow.includes("secrets.COVE_CF_WORKERS_VERSION_UPLOAD_TOKEN"));
+assert.ok(!deployWorkflow.includes("secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"));
+assert.ok(
+  deployWorkflow.includes("verify-temporary-worker-maintenance.mjs disabled-backend-deploy"),
+);
 assert.match(
   deployWorkflow,
   /deploy:\s*\n(?:\s*#[^\n]*\n)*\s*concurrency:\s*\n\s*group: cove-exclusive-real-primary-cold-acceptance/,

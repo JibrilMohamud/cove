@@ -55,7 +55,8 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
       COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
-      COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN }}
+      COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+      COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
       CLOUDFLARE_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v6
@@ -64,19 +65,21 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Verify temporary exact parked-verifier maintenance authority
+        run: node scripts/release/verify-temporary-worker-maintenance.mjs disabled-owner-handshake
       - name: Require production metadata credential without displaying its value
         shell: bash
         run: |
           set -euo pipefail
           test "${#COVE_CF_WORKERS_METADATA_READ_TOKEN}" -ge 20
-          test "${#COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN}" -ge 20
-          test "$COVE_CF_WORKERS_METADATA_READ_TOKEN" != "$COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"
+          test "${#COVE_CF_PROD_MAINTENANCE_TOKEN}" -ge 20
+          test "$COVE_CF_WORKERS_METADATA_READ_TOKEN" != "$COVE_CF_PROD_MAINTENANCE_TOKEN"
           test "$CLOUDFLARE_ACCOUNT_ID" = "d26430caa63ec55f6612e32f36aca5e9"
       - name: Verify bounded strict private denial semantics
         run: node --test scripts/staging/strict-ephemeral-route-denial.test.mjs
       - name: Require disabled production owner and read-only D1 binding proof
         run: node scripts/check-production-owner-binding.mjs --after-deploy
-      - name: Prove live disabled owner against new ephemeral verifier, then delete it
+      - name: Prove live disabled owner against parked verifier, then restore it
         run: node scripts/prove-production-owner-handshake.mjs
       - name: Upload non-authorizing proof even after failed live gate
         if: always()
