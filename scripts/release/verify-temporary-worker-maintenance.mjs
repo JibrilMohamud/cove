@@ -27,6 +27,12 @@ const workerKey=id=>"com.cloudflare.edge.worker.script."+id;
 const idPattern=/^[a-f0-9]{32}$/;
 const MAX_LIFETIME_MS=2*60*60*1000;
 const MIN_REMAINING_MS=40*60*1000;
+class MaintenanceExpiryError extends Error {
+  constructor(code){super(code);this.name="MaintenanceExpiryError";}
+}
+export function maintenanceFailureCode(error){
+  return error instanceof MaintenanceExpiryError?error.message:"maintenance_authority_unverified";
+}
 export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.ok(Object.hasOwn(profiles,profile),"Unknown maintenance profile");
   assert.match(verified?.id||"",idPattern);
@@ -34,8 +40,11 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.equal(details?.id,verified.id);
   assert.equal(details.status,"active");
   const expiry=Date.parse(details.expires_on||"");
-  assert.ok(Number.isFinite(expiry)&&Date.parse(verified.expires_on||"")===expiry&&
-    expiry-now>=Math.max(MIN_REMAINING_MS,({"canonical-phase-stage":65,"continuous-publication":55,"owned-canary":50}[profile]||0)*60*1000)&&expiry-now<=MAX_LIFETIME_MS,"Require expiring exact-Worker authorization with enough time for protected cleanup");
+  const minimum=Math.max(MIN_REMAINING_MS,({"canonical-phase-stage":65,"continuous-publication":55,"owned-canary":50}[profile]||0)*60*1000);
+  if(!Number.isFinite(expiry)||!Number.isFinite(Date.parse(verified.expires_on||"")))throw new MaintenanceExpiryError("maintenance_expiry_missing");
+  if(Date.parse(verified.expires_on||"")!==expiry)throw new MaintenanceExpiryError("maintenance_expiry_mismatch");
+  if(expiry-now<minimum)throw new MaintenanceExpiryError("maintenance_expiry_insufficient_remaining");
+  if(expiry-now>MAX_LIFETIME_MS)throw new MaintenanceExpiryError("maintenance_expiry_exceeds_two_hours");
   // A provider token can carry multiple policies; no companion grant, deny
   // exception, account-wide selector or additional Worker is accepted.
   assert.equal(details.policies?.length,1);
@@ -77,5 +86,5 @@ export async function verifyMaintenance(profile,env=process.env,send=fetch,now=D
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   // Never print provider policy objects or bearer values, including on error.
   try{console.log(JSON.stringify(await verifyMaintenance(process.argv[2])));}
-  catch{console.error("NO-GO: temporary exact-Worker maintenance authorization not verified");process.exitCode=1;}
+  catch(error){console.error("NO-GO: temporary exact-Worker maintenance authorization not verified ("+maintenanceFailureCode(error)+")");process.exitCode=1;}
 }

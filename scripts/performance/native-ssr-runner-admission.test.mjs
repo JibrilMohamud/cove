@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { parseTrace, verifyReceipts, slots } from "./native-ssr-runner-admission.mjs";
 
 test("route admission uses physical Cloudflare country and never returns raw trace", () => {
@@ -39,4 +40,16 @@ test("acceptance requires one real licensed passing cohort and all receipts", ()
   assert.throws(() =>
     verifyReceipts([{ ...receipts[0], attempt: "0" }, ...receipts.slice(1)], identity, "success"),
   );
+});
+
+test("protected diagnostics require the final settled deployment, not just geographic admission", () => {
+  const source = readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml", "utf8");
+  const stage = source.slice(source.indexOf("  deploy-staging:"));
+  const preflight = stage.indexOf("Preflight exact native SSR maintenance authority");
+  assert.ok(preflight >= 0 && preflight < stage.indexOf("npm ci"));
+  const ready = stage.indexOf('echo "ready=true" >> "$GITHUB_OUTPUT"');
+  assert.ok(ready > stage.indexOf("node scripts/wait-cloudflare-native-deployment.mjs"));
+  assert.ok(ready < stage.indexOf("node scripts/check-cloudflare-ssr-staging.mjs"));
+  assert.equal(stage.match(/steps\.cold\.outputs\.ready == 'true'/g)?.length, 3);
+  assert.match(stage, /steps\.chromium\.outcome == 'success'/);
 });
