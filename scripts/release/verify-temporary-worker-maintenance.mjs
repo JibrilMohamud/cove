@@ -68,7 +68,8 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
 }
 export function verifyNativeSsrCampaignWindow(summary,now=Date.now()){
   assert.equal(summary.profile,"native-ssr-stage");
-  if(Date.parse(summary.expiresOn||"")-now<90*60*1000)
+  const expiry=Date.parse(summary.expiresOn||"");
+  if(!Number.isFinite(expiry)||expiry-now<90*60*1000)
     throw new MaintenanceExpiryError("maintenance_campaign_requires_ninety_minutes");
   return {...summary,campaignMinutes:90};
 }
