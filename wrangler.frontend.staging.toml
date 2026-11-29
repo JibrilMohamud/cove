@@ -61,6 +61,8 @@ dataset = "cove_ops_anonymous_http_stage"
 [vars]
 COVE_CANONICAL_READONLY_RPC = "1"
 COVE_OWNER_FIRST_PAINT_RPC = "1"
+COVE_OWNER_FIRST_PAINT_TRANSPORT = "fetch"
+COVE_NATIVE_THIN_FIRST_PAINT = "1"
 COVE_OPS_TELEMETRY_MODE = "analytics-engine"
 FORE_PUBLIC_URL = "https://cove-puce-theta.vercel.app"
 FORE_ENVIRONMENT = "production"

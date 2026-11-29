@@ -234,6 +234,12 @@ async function probe(language, sample, sequence) {
   if (preparedOwned)
     assert.equal(response.headers.get("x-cove-homepage-authority"), "isolated-canonical-primary");
   const totalMs = Math.round(performance.now() - started);
+  if (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT === "1")
+    assert.match(
+      response.headers.get("server-timing") || "",
+      /cove_native_thin;dur=0(?:,|$)/,
+      "Must measure the enrolled lightweight first paint, never an implicit framework fallback",
+    );
   const cards = validateHtml(response.status, response.headers.get("content-type") || "", html);
   if (!/no-store/.test(response.headers.get("cache-control") || ""))
     throw new Error("Stage homepage must never be cached.");

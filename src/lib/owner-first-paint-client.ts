@@ -1,21 +1,67 @@
 import type { OwnerFirstPaintInput } from "../storefront-strangler/owner-first-paint";
-export type OwnerFirstPaintPort = { bootstrap(input: OwnerFirstPaintInput): Promise<unknown> };
+export type OwnerFirstPaintPort = {
+  fetch?: (request: Request) => Promise<Response>;
+  bootstrap(input: OwnerFirstPaintInput): Promise<unknown>;
+};
 export type OwnerFirstPaintClientEnv = {
   COVE_OWNER_FIRST_PAINT_RPC?: string;
+  COVE_OWNER_FIRST_PAINT_TRANSPORT?: string;
   COVE_FIRST_PAINT_OWNER?: OwnerFirstPaintPort;
 };
-export async function ownerFirstPaintResponse(request: Request, port: OwnerFirstPaintPort) {
+export async function ownerFirstPaintResponse(
+  request: Request,
+  port: OwnerFirstPaintPort,
+  transport: "rpc" | "fetch" = "rpc",
+) {
   const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
     .map((x) => x.toString(16).padStart(2, "0"))
     .join("");
   const country = request.headers.get("x-cove-client-country") || "";
   const started = performance.now();
-  const raw = await port.bootstrap({
+  const input = {
     nonce,
     country,
     language: request.headers.get("accept-language") || "",
     ip: request.headers.get("cf-connecting-ip") || "",
-  });
+  };
+  let raw: unknown;
+  if (transport === "fetch") {
+    if (typeof port.fetch !== "function") throw Error("owner_first_paint_fetch_not_enrolled");
+    const response = await port.fetch(
+      new Request("https://owner.internal/first-paint", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+        signal: request.signal,
+      }),
+    );
+    // Body completion belongs to this invocation. No response, stream,
+    // pending read or RPC capability is retained for a subsequent visitor.
+    const body = await response.text();
+    if (body.length > 1_060_000) throw Error("owner_first_paint_receipt_denied");
+    if (!response.ok) {
+      const failure = JSON.parse(body) as { schema?: unknown; failure?: unknown };
+      const allowed = new Set([
+        "rate-limited",
+        "limiter-unavailable",
+        "d1-resource-window",
+        "d1-queue-full",
+        "d1-queue-wait",
+        "service-overloaded",
+        "transient-service",
+        "database",
+        "unclassified",
+      ]);
+      if (
+        failure.schema !== "cove.owner-first-paint-error.v1" ||
+        typeof failure.failure !== "string" ||
+        !allowed.has(failure.failure)
+      )
+        throw Error("owner_first_paint_receipt_denied");
+      throw Error("owner_first_paint:" + failure.failure);
+    }
+    raw = JSON.parse(body);
+  } else raw = await port.bootstrap(input);
   const reply = raw as {
     schema?: unknown;
     nonce?: unknown;

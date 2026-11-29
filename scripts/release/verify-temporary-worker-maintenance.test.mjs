@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
-import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance,maintenanceFailureCode} from "./verify-temporary-worker-maintenance.mjs";
+import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance,maintenanceFailureCode,verifyNativeSsrCampaignWindow} from "./verify-temporary-worker-maintenance.mjs";
 const now=Date.parse("2026-11-28T12:00:00Z");
 const expiry=new Date(now+90*60*1000).toISOString();
 const verified={id:"a".repeat(32),status:"active",expires_on:expiry};
@@ -60,6 +60,18 @@ test("native SSR expiry admission has explicit safe diagnostics and exact bounda
   ])assert.throws(()=>check(a,b),error=>maintenanceFailureCode(error)===code);
   for(const minutes of [40,90,120,121,24*60,7*24*60])assert.equal(check(at(minutes),at(minutes)).temporary,true);
   assert.equal(maintenanceFailureCode(new Error("provider secret details")),"maintenance_authority_unverified");
+});
+
+test("entire native SSR campaign must start with ninety minutes, while each cohort keeps its own guard",()=>{
+ const at=n=>new Date(now+n*60000).toISOString();
+ assert.throws(()=>verifyNativeSsrCampaignWindow({profile:"native-ssr-stage",expiresOn:at(89)},now),e=>maintenanceFailureCode(e)==="maintenance_campaign_requires_ninety_minutes");
+ assert.equal(verifyNativeSsrCampaignWindow({profile:"native-ssr-stage",expiresOn:at(90)},now).campaignMinutes,90);
+ assert.equal(verifyNativeSsrCampaignWindow({profile:"native-ssr-stage",expiresOn:at(7*24*60)},now).campaignMinutes,90);
+ for(const expiresOn of [undefined,"invalid"])assert.throws(()=>verifyNativeSsrCampaignWindow({profile:"native-ssr-stage",expiresOn},now),e=>maintenanceFailureCode(e)==="maintenance_campaign_requires_ninety_minutes");
+ assert.throws(()=>verifyNativeSsrCampaignWindow({profile:"owner",expiresOn:at(90)},now));
+ const source=readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml","utf8");
+ assert.match(source,/needs: \[verify, admit-campaign\]/);
+ assert.match(source,/native-ssr-stage --campaign/);
 });
 
 test("seven-day exception is exclusive to exact native SSR staging scope",()=>{

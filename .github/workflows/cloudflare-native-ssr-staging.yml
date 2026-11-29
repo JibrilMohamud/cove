@@ -75,6 +75,14 @@ on:
       - "src/features/fore/storefront-loader.ts"
       - "src/storefront-strangler/owner-first-paint*.ts"
       - "src/lib/owner-first-paint-client.ts"
+      - "src/lib/native-thin-first-paint.server.ts"
+      - "src/features/fore/bookstore-first-paint.ts"
+      - "src/storefront-strangler/failure.ts"
+      - "scripts/test-storefront-strangler-browser.mjs"
+      - "scripts/check-storefront-strangler.mjs"
+      - "src/storefront-strangler/render.ts"
+      - "src/storefront-strangler/experience.ts"
+      - "scripts/release/*owner-first-paint*"
       - "scripts/check-owner-first-paint.mjs"
       - "scripts/check-owner-first-paint-native.mjs"
       - "src/features/fore/storefront-anonymous-bootstrap.server.ts"
@@ -173,6 +181,11 @@ jobs:
           node scripts/check-cove-request-context.mjs
           node scripts/check-storefront-hedged.mjs
           node --test scripts/performance/native-ssr-runner-admission.test.mjs scripts/release/verify-temporary-worker-maintenance.test.mjs
+      - name: Verify the reused lightweight renderer and interactive customer journeys
+        run: |
+          node scripts/check-storefront-strangler.mjs
+          npx playwright install --with-deps chromium
+          node scripts/test-storefront-strangler-browser.mjs
       - name: Build Cloudflare-native frontend
         run: npm run build
       - name: Verify static and SSR artifacts
@@ -191,8 +204,32 @@ jobs:
           CLOUDFLARE_SEND_METRICS: "false"
         run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
 
-  deploy-staging:
+  admit-campaign:
     needs: verify
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_isolated_stage_only == true &&
+      inputs.reviewed_main_sha == github.sha
+    environment: cove-production-release-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Admit complete serialized campaign before the first deployment
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: node scripts/release/verify-temporary-worker-maintenance.mjs native-ssr-stage --campaign
+
+  deploy-staging:
+    needs: [verify, admit-campaign]
     if: >-
       github.repository == 'JibrilMohamud/cove' &&
       github.event_name == 'workflow_dispatch' &&
@@ -224,6 +261,7 @@ jobs:
       CLOUDFLARE_SEND_METRICS: "false"
       COVE_SSR_STAGING_ORIGIN: "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev"
       COVE_NATIVE_SSR_REQUIRED_COUNTRY: "US"
+      COVE_EXPECT_NATIVE_THIN_FIRST_PAINT: "1"
       COVE_NATIVE_SSR_SLOT: ${{ matrix.slot }}
     steps:
       - uses: actions/checkout@v6

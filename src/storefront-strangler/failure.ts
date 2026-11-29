@@ -13,6 +13,11 @@ export function bootstrapFailureKind(error: unknown): string {
       message,
     );
   if (remote) return remote[1];
+  const owner =
+    /^owner_first_paint:(rate-limited|limiter-unavailable|d1-resource-window|d1-queue-full|d1-queue-wait|service-overloaded|transient-service|database|unclassified)$/.exec(
+      message,
+    );
+  if (owner) return owner[1];
   if (/read limiter is unavailable/i.test(message)) return "limiter-unavailable";
   if (/presentation unavailable|missing candidate projection/i.test(message))
     return "presentation-absent";

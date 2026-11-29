@@ -34,9 +34,9 @@ const source =
 test("preserve exact active runtime, bindings, compatibility and placement; no DO migration or rights activation", () => {
   const result = prepareOwnerFirstPaintVersion(original, source, "a".repeat(40));
   assert.deepEqual(result.modules[0], original.modules[0]);
-  assert.equal(result.bindings.length, original.bindings.length + 2);
+  assert.equal(result.bindings.length, original.bindings.length + 3);
   assert.deepEqual(
-    result.bindings.slice(0, original.bindings.length),
+    result.bindings.slice(1, original.bindings.length + 1),
     original.bindings.map((x) => ({ name: x.name, type: "inherit", version_id: original.id })),
   );
   assert.deepEqual(result.placement, original.placement);
@@ -68,4 +68,26 @@ test("reject an unenrolled or changed owner and avoid cumulative installation", 
     assert.throws(() =>
       prepareOwnerFirstPaintVersion({ ...original, ...change }, source, "a".repeat(40)),
     );
+});
+
+test("upgrade only the private read module and inherit every active binding", () => {
+  const initial = prepareOwnerFirstPaintVersion(original, source, "a".repeat(40));
+  const active = {
+    ...initial,
+    id: "eb477470-1800-42ea-b8b6-b3dbe830b1f0",
+    bindings: [...original.bindings, ...initial.bindings.filter((x) => x.type !== "inherit")],
+  };
+  const next = prepareOwnerFirstPaintVersion(
+    active,
+    source + "// private fetch upgrade",
+    "b".repeat(40),
+  );
+  assert.equal(next.modules.length, active.modules.length);
+  assert.deepEqual(next.modules[0], active.modules[0]);
+  assert.deepEqual(next.modules.at(-1), active.modules.at(-1));
+  assert.notEqual(next.modules[1].content_base64, active.modules[1].content_base64);
+  assert.deepEqual(
+    next.bindings,
+    active.bindings.map((x) => ({ name: x.name, type: "inherit", version_id: active.id })),
+  );
 });

@@ -19,6 +19,16 @@ export function assertScopedStageWorkerWorkflow(source, expectedSecret=scopedWor
     "Stage deploy must never fall back to broad Cloudflare secret");
   assert.match(source, /environment: cove-production-release-audit/,
     "Require protected environment approval");
+  // Each consumer must retain its own environment gate. A second protected
+  // job must not let the first bypass approval merely because its sibling
+  // still contains the expected text somewhere else in the workflow.
+  const secret=expectedSecret.match(/secrets\.[A-Za-z0-9_]+/)?.[0];
+  assert.ok(secret,"Expected scoped principal must be explicit");
+  const jobs=source.slice(source.indexOf("\njobs:")).split(/(?=^  [A-Za-z0-9_-]+:\s*$)/m);
+  const consumers=jobs.filter(job=>job.includes(secret));
+  assert.ok(consumers.length>0);
+  for(const job of consumers)assert.match(job,/^    environment: cove-production-release-audit\s*$/m,
+    "Require protected environment approval for every scoped principal consumer");
   assert.ok(source.includes("github.ref == 'refs/heads/main'"),
     "Require the reviewed main branch");
   assert.ok(source.includes("inputs.reviewed_main_sha == github.sha"),
@@ -139,4 +149,16 @@ test("disabled production legal owner uses three distinct non-D1 principals",()=
   assert.ok(workflow.includes("node scripts/check-locked-production-legal-owner.mjs --live"));
   assert.ok(workflow.includes("node scripts/check-live-production-cutover.mjs --audit"));
   assert.ok(workflow.includes("inputs.confirm_protected_cloudflare_action == true"));
+});
+
+test("native admission and deploy jobs independently require their protected environment",()=>{
+ const source=readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml","utf8");
+ const expected="CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}";
+ const marker="environment: cove-production-release-audit";
+ const positions=[...source.matchAll(new RegExp(marker,"g"))].map(x=>x.index);
+ assert.equal(positions.length,2);
+ for(const at of positions){
+   const mutation=source.slice(0,at)+source.slice(at).replace(marker,"environment: bypass");
+   assert.throws(()=>assertScopedStageWorkerWorkflow(mutation,expected),/protected environment/);
+ }
 });

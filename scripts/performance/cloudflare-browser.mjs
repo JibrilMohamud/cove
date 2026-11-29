@@ -129,7 +129,9 @@ try {
             "net::ERR_TIMED_OUT",
             "net::ERR_CERT_AUTHORITY_INVALID",
             "net::ERR_FAILED",
-          ].includes(raw) ? raw : "other";
+          ].includes(raw)
+            ? raw
+            : "other";
           const scope = new URL(request.url()).origin === origin ? "same-origin" : "external";
           const bucket = scope + ":" + kind;
           imageFailureKinds[bucket] = (imageFailureKinds[bucket] || 0) + 1;
@@ -153,7 +155,9 @@ try {
         status = response.status();
         if (status !== 200) {
           const responseHeaders = response.headers();
-          failurePhases = safeCapacityFailureTiming({ get: (name) => responseHeaders[name] || null });
+          failurePhases = safeCapacityFailureTiming({
+            get: (name) => responseHeaders[name] || null,
+          });
         }
         assert.equal(status, 200);
         failurePhase = "catalog";
@@ -262,6 +266,8 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
   const valid = samples.every(
     (r) =>
       !r.failure &&
+      (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT !== "1" ||
+        /cove_native_thin;dur=0(?:,|$)/.test(r.timing || "")) &&
       !r.pageErrors &&
       !r.interceptionErrors &&
       !r.failedScriptRequests &&

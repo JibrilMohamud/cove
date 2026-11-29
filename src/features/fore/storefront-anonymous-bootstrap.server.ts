@@ -117,7 +117,8 @@ export async function serveLeanAnonymousBootstrap(
     if (env.COVE_OWNER_FIRST_PAINT_RPC !== "1" || env.COVE_SSR_STAGING !== "1" ||
       typeof env.COVE_FIRST_PAINT_OWNER?.bootstrap !== "function" || preparedShelf)
       throw Error("owner_first_paint_client_not_enrolled");
-    return ownerFirstPaintResponse(request, env.COVE_FIRST_PAINT_OWNER);
+    return ownerFirstPaintResponse(request, env.COVE_FIRST_PAINT_OWNER,
+      env.COVE_OWNER_FIRST_PAINT_TRANSPORT === "fetch" ? "fetch" : "rpc");
   }
   const d1Metrics: FirstPaintD1QueryMetrics = {};
   let homepageRows: Record<string, unknown>[] | null = null;

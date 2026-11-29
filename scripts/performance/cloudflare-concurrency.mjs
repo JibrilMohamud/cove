@@ -135,6 +135,8 @@ async function fetchOne(concurrency) {
     failureKind =
       capacityHtmlFailureKind(response.status, response.headers.get("content-type") || "", html) ||
       "html-validation-failed";
+    if (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT === "1")
+      assert.match(response.headers.get("server-timing") || "", /cove_native_thin;dur=0(?:,|$)/);
     const cards = validateHtml(response.status, response.headers.get("content-type") || "", html);
     assert.ok(cards >= 1);
     failureKind = "private-cache-policy-missing";

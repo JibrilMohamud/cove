@@ -57,7 +57,10 @@ try {
   let reads = 0,
     restCalls = 0,
     ownerUnavailable = false,
-    replica = false;
+    replica = false,
+    holdNextRead = false,
+    releaseRead,
+    readStarted;
   const config = {
     workers: [
       {
@@ -69,6 +72,7 @@ try {
         bindings: {
           FORE_ENVIRONMENT: "production",
           COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "1",
+          COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT: "fetch-v1",
           COVE_RIGHTS_OWNER_PRIMARY_ID: "4bd657ac-8789-403e-a28c-93aba8d0a989",
         },
         ratelimits: {
@@ -80,6 +84,13 @@ try {
         outboundService: async (request) => {
           assert.equal(request.url, "https://fixture.invalid/select");
           if (ownerUnavailable) return new Response(null, { status: 503 });
+          if (holdNextRead) {
+            holdNextRead = false;
+            await new Promise((resolve) => {
+              releaseRead = resolve;
+              readStarted?.();
+            });
+          }
           const { sql, values } = await request.json();
           assert.match(sql, /^\s*(SELECT|WITH)\b/i);
           reads++;
@@ -140,46 +151,105 @@ try {
       },
     ],
   };
+  const full = config.workers.find((w) => w.name === "ssr");
+  config.workers.push({
+    ...full,
+    name: "ssr-fetch",
+    bindings: { ...full.bindings, COVE_OWNER_FIRST_PAINT_TRANSPORT: "fetch" },
+  });
+  config.workers.push({
+    ...full,
+    name: "ssr-thin",
+    bindings: {
+      ...full.bindings,
+      COVE_OWNER_FIRST_PAINT_TRANSPORT: "fetch",
+      COVE_NATIVE_THIN_FIRST_PAINT: "1",
+    },
+  });
   mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config);
-  const client = await mf.getWorker("ssr");
   const url = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev/";
-  const headers = {
-    authorization: "Bearer " + "a".repeat(64),
-    "cf-connecting-ip": "192.0.2.28",
-    "accept-language": "en-US,en;q=0.9",
-    "x-cove-client-country": "CA",
-    "cf-ipcountry": "CA",
-  };
-  const get = (extra = {}) => client.fetch(url, { cf: { country: "US" }, headers, ...extra });
-  assert.equal((await client.fetch(url)).status, 401);
-  assert.equal((await get({ method: "POST" })).status, 405);
-  assert.equal(reads, 0, "Ingress denial cannot launch primary reads");
-  const first = await get();
-  const html = await first.text();
-  assert.equal(validateHtml(first.status, first.headers.get("content-type") || "", html), 24);
-  assert.match(first.headers.get("cache-control"), /no-store/);
-  assert.match(first.headers.get("server-timing"), /cove_backend_owner_primary;dur=0/);
-  assert.ok(reads >= 2);
-  assert.equal(restCalls, 0);
-  await local.DB.prepare("UPDATE rights_grants SET decision='deny'").bind().run();
-  const withdrawn = await get();
-  assert.equal(withdrawn.status, 200);
+  const gets = [];
+  for (const [index, name] of ["ssr", "ssr-fetch", "ssr-thin"].entries()) {
+    const client = await mf.getWorker(name);
+    const headers = {
+      authorization: "Bearer " + "a".repeat(64),
+      "cf-connecting-ip": `192.0.2.${28 + index}`,
+      "accept-language": "en-US,en;q=0.9",
+      "x-cove-client-country": "CA",
+      "cf-ipcountry": "CA",
+    };
+    const get = (extra = {}) => client.fetch(url, { cf: { country: "US" }, headers, ...extra });
+    gets.push(get);
+    const before = reads;
+    assert.equal((await client.fetch(url)).status, 401);
+    assert.equal((await get({ method: "POST" })).status, 405);
+    assert.equal(reads, before);
+    for (const concurrency of name === "ssr" ? [1] : [1, 4, 8, 16]) {
+      const rows = await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          const response = await get();
+          const html = await response.text();
+          assert.equal(
+            validateHtml(response.status, response.headers.get("content-type") || "", html),
+            24,
+          );
+          assert.match(response.headers.get("cache-control"), /no-store/);
+          assert.match(response.headers.get("server-timing"), /cove_backend_owner_primary;dur=0/);
+          if (name === "ssr-thin") {
+            assert.match(response.headers.get("server-timing"), /cove_native_thin;dur=0/);
+            assert.doesNotMatch(html, /__TSR|tsr-stream|react-refresh/);
+            assert.match(html, /id="thin-search"/);
+          }
+        }),
+      );
+      assert.equal(rows.length, concurrency);
+    }
+  }
+  // One request's unresolved I/O may not become another request's promise.
+  const get = gets[2];
+  holdNextRead = true;
+  const started = new Promise((resolve) => {
+    readStarted = resolve;
+  });
+  const controller = new AbortController();
+  const abandoned = get({ signal: controller.signal }).catch(() => null);
+  await started;
+  const independent = await get();
   assert.equal(
-    ((await withdrawn.text()).match(/class=["']book-card["']/g) || []).length,
-    0,
-    "Next SSR sees current withdrawals rather than a cross-request shelf",
+    validateHtml(
+      independent.status,
+      independent.headers.get("content-type") || "",
+      await independent.text(),
+    ),
+    24,
   );
+  controller.abort();
+  releaseRead();
+  await abandoned;
+  assert.equal((await get()).status, 200, "Canceled caller cannot poison later visitors");
+  ownerUnavailable = true;
+  assert.equal((await get()).status, 503);
+  ownerUnavailable = false;
+  assert.equal((await get()).status, 200, "Transient failure is not retained as a shared promise");
+  await local.DB.prepare("UPDATE rights_grants SET decision='deny'").bind().run();
+  for (const fetch of gets) {
+    const withdrawn = await fetch();
+    assert.equal(withdrawn.status, 200);
+    assert.equal(((await withdrawn.text()).match(/class=["']book-card["']/g) || []).length, 0);
+  }
   for (const failure of ["replica", "unavailable"]) {
     replica = failure === "replica";
     ownerUnavailable = failure === "unavailable";
-    const denied = await get();
-    assert.equal(denied.status, 503);
-    assert.equal(((await denied.text()).match(/class=["']book-card["']/g) || []).length, 0);
+    for (const fetch of gets) {
+      const denied = await fetch();
+      assert.equal(denied.status, 503);
+      assert.equal(((await denied.text()).match(/class=["']book-card["']/g) || []).length, 0);
+    }
   }
   assert.equal(restCalls, 0);
   assert.equal((await (await mf.getWorker("owner")).fetch("https://fixture.invalid/")).status, 404);
   console.log(
-    "PASS: built native SSR + actual owner entrypoint RPC; 24 live-rights cards, trusted geo, withdrawal continuity, no REST fallback, auth/mutation denial and primary failure closed",
+    "PASS: built framework and thin native SSR + actual owner RPC/private fetch; overlap, cancellation and 1/4/8/16; 24 live-rights cards, trusted geo, withdrawal continuity, no REST fallback, auth/mutation denial and primary failure closed",
   );
 } finally {
   if (mf) await mf.dispose();
