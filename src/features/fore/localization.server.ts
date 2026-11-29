@@ -1,7 +1,6 @@
 /* eslint-disable prettier/prettier -- Keep bounded public projection and strict first-paint invariant adjacent for audit. */
 import { z } from "zod/v3";
 import { ApiError, now } from "./service";
-import { selectedUiCatalog } from "./ui-catalog.server";
 import { dispatchPrivateMarketUpsert } from "../../storefront-strangler/publication-owner-routing.server";
 
 export type StorefrontDB = {
@@ -339,6 +338,7 @@ export async function resolveStorefrontContext(
   includeMarkets = false,
   onHomePageRows?: (rows: Record<string, unknown>[] | null) => void,
   onFailureStage?: (stage: "preference" | "market" | "locale" | "currency" | "details") => void,
+  includeUiMessages = true,
 ): Promise<StorefrontContext> {
   // Only fixed identifiers leave the resolver; preserve original exceptions,
   // SQL, authorization, locale selection, and payment/rights semantics.
@@ -488,7 +488,7 @@ export async function resolveStorefrontContext(
       priority: Number(m.priority || 100),
     })),
     messages,
-    uiMessages: selectedUiCatalog(String(loc.locale)),
+    uiMessages: includeUiMessages ? (await import("./ui-catalog.server")).selectedUiCatalog(String(loc.locale)) : {},
     requestedCountry:
       requestedCountry && requestedCountry !== effectiveCountry ? requestedCountry : null,
     ...(includeMarkets ? { availableMarkets: availableMarkets || [] } : {}),

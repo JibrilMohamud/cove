@@ -1,7 +1,7 @@
 # Nonproduction, authenticated read-only SSR trial. NEVER assign a custom
 # route or disable COVE_SSR_STAGING until geo-rights and rollout are approved.
 name = "cove-storefront-ssr-staging"
-main = ".output/server/index.mjs"
+main = ".output/server/native-stage-ingress.mjs"
 # Preserve Nitro's tested ESM lazy boundaries rather than recombining the
 # complete reader/account application into the anonymous ingress module.
 no_bundle = true

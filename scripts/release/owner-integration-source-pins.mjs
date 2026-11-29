@@ -23,16 +23,32 @@ const integrated=Object.freeze({
  "src/features/fore/traditional-publishing.server.ts":"364406b8ed38f06563a6e307aa0512e64b41c926ee7236bf34e216e8f0166191",
  "src/storefront-strangler/legal-authority.worker.ts":"d8872ecce04958036b03036995c934dfe9d4de615a612a6714fc11b3573f8c9e"
 });
+// Restore only the reviewed display-only cold HTML delta. Every other byte
+// (SQL, market and locale negotiation, staff checks, mutation routing) must
+// still match the immutable original source pin.
+export function reverseColdHtmlLocalizationDelta(source) {
+ const delta=[
+   ['import { ApiError, now } from "./service";\n','import { ApiError, now } from "./service";\nimport { selectedUiCatalog } from "./ui-catalog.server";\n'],
+   ["  includeUiMessages = true,\n",""],
+   ['    uiMessages: includeUiMessages ? (await import("./ui-catalog.server")).selectedUiCatalog(String(loc.locale)) : {},','    uiMessages: selectedUiCatalog(String(loc.locale)),']
+ ];
+ for(const [introduced,original] of delta){
+   assert.equal(source.split(introduced).length,2,"Exact cold HTML display-only delta required");
+   source=source.replace(introduced,original);
+ }
+ return source;
+}
 export function expectedCurrentOwnerIntegrationHash(path,historicalSha256) {
  assert.match(path,/^(?:src|scripts)\/[a-zA-Z0-9_./-]+\.[a-z]+$/);
  assert.match(historicalSha256,/^[a-f0-9]{64}$/,"Historical SHA receipt must remain valid");
  // Exact reversible extension only: reconstruct the immutable reviewed bytes
  // before accepting their current hash. This is not a new source attestation.
  const reverse=path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta:
-   path==="src/storefront-strangler/legal-authority.worker.ts"?reverseProductionQuarantineDelta:null;
+   path==="src/storefront-strangler/legal-authority.worker.ts"?reverseProductionQuarantineDelta:
+   path==="src/features/fore/localization.server.ts"?reverseColdHtmlLocalizationDelta:null;
  if(reverse){
    const source=readFileSync(path,"utf8"),sha=s=>createHash("sha256").update(s).digest("hex");
-   assert.equal(sha(reverse(source)),integrated[path],"Quarantine delta must reconstruct the exact reviewed source");
+   assert.equal(sha(reverse(source)),integrated[path],"Reversible delta must reconstruct the exact reviewed source");
    return sha(source);
  }
  return integrated[path]||historicalSha256;

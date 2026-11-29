@@ -61,6 +61,7 @@ export async function serveLeanAnonymousBootstrap(
   env: CoveEnv & OwnerFirstPaintClientEnv,
   preparedShelf?: (territory: string) => ReturnType<typeof firstPaintStorefrontShelf>,
   onFailure?: (phase: "limit" | "context" | "catalog" | "page", error: unknown) => void,
+  includeUiMessages = true,
 ): Promise<Response> {
   if (!canUseLeanAnonymousBootstrap(request, env))
     return new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
@@ -134,6 +135,8 @@ export async function serveLeanAnonymousBootstrap(
       env.FORE_DEFAULT_TERRITORY || "US",
       true,
       (rows) => { homepageRows = rows; },
+      undefined,
+      includeUiMessages,
     ),
   );
   const pagePromise = contextPromise.then((context) =>

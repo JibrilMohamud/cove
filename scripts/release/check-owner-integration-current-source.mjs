@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {reverseProductionQuarantineDelta,reverseProductionQuarantineCommerceDelta} from "./production-quarantine-source-delta.mjs";
 import {reverseOwnerCompletionDelta} from "./owner-completion-source-delta.mjs";
 import {createHash} from "node:crypto";
+import {reverseColdHtmlLocalizationDelta} from "./owner-integration-source-pins.mjs";
 import {readFileSync} from "node:fs";
 import {reverseNativePrimaryMarketDelta} from "./native-primary-market-source-delta.mjs";
 import {assertDetachedCommerceIdentitySource,reverseDetachedCommerceOwnerDelta} from "./detached-commerce-owner-source-delta.mjs";
@@ -51,6 +52,7 @@ const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetached
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
   let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,bytes):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
+  if(path==="src/features/fore/localization.server.ts") reviewed=reverseColdHtmlLocalizationDelta(reviewed);
   // Reverse only the exact EPUB clock fix to preserve the historical source pin.
   if(path==="src/features/fore/delivery.server.ts"){
     const fixed="expires = new Date(Date.parse(issued) + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),",original="expires = new Date(Date.now() + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),";

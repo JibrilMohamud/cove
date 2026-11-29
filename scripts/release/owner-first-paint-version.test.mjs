@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   prepareOwnerFirstPaintVersion,
   FIRST_PAINT_PRIMARY,
+  FIRST_PAINT_UI_MODULE,
 } from "./owner-first-paint-version.mjs";
 const original = {
   id: "e2505f01-3127-470c-bb95-3cd8d131199d",
@@ -117,4 +118,28 @@ test("upgrade fetch-v1 to verified HTML fetch-v2 without changing any other bind
   );
   assert.deepEqual(next.modules[0], active.modules[0]);
   assert.deepEqual(next.modules.at(-1), active.modules.at(-1));
+});
+
+test("lazy UI module is required, installed and upgraded without changing legacy modules", () => {
+  const read = source + 'import("./' + FIRST_PAINT_UI_MODULE + '");';
+  const ui = "export function selectedUiCatalog() { return {}; }".repeat(3);
+  const installed = prepareOwnerFirstPaintVersion(original, read, "a".repeat(40), ui);
+  assert.equal(installed.modules.length, original.modules.length + 3);
+  assert.deepEqual(installed.modules[0], original.modules[0]);
+  const active = {
+    ...installed,
+    id: "74df618d-564d-4aa7-bfe2-78068b2039ad",
+    bindings: [...original.bindings, ...installed.bindings.filter((x) => x.type !== "inherit")],
+  };
+  const next = prepareOwnerFirstPaintVersion(active, read, "b".repeat(40), ui + "// updated");
+  const module = (version, name) => version.modules.find((x) => x.name === name);
+  assert.deepEqual(module(next, "owner.mjs"), module(active, "owner.mjs"));
+  assert.deepEqual(
+    module(next, "__cove_first_paint_owner.mjs"),
+    module(active, "__cove_first_paint_owner.mjs"),
+  );
+  assert.equal(next.modules.filter((x) => x.name === FIRST_PAINT_UI_MODULE).length, 1);
+  assert.notDeepEqual(module(next, FIRST_PAINT_UI_MODULE), module(active, FIRST_PAINT_UI_MODULE));
+  assert.throws(() => prepareOwnerFirstPaintVersion(active, read, "b".repeat(40)));
+  assert.throws(() => prepareOwnerFirstPaintVersion(active, source, "b".repeat(40)));
 });
