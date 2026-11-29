@@ -1,0 +1,29 @@
+{
+  "schema": "cove.reviewed-release-deployment.v1",
+  "accountId": "d26430caa63ec55f6612e32f36aca5e9",
+  "primaryD1": "4bd657ac-8789-403e-a28c-93aba8d0a989",
+  "legalNamespace": "83d7eadf3957436389a7b072120a9829",
+  "owner": {
+    "script": "cove-legal-authority-production",
+    "version": "482a99f1-bd63-4b63-9c77-b72723d005f7",
+    "enabled": false
+  },
+  "gateway": {
+    "script": "cove-persistence-backend",
+    "version": "686d3cf4-7518-4a98-a1a9-d1780fcb786a",
+    "primaryBound": true
+  },
+  "readOnly": {
+    "script": "cove-canonical-d1-readonly",
+    "version": "f252025f-04c4-4e71-a9e9-134ee3f4c6c3"
+  },
+  "rollback": null,
+  "readinessUrl": null,
+  "cutoverVerified": false,
+  "retiredCredentials": [
+    "Cove GitHub Deployments",
+    "COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
+    "Cove Protected Worker Version Upload"
+  ],
+  "minimumCatalogProducts": 82247
+}

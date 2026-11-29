@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,7 +39,7 @@ const lanes = [
   [child("literary-progressive-canonical-publication", ["protected-publish"])],
 ];
 
-function requiredJobsPassed(jobs, names) {
+export function requiredJobsPassed(jobs, names) {
   return names.every((name) => {
     const found = jobs.filter((job) => job.name === name);
     return (
@@ -46,7 +47,7 @@ function requiredJobsPassed(jobs, names) {
     );
   });
 }
-function matchNewRuns(runs, known, sha) {
+export function matchNewRuns(runs, known, sha) {
   return runs.filter(
     (run) =>
       !known.has(run.id) &&
@@ -119,7 +120,7 @@ function listRuns(task) {
 function requireMain(sha) {
   assert.equal(api("git/ref/heads/main").object.sha, sha, "Main advanced; stop protected batch");
 }
-async function runChild(task, sha) {
+export async function runChild(task, sha) {
   requireMain(sha);
   const prior = listRuns(task);
   assert.ok(
@@ -158,63 +159,67 @@ async function runChild(task, sha) {
   return { workflow: task.name, runId: id, passed: false, conclusion: "timeout" };
 }
 
-sourceContract();
-if (!process.argv.includes("--self-test")) {
-  assert.equal(process.env.GITHUB_REPOSITORY, repo);
-  assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
-  assert.equal(process.env.GITHUB_REF, "refs/heads/main");
-  const sha = process.env.REVIEWED_SHA;
-  assert.match(sha || "", /^[a-f0-9]{40}$/);
-  assert.equal(process.env.GITHUB_SHA, sha);
-  assert.equal(gh(["api", "repos/" + repo + "/git/ref/heads/main", "--jq", ".object.sha"]), sha);
-  requireNoLegacyCloudflareWorkflowReferences(inventoryLegacyCloudflareCredential());
-  const directory = "artifacts/credential-retirement-hosted";
-  mkdirSync(directory, { recursive: true });
-  const results = [];
-  const save = () =>
-    writeFileSync(
-      directory + "/results.json",
-      JSON.stringify({ sha, results, physicalRevocationCertified: false }, null, 2) + "\n",
-    );
-  const runLane = async (lane) => {
-    let failed = false;
-    for (const task of lane) {
-      let result;
-      if (failed) result = { workflow: task.name, passed: false, conclusion: "dependency-failed" };
-      else {
-        try {
-          result = await runChild(task, sha);
-        } catch {
-          result = {
-            workflow: task.name,
-            passed: false,
-            conclusion: "dispatch-or-evidence-failure",
-          };
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  sourceContract();
+  if (!process.argv.includes("--self-test")) {
+    assert.equal(process.env.GITHUB_REPOSITORY, repo);
+    assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
+    assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+    const sha = process.env.REVIEWED_SHA;
+    assert.match(sha || "", /^[a-f0-9]{40}$/);
+    assert.equal(process.env.GITHUB_SHA, sha);
+    assert.equal(gh(["api", "repos/" + repo + "/git/ref/heads/main", "--jq", ".object.sha"]), sha);
+    requireNoLegacyCloudflareWorkflowReferences(inventoryLegacyCloudflareCredential());
+    const directory = "artifacts/credential-retirement-hosted";
+    mkdirSync(directory, { recursive: true });
+    const results = [];
+    const save = () =>
+      writeFileSync(
+        directory + "/results.json",
+        JSON.stringify({ sha, results, physicalRevocationCertified: false }, null, 2) + "\n",
+      );
+    const runLane = async (lane) => {
+      let failed = false;
+      for (const task of lane) {
+        let result;
+        if (failed)
+          result = { workflow: task.name, passed: false, conclusion: "dependency-failed" };
+        else {
+          try {
+            result = await runChild(task, sha);
+          } catch (error) {
+            result = {
+              workflow: task.name,
+              passed: false,
+              conclusion: "dispatch-or-evidence-failure",
+              detail: String(error.message).split("\n")[0].slice(0, 500),
+            };
+          }
         }
+        results.push(result);
+        save();
+        console.log(JSON.stringify(result));
+        // Only the same fixture's dependent browser or continuous deployment
+        // is blocked. Capacity and Sounds are distinct gates.
+        if (lane === lanes[0] || lane === lanes[2]) failed ||= !result.passed;
       }
-      results.push(result);
-      save();
-      console.log(JSON.stringify(result));
-      // Only the same fixture's dependent browser or continuous deployment
-      // is blocked. Capacity and Sounds are distinct gates.
-      if (lane === lanes[0] || lane === lanes[2]) failed ||= !result.passed;
-    }
-  };
-  // Do not overlap heavy primary reads with the publication capture, and
-  // keep old owned SSR stress last. Independent commerce still overlaps.
-  await Promise.all([
-    runLane(lanes[0]),
-    (async () => {
-      await runLane(lanes[2]);
-      await runLane(lanes[3]);
-      await runLane(lanes[1]);
-    })(),
-  ]);
-  assert.equal(results.length, 9);
-  assert.ok(
-    results.every((result) => result.passed),
-    "Hosted replacement acceptance incomplete",
-  );
-  requireMain(sha);
-  console.log("PASS: all nine hosted replacement checks; physical revocation NOT certified");
+    };
+    // Do not overlap heavy primary reads with the publication capture, and
+    // keep old owned SSR stress last. Independent commerce still overlaps.
+    await Promise.all([
+      runLane(lanes[0]),
+      (async () => {
+        await runLane(lanes[2]);
+        await runLane(lanes[3]);
+        await runLane(lanes[1]);
+      })(),
+    ]);
+    assert.equal(results.length, 9);
+    assert.ok(
+      results.every((result) => result.passed),
+      "Hosted replacement acceptance incomplete",
+    );
+    requireMain(sha);
+    console.log("PASS: all nine hosted replacement checks; physical revocation NOT certified");
+  }
 }

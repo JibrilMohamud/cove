@@ -1,0 +1,69 @@
+name: cove-final-release-certification
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cove-final-release-certification.yml"
+      - "scripts/release/*final*"
+      - "scripts/release/release-deployment.mjs"
+      - "docs/architecture/release-deployment.json"
+      - "scripts/performance/certify-public-production*"
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: "Optional exact main SHA; blank uses the current main selected for this run."
+        type: string
+        default: ""
+      confirm_release_certification:
+        description: "Run the complete campaign, isolated QA and final read-only production load checks."
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: cove-final-release-certification
+  cancel-in-progress: false
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/release/run-final-release-certification.mjs --self-test
+      - run: node --test scripts/release/final-release-certification.test.mjs
+  certify:
+    needs: contract
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_release_certification == true &&
+      (inputs.reviewed_main_sha == '' || inputs.reviewed_main_sha == github.sha)
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REVIEWED_SHA: ${{ inputs.reviewed_main_sha || github.sha }}
+      COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
+      COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Verify production, dispatch protected children, collect evidence and certify performance last
+        run: node scripts/release/run-final-release-certification.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cove-final-release-${{ github.sha }}
+          path: artifacts/final-release/
+          if-no-files-found: error
+          retention-days: 30

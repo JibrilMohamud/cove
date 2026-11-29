@@ -1,4 +1,5 @@
 import type { CatalogDB } from "../features/fore/catalog-model.server";
+import { handleDenialInventory } from "./current-legal-owner-denial-inventory";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import {
   createCurrentLegalCaptureSchema,
@@ -48,6 +49,19 @@ export async function handleCurrentLegalOwnerService({
 }) {
   createCurrentLegalOwnerServiceSchema(storage);
   const sql = storage.sql;
+  if (
+    ["quarantine-capture", "quarantine-capture-next", "quarantine-publish"].some(
+      (name) => route === CURRENT_LEGAL_BASELINE_PREFIX + name,
+    )
+  )
+    return handleDenialInventory(
+      route.slice(CURRENT_LEGAL_BASELINE_PREFIX.length),
+      raw,
+      db,
+      storage,
+      primaryId,
+      nowMs,
+    );
   if (route === CURRENT_LEGAL_BASELINE_PREFIX + "capture") {
     if (!baselineExact(raw, "challenge")) throw Error("baseline_capture_input");
     return {

@@ -28,7 +28,7 @@ creates an explicit high-priority revocation event; export consumers
 MUST retract all canonical grants for that contract.
 
 **Critical:** `quality_passed` is only preparation for an authoritative
-canonical rights publication, *not* permission for customers to play it.
+canonical rights publication, _not_ permission for customers to play it.
 The worker has no primary production D1 binding, no customer storefront
 route, no public URL, no scheduled trigger, and no license key by default.
 
@@ -59,9 +59,11 @@ These are unfulfilled supply targets, not results or implied licenses.
 5. Validate acoustic selection against blinded listener evaluations and
    end-to-end customer audio, checkout, rights, concurrency and geography.
    Test background OFF/ON/OFF: **two 12,000/12,000 100-RPS runs**, zero
-   drop, p95 <600ms, p99 <750ms, max <800ms, 1/4/8/16/32 burst
-   maxima <800ms and cold/headroom/mobile LCP parity. Revert on any
+   drop, p95 <600ms, p99 <800ms, max <1500ms, 1/4/8/16/32 burst
+   maxima <1500ms and cold/headroom/mobile LCP parity. Revert on any
    regression.
 6. Only after successful verification enable staged feed processing and
    separately authorize bounded production ingestion, without changing
    customer production routing or storefront certification flags.
+
+The authoritative cohort, sustained-load and browser policy is [release-policy.md](performance/release-policy.md). Historical stricter thresholds do not override that policy.

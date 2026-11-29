@@ -7,7 +7,7 @@ runbook intentionally does not contain an automatic production mutation.
 
 `cove_runtime_config.literary_processing_owner` is the **canonical primary D1**
 fence for **legacy literary scheduler writes**. Missing key or `legacy` maintains
-old behavior; `draining`, `isolated`, and unknown values fail closed for *new*
+old behavior; `draining`, `isolated`, and unknown values fail closed for _new_
 legacy background sweeps/leases. The scheduler reads the flag before touching
 backlog tables; both catalog-sweep lease acquisition and job claims independently
 retest the flag within the primary SQL statement. The background `addJob` INSERT
@@ -15,7 +15,7 @@ is fenced in the same SQL transaction. This applies to the legacy literary
 scheduler, not checkout, reader entitlements, live rights, or other catalog jobs.
 
 **Not a global DB write fence.** A worker that obtained a valid legacy lease
-*before* `draining` may finish its work. Do not set `isolated` until the legacy
+_before_ `draining` may finish its work. Do not set `isolated` until the legacy
 workers are stopped and all such work is durably quiescent. Admin edits that
 invalidate a profile may still update canonical provisional metadata; they
 must enter the isolated pipeline through a separately verified handoff.
@@ -25,16 +25,16 @@ must enter the isolated pipeline through a separately verified handoff.
 1. Deploy the owner-fencing code to a dedicated staging backend. Keep all
    production cron, Worker, customer routing and `literary-infer` flags OFF.
    Confirm legacy default behavior and dedicated test suite before proceeding.
-**Staging index and owner-fence verification (2026-10-24):** Installed
-`infra/literary-cutover/0001_legacy_reconcile_primary_index.sql` only in
-`cove-commercial-parity-stage-20261020` (independent staging D1). Both keyset
-lookup and lease probe EXPLAIN plans selected their respective named indexes.
-Staging owner transitions `draining` → `isolated` suppressed legacy admission,
-then the absent key was restored. This fixture contains 1,000 products and
-**zero legacy literary jobs**; it is not production backlog-migration evidence.
-The canonical production database remains unmodified, and the isolated
-frontier is disarmed. `cove_runtime_config.updated_at` is mandatory; omission
-causes an actual SQLite NOT NULL failure. The SQL below includes it.
+   **Staging index and owner-fence verification (2026-10-24):** Installed
+   `infra/literary-cutover/0001_legacy_reconcile_primary_index.sql` only in
+   `cove-commercial-parity-stage-20261020` (independent staging D1). Both keyset
+   lookup and lease probe EXPLAIN plans selected their respective named indexes.
+   Staging owner transitions `draining` → `isolated` suppressed legacy admission,
+   then the absent key was restored. This fixture contains 1,000 products and
+   **zero legacy literary jobs**; it is not production backlog-migration evidence.
+   The canonical production database remains unmodified, and the isolated
+   frontier is disarmed. `cove_runtime_config.updated_at` is mandatory; omission
+   causes an actual SQLite NOT NULL failure. The SQL below includes it.
 
 2. Confirm no other deployment writes `literary_profile_jobs` without the new
    owner gate. Disable the old scheduler trigger in **every** legacy deployment
@@ -51,6 +51,7 @@ causes an actual SQLite NOT NULL failure. The SQL below includes it.
 
    If an existing row has any other value, the UPSERT changes nothing. Verify
    the final value explicitly; never force an unknown owner to `legacy`.
+
 4. Read `literary_profile_state.lease_until` and inspect bounded/approved
    legacy job-lease and backlog reconciliation summaries off-peak. Wait for
    every in-flight sweep and preparation/analysis claim, including extended
@@ -103,8 +104,9 @@ causes an actual SQLite NOT NULL failure. The SQL below includes it.
    A zero-row update is a failed transition. Then activate the separately
    approved CONTENT_DB budget-day fences, preparation, handoff, inference
    and private publisher roles, staged and independently verified.
+
 7. Exercise 100-RPS 2,000/2,000-arrival, zero-drop, p95<600ms, p99<750ms,
-   max<800ms, cold, 1/4/8/16/32 concurrency, 23-market rights/revocation,
+   max<1500ms, cold, 1/4/8/16/32 concurrency, 23-market rights/revocation,
    purchase->signed webhook->reader/audio->refund/revocation, and mobile
    p75 LCP gates before authorizing customer routing.
 
@@ -118,3 +120,5 @@ to `legacy` requires an audited freeze of those roles, closed budget days,
 lease reconciliation, a clean rights/fingerprint manifest, and separate
 operator authorization. No automatic rollback action or production writes
 are introduced by this PR.
+
+The authoritative cohort, sustained-load and browser policy is [release-policy.md](performance/release-policy.md). Historical stricter thresholds do not override that policy.

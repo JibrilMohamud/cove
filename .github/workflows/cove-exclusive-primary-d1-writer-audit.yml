@@ -93,10 +93,20 @@ jobs:
           done
           test "$missing" -eq 0
       - name: Certify physical Cloudflare writer exclusivity (READ-ONLY)
-        run: node scripts/release/certify-exclusive-primary-d1.mjs
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/physical-writer-audit
+          node scripts/release/certify-exclusive-primary-d1.mjs | tee artifacts/physical-writer-audit/result.json
         env:
           CF_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
           CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
           CF_WORKERS_CONTENT_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_CONTENT_READ_TOKEN }}
           CF_ACCOUNT_TOKENS_AUDIT_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
           CF_USER_AUDIT_TOKEN: ${{ secrets.COVE_CF_USER_TOKENS_AUDIT_READ_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-writer-audit-${{ github.sha }}
+          path: artifacts/physical-writer-audit/
+          if-no-files-found: warn
+          retention-days: 30

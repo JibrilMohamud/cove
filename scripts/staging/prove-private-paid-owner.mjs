@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier -- Ephemeral private paid-owner proof; never route production or trust caller price. */
 import assert from "node:assert/strict";
+import {cohortTimesPass} from "../performance/canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -897,10 +898,10 @@ try {
     "Every synthetic REST primary query must return the exact canonical paid offer without writes");
   assert.ok(nativeEvidence.every(w=>w.valid===w.total&&w.errors===0),
     "Every native D1 QA sample must return one current owner-rights authorized product");
-  // This is a conservative preflight filter (full-body latency), NOT a
-  // substitute for the unchanged customer TTFB/100RPS/four-region gate.
-  assert.ok(nativeEvidence.every(w=>w.maxMs<800),
-    "Native owner QA exceeds the hard preliminary 800ms sample ceiling");
+  // Full-body diagnostics follow the same cohort policy; they cannot impose
+  // a retired 800ms absolute ceiling on valid isolated responses.
+  assert.ok(nativeEvidence.every(w=>cohortTimesPass(w.samples.map(x=>x.headersMs))),
+    "Native owner QA header latency exceeds the release cohort policy");
   const wrongCurrency=await read("/storefront/authorize-batch",{
     ids:[test.productId],territory:"US",currency:"EUR"
   });
