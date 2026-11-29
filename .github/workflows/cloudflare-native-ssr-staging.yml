@@ -201,6 +201,28 @@ jobs:
       - name: Exercise full native SSR and typed owner RPC with closed full-schema fixtures
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/check-owner-first-paint-native.mjs'
+      - name: Retain verified private owner artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-native-first-paint-owner
+          path: .output/owner-first-paint/*.mjs
+          if-no-files-found: error
+      - name: Create hash-verified transfer evidence for the currently deployed owner
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin 99a7aab47b01373fa8d6a65f6357ce31d7fd4c81
+          # Build from the same real project root and physical dependency tree.
+          # Symlinking node_modules from a separate worktree changes esbuild's
+          # module path comments and cannot reproduce the deployed bytes.
+          reviewed_checkout="$(git rev-parse HEAD)"
+          mv .output/owner-first-paint "$RUNNER_TEMP/new-first-paint"
+          git checkout --detach --force FETCH_HEAD
+          node scripts/release/build-owner-first-paint.mjs
+          mv .output/owner-first-paint "$RUNNER_TEMP/previous-first-paint"
+          git checkout --detach --force "$reviewed_checkout"
+          mv "$RUNNER_TEMP/new-first-paint" .output/owner-first-paint
+          sha256sum "$RUNNER_TEMP/previous-first-paint/read.mjs"
+          python3 scripts/release/owner-first-paint-transfer.py "$RUNNER_TEMP/previous-first-paint/read.mjs"
       - name: Dry-run full staging Worker (no network publish)
         env:
           CLOUDFLARE_SEND_METRICS: "false"
@@ -307,7 +329,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
-        run: node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory
+        run: |
+          node scripts/release/build-owner-first-paint.mjs
+          node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory --require-split-owner
       - name: Build immutable reviewed production-source staging artifact
         if: steps.geo.outputs.admitted == 'true'
         run: npm run build
@@ -325,7 +349,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
-        run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory
+        run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory --require-split-owner
       - name: Independently cold-deploy and strictly benchmark three times
         id: cold
         if: steps.geo.outputs.admitted == 'true'
