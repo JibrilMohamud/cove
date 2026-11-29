@@ -1,0 +1,74 @@
+import { isolateWorkerCountry } from "./cloudflare-country.server";
+import {
+  isStagingStaticAsset,
+  rejectUnauthenticatedStagingRequest,
+  stageNoStore,
+} from "./cloudflare-ssr-stage-gate.server";
+import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
+import { applySecurityHeaders } from "./security-headers";
+import type { OwnerFirstPaintClientEnv } from "./owner-first-paint-client";
+
+type StageEnv = OwnerFirstPaintClientEnv & {
+  COVE_SSR_STAGING?: string;
+  COVE_SSR_STAGING_GATE_KEY?: string;
+  COVE_NATIVE_THIN_FIRST_PAINT?: string;
+  COVE_CANONICAL_READONLY_RPC?: string;
+  COVE_CANONICAL_READONLY_FETCH?: string;
+  COVE_CANONICAL_READONLY?: { query?: unknown };
+  COVE_CANONICAL_LEGAL_WRITE_LOCK?: string;
+  COVE_PUBLICATION_COMMANDS_ENABLED?: string;
+  COVE_STOREFRONT_READ_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
+  DB?: unknown;
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+  FORE_PUBLIC_URL?: string;
+  FORE_ENVIRONMENT?: string;
+  FORE_CSP_REPORT_URI?: string;
+};
+
+const origin = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev";
+
+/** Actual Workers entry before Nitro initializes. No alternative authority,
+ * cache, warmup or benchmark-specific response. Non-homepage journeys retain
+ * the original native Request and bindings at the framework boundary. */
+export async function nativeStageIngress(
+  request: Request,
+  env: StageEnv,
+  fallback: () => Promise<Response>,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const seal = (response: Response) =>
+    stageNoStore(applySecurityHeaders(request, response, env), true);
+  const unavailable = () => seal(new Response("Staging unavailable", { status: 503 }));
+  if (env.COVE_SSR_STAGING !== "1" || url.origin !== origin) return unavailable();
+  const rejected = await rejectUnauthenticatedStagingRequest(request, env);
+  if (rejected) return rejected;
+  if (
+    env.DB ||
+    env.COVE_CANONICAL_READONLY_RPC !== "1" ||
+    env.COVE_CANONICAL_READONLY_FETCH === "1" ||
+    typeof env.COVE_CANONICAL_READONLY?.query !== "function"
+  )
+    return unavailable();
+  if (env.COVE_CANONICAL_LEGAL_WRITE_LOCK === "1" || env.COVE_PUBLICATION_COMMANDS_ENABLED === "1")
+    return fallback();
+  if (isStagingStaticAsset(url.pathname)) {
+    return seal(env.ASSETS ? await env.ASSETS.fetch(request) : new Response(null, { status: 503 }));
+  }
+  if (request.method !== "GET" || url.pathname !== "/" || url.search) return fallback();
+  if (env.COVE_NATIVE_THIN_FIRST_PAINT !== "1") return unavailable();
+  const safe = isolateWorkerCountry(request);
+  if (!safe) return unavailable();
+  const headers = new Headers(safe.headers);
+  headers.delete("authorization");
+  const anonymous = new Request(safe, { headers });
+  const response = await maybeNativeThinFirstPaint(anonymous, env);
+  if (!response) return fallback();
+  const secured = seal(response);
+  const resultHeaders = new Headers(secured.headers);
+  resultHeaders.append("server-timing", "cove_native_ingress;dur=0");
+  return new Response(secured.body, {
+    status: secured.status,
+    statusText: secured.statusText,
+    headers: resultHeaders,
+  });
+}

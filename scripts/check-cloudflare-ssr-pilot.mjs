@@ -25,6 +25,9 @@ for (const file of [
     "Never double-minify the native SSR/D1 entry before compatibility validation",
   );
 const stagingConfig = fs.readFileSync("wrangler.frontend.staging.toml", "utf8");
+const nativeIngress = path.resolve(".output/server/native-stage-ingress.mjs");
+assert.match(stagingConfig, /^main = "\.output\/server\/native-stage-ingress\.mjs"$/m);
+assert.ok(fs.statSync(nativeIngress).size < 32 * 1024);
 assert.match(
   stagingConfig,
   /^no_bundle\s*=\s*true$/m,
@@ -62,6 +65,15 @@ function closure(file, dynamic = false, seen = new Set()) {
   for (const link of imports(file)) if (dynamic || !link.dynamic) closure(link.file, dynamic, seen);
   return seen;
 }
+assert.deepEqual(
+  [...closure(nativeIngress)],
+  [nativeIngress],
+  "Native ingress has no eager application imports",
+);
+assert.ok(
+  closure(nativeIngress, true).has(workerFile),
+  "Original framework remains a lazy fallback",
+);
 const entry = path.resolve(".output/server/_ssr/ssr.mjs");
 const eager = closure(entry);
 const deployedGraph = closure(workerFile, true);
