@@ -28,6 +28,7 @@ import {productionPersistenceEnrolled,productionBiosyncEnrolled,productionBiosyn
   productionOwnerInternalRequest,maintenanceBusinessRoute,checkToken,bearer,refuse,noStore,
   PRODUCTION_OWNER_OBJECT,PRODUCTION_SCHEDULES,OWNER_SCHEDULE_PATH,OWNER_BIOSYNC_PATH,
   OWNER_PUBLICATION_RECOVERY_PATH,emptyProductionPublicationRecovery,
+  emptyProductionPreorderRefundLease,
   type ProductionPersistenceEnv} from "./production-persistence-enrollment";
 
 type LegalEnv=Parameters<typeof legacyLegal.fetch>[1];
@@ -203,7 +204,13 @@ export class CoveLegalAuthority extends ExistingLegalAuthority{
               }catch{return refuse();}
             }
             if(["/account/private-action","/publishing/partner/process-feed","/preorder/private-action"].includes(route)){
-              return this.productionMaintenanceQueue(request,await body(request,1024));
+              const input=await body(request,1024);
+              if(route==="/preorder/private-action"&&(input as {action?:unknown})?.action==="lease-refunds"){
+                if(!productionOwnerInternalRequest(request,env.COVE_RIGHTS_OWNER_SECRET!)||new URL(request.url).origin!=="https://legal-authority.internal")return refuse(401);
+                return reply(await emptyProductionPreorderRefundLease(input,async()=>
+                  !!await env.PRIMARY_DB!.prepare("SELECT id FROM preorder_refund_jobs WHERE status='queued' OR (status='leased' AND lease_expires_at<?) LIMIT 1").bind(new Date().toISOString()).first()));
+              }
+              return this.productionMaintenanceQueue(request,input);
             }
             return this.fetch(request);
           }};
