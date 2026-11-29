@@ -1,6 +1,6 @@
 // Cloudflare Access assertion verification, independent of the proxy edge.
 const issuer = "https://wispy-pond-d440.cloudflareaccess.com";
-const audience = "d1812529c7e21b2793fd18e304d395fb15e4e9768241dceec5b30b0930b75a2a";
+export const audience = "d1812529c7e21b2793fd18e304d395fb15e4e9768241dceec5b30b0930b75a2a";
 export const previewHost = "checkout-qa.covereads.com";
 export const upstreamHost = "cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev";
 let keyCache;
@@ -60,15 +60,12 @@ async function verifyToken(token) {
       header.alg !== "RS256" ||
       typeof header.kid !== "string" ||
       claims.iss !== issuer ||
-      claims.type !== "app" ||
+      (claims.type != null && claims.type !== "app") ||
       !(Array.isArray(claims.aud) ? claims.aud.includes(audience) : claims.aud === audience) ||
       !Number.isFinite(claims.exp) ||
       claims.exp <= now ||
-      !Number.isFinite(claims.iat) ||
-      claims.iat > now + 30 ||
-      (claims.nbf != null && (!Number.isFinite(claims.nbf) || claims.nbf > now)) ||
-      typeof claims.email !== "string" ||
-      !claims.email
+      (claims.iat != null && (!Number.isFinite(claims.iat) || claims.iat > now + 30)) ||
+      (claims.nbf != null && (!Number.isFinite(claims.nbf) || claims.nbf > now))
     )
       return false;
     let jwk = (await keys()).find((k) => k.kid === header.kid && k.kty === "RSA");
