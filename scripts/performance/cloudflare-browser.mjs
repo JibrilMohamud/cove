@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { chromium, devices } from "@playwright/test";
+import { safeCapacityFailureTiming } from "./strict-capacity-response-diagnostics.mjs";
 import {
   percentile,
   productionOrigin,
@@ -89,6 +90,7 @@ try {
       let status = null;
       let responseTelemetry = {};
       let failurePhase = "navigation";
+      let failurePhases = [];
       let pageErrors = 0;
       let consoleErrors = 0;
       let failedScriptRequests = 0;
@@ -149,6 +151,10 @@ try {
       try {
         const response = await page.goto(origin, { waitUntil: "load", timeout: 45000 });
         status = response.status();
+        if (status !== 200) {
+          const responseHeaders = response.headers();
+          failurePhases = safeCapacityFailureTiming({ get: (name) => responseHeaders[name] || null });
+        }
         assert.equal(status, 200);
         failurePhase = "catalog";
         // Playwright's flattened response header object is not guaranteed to
@@ -232,6 +238,7 @@ try {
         status,
         failure,
         failurePhase: failure ? failurePhase : null,
+        failurePhases,
         pageErrors,
         consoleErrors,
         failedScriptRequests,

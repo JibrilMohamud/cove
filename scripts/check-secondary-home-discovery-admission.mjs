@@ -3,19 +3,18 @@ import { readFileSync } from "node:fs";
 
 const source = readFileSync("src/features/fore/Store.tsx", "utf8");
 assert.match(source, /const \[homeDiscoveryReady, setHomeDiscoveryReady\] = useState\(false\)/);
-assert.match(source, /if \(!home \|\| books\.length === 0 \|\| homeDiscoveryReady\) return/);
-assert.match(source, /window\.setTimeout\(\(\) => setHomeDiscoveryReady\(true\), 1_400\)/);
-assert.match(source, /window\.clearTimeout\(timer\)/);
-const deferredReadChecks = source.match(
-  /enabled: home && homeDiscoveryReady && !!visitor && books\.length > 0/g,
-);
-assert.equal(
-  deferredReadChecks?.length,
-  2,
-  "Both nonessential home discovery queries must wait for visible rights-checked books.",
-);
+assert.match(source, /if \(!home \|\| books\.length === 0\)/);
+assert.match(source, /new IntersectionObserver\(/);
+assert.match(source, /entry\.isIntersecting/);
+assert.match(source, /observer\.observe\(discoveryAnchor\.current\)/);
+assert.match(source, /observer\.disconnect\(\)/);
+assert.match(source, /ref=\{discoveryAnchor\}/);
+assert.match(source, /onClick=\{\(\) => setHomeDiscoveryReady\(true\)\}/);
+assert.doesNotMatch(source, /setTimeout\(\(\) => setHomeDiscoveryReady/);
+assert.match(source, /enabled: home && homeDiscoveryReady && !!visitor && books\.length > 0/);
+assert.match(source, /\(merch\.isSuccess \|\| merch\.isError\)/);
 assert.match(source, /const result = useQuery<CatalogResponse>\(\{/);
-assert.match(source, /const catalogDisplay = result\.data \?\? fastPreview;/);
+assert.match(source, /const catalogDisplay = result\.data\?\.preview/);
 const backendWorkflow = readFileSync(".github/workflows/deploy-persistence-backend.yml", "utf8");
 const deployTriggers = backendWorkflow.slice(
   backendWorkflow.indexOf("\non:\n") + 1,

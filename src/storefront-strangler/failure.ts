@@ -30,6 +30,8 @@ export function bootstrapFailureKind(error: unknown): string {
     return "d1-resource-window";
   if (/D1 DB is overloaded\. Too many requests queued/i.test(message)) return "d1-queue-full";
   if (/D1 DB is overloaded\. Requests queued for too long/i.test(message)) return "d1-queue-wait";
+  if (/Canonical read unavailable: HTTP 429 code 7429\b/i.test(message))
+    return "service-overloaded";
   if (/overloaded|too many requests|queue.*full/i.test(message)) return "service-overloaded";
   if (/reset|restart|disconnected|transient|network|temporarily unavailable/i.test(message))
     return "transient-service";

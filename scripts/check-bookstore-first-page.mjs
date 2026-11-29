@@ -48,26 +48,25 @@ try {
   const store = readFileSync("src/features/fore/Store.tsx", "utf8");
   assert.match(
     store,
-    /enabled:\s*!fastAnonymousHome \|\|\s*\(typeof window !== "undefined" &&\s*\(\s*!!matchingInitial\?\.catalog \|\|\s*!!fastPreview \|\|\s*fastShelf\.isError \|\|\s*catalogFallbackReady\)\)/,
+    /enabled:\s*!fastAnonymousHome \|\|\s*\(typeof window !== "undefined" &&\s*\(fullCatalogRequested \|\|\s*\(!initialPreview && !fastPreview && \(fastShelf\.isError \|\| catalogFallbackReady\)\)\)\)/,
   );
+  assert.match(store, /const fullCatalogRequested = catalogDemand === metadataScope/);
+  assert.match(store, /initialData: initialPreview \? matchingInitial\?\.catalog : undefined/);
+  assert.match(store, /refetchInterval: fullCatalogRequested \? false : 30_000/);
+  assert.match(store, /onClick=\{requestCatalogDetails\}/);
+  assert.match(store, /onClick=\{requestTaxonomy\}/);
   assert.match(store, /placeholderData: fastAnonymousHome \? fastPreview : undefined/);
   // Server-side verified first paint must never trigger an additional full
   // COUNT/facet query; existing client fallback still runs after hydration.
   assert.match(store, /typeof window !== "undefined" &&/);
-  assert.match(store, /fastAnonymousHome && !matchingInitial\?\.catalog/);
+  assert.match(store, /!fastAnonymousHome \|\| matchingInitial\?\.catalog \|\| fastPreview/);
   assert.match(store, /landingPath === "\/"/);
   assert.match(store, /landingPath === "\/store"/);
   assert.match(store, /setTimeout\(\(\) => setCatalogFallbackReady\(true\), 800\)/);
   assert.match(store, /sort === "popular"/);
-  const optionalReadChecks = store.match(
-    /enabled: home && homeDiscoveryReady && !!visitor && books\.length > 0/g,
-  );
-  assert.equal(
-    optionalReadChecks?.length,
-    2,
-    "Optional merchandising and recommendations must wait until books have painted.",
-  );
-  assert.match(store, /queryFn: \(\{ signal \}\) => api\("\/catalog\?" \+ params/);
+  assert.match(store, /observer\.observe\(discoveryAnchor\.current\)/);
+  assert.match(store, /\(merch\.isSuccess \|\| merch\.isError\)/);
+  assert.match(store, /queryFn: \(\{ signal \}\) =>\s*api\("\/catalog\?" \+ params/);
   // Fast preview cannot authorize purchases. Existing retail and media
   // handlers must remain separate, and the full catalog is still requested.
   assert.doesNotMatch(

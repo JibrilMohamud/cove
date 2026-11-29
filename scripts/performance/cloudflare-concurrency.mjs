@@ -8,7 +8,10 @@ import {
   CANONICAL_STAGE_THRESHOLDS,
   canonicalStageP95Limit,
 } from "./canonical-stage-thresholds.mjs";
-import { capacityHtmlFailureKind } from "./strict-capacity-response-diagnostics.mjs";
+import {
+  capacityHtmlFailureKind,
+  safeCapacityFailureTiming,
+} from "./strict-capacity-response-diagnostics.mjs";
 import fs from "node:fs";
 import { performance } from "node:perf_hooks";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -103,6 +106,7 @@ async function fetchOne(concurrency) {
   let cfRay = null;
   let observedWorkerMs = null;
   let failureKind = "network-or-timeout";
+  let failurePhases = [];
   const span = {};
   try {
     const response = await probeContext.run(span, () =>
@@ -122,6 +126,7 @@ async function fetchOne(concurrency) {
     firstByteMs = Math.round(performance.now() - begin);
     cfRay = safeCloudflareRay(response.headers);
     observedWorkerMs = workerDuration(response.headers);
+    if (httpStatus !== 200) failurePhases = safeCapacityFailureTiming(response.headers);
     failureKind = "response-body-unavailable";
     const html = await response.text();
     const totalMs = Math.round(performance.now() - begin);
@@ -178,6 +183,7 @@ async function fetchOne(concurrency) {
       cfColo: cfRay?.split("-")[1] || "unknown",
       cfRay,
       timing: null,
+      failurePhases,
       workerMs: observedWorkerMs,
       clientQueueMs: elapsed(span.sentAt, span.createdAt),
       sentToHeadersMs: elapsed(span.headersAt, span.sentAt),
@@ -375,7 +381,7 @@ const report = [
     .filter((r) => r.error)
     .map(
       (r) =>
-        `sample ${r.sequence}, in-flight ${r.concurrency}, HTTP ${r.status}, kind ${r.error}, TTFB ${r.ttfbMs}ms, colo ${r.cfColo}`,
+        `sample ${r.sequence}, in-flight ${r.concurrency}, HTTP ${r.status}, kind ${r.error}, TTFB ${r.ttfbMs}ms, colo ${r.cfColo}, phases ${(r.failurePhases || []).join(",") || "none"}`,
     ),
   "",
   "Slowest five samples (validated CF Ray ID, numeric edge vs client diagnostics):",

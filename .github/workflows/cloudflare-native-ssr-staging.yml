@@ -58,6 +58,9 @@ on:
       - "scripts/check-production-storefront-performance.mjs"
       - "scripts/check-production-storefront-performance.test.mjs"
       - "scripts/check-storefront-bootstrap.mjs"
+      - "scripts/check-bookstore-first-page.mjs"
+      - "scripts/check-secondary-home-discovery-admission.mjs"
+      - "src/features/fore/taxonomy-counts-cache.server.ts"
       - "scripts/local-api.mjs"
       - "src/features/fore/Store.tsx"
       - "src/features/fore/client.ts"
@@ -144,6 +147,8 @@ jobs:
           node scripts/check-staging-isolated-ops-metrics.mjs
           node scripts/check-storefront-firstpaint-rate-limit.mjs
           node scripts/check-storefront-bootstrap.mjs
+          node scripts/check-bookstore-first-page.mjs
+          node scripts/check-secondary-home-discovery-admission.mjs
           node scripts/check-rights.mjs
           python3 scripts/check-fts-trigger-lookup.py
           node scripts/check-catalog-added-sort-index.mjs
