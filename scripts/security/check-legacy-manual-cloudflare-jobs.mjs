@@ -123,12 +123,32 @@ for(const [from,to] of [
 }
 assert.throws(()=>check(retiredDrain+"\n  protected-activate:\n    runs-on: ubuntu-latest\n",observation));
 const music=readFileSync(".github/workflows/hosted-music-supply-disabled-qa.yml","utf8");
-assert.ok(!music.includes("secrets.CLOUDFLARE_API_TOKEN"));
-for(const field of ["COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN","COVE_CF_WORKERS_METADATA_READ_TOKEN","COVE_CF_STAGE_D1_READ_TOKEN"])
-  assert.ok(music.includes("secrets."+field));
+function checkDetachedMusic(source,inspector){
+  assert.ok(check(source,"verify-nonpublic-shadow"));
+  const job=source.slice(source.indexOf("  verify-nonpublic-shadow:\n"));
+  assert.match(job,/^      CLOUDFLARE_ACCOUNT_ID: f51e8ccbc394e2d6016ff8c2c303d54b$/m);
+  assert.ok(job.includes("CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}"));
+  assert.ok(job.includes("COVE_CF_QA_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN }}"));
+  assert.deepEqual([...source.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m=>m[1]),["COVE_CF_QA_WORKERS_DEPLOY_TOKEN","COVE_CF_QA_DATA_PLANE_READ_TOKEN"]);
+  assert.ok(inspector.includes('const account = "f51e8ccbc394e2d6016ff8c2c303d54b"'));
+  assert.ok(inspector.includes('const readToken = process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN'));
+  assert.equal([...inspector.matchAll(/authorization: "Bearer " \+ readToken/g)].length,2);
+  assert.ok(inspector.includes("assert.notEqual(deployToken, readToken,"));
+  assert.ok(inspector.includes("assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account)"));
+  assert.ok(inspector.includes('const musicDb = "347f6b8b-e101-4ba2-beb7-15fb38231425"'));
+  assert.ok(!/authorization: "Bearer " \+ (?:deployToken|process\.env\.CLOUDFLARE_API_TOKEN)/.test(inspector));
+  assert.ok(inspector.indexOf("const schema = await fetch(")<inspector.indexOf("await build("));
+}
 const inspector=readFileSync("scripts/staging/deploy-music-supply-qa-shadow.mjs","utf8");
-assert.ok(inspector.includes("authorization: \"Bearer \" + metadataToken"));
-assert.ok(inspector.includes("authorization: \"Bearer \" + qaReadToken"));
-assert.match(inspector, /new Set\(\[deployToken,\s*metadataToken,\s*qaReadToken\]\)\.size,\s*3/);
-assert.ok(!inspector.includes('authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN'));
-console.log("PASS: twelve protected jobs require exact-main manual authorization; retired drain is read-only and disabled music QA splits principals");
+checkDetachedMusic(music,inspector);
+for(const [from,to] of [
+  ["COVE_CF_QA_WORKERS_DEPLOY_TOKEN","COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN"],
+  ["COVE_CF_QA_DATA_PLANE_READ_TOKEN","COVE_CF_STAGE_DATA_PLANE_READ_TOKEN"],
+  ["f51e8ccbc394e2d6016ff8c2c303d54b","d26430caa63ec55f6612e32f36aca5e9"]
+])assert.throws(()=>checkDetachedMusic(music.replace(from,to),inspector));
+for(const [from,to] of [
+  ['authorization: "Bearer " + readToken','authorization: "Bearer " + deployToken'],
+  ["assert.notEqual(deployToken, readToken,","assert.equal(deployToken, readToken,"],
+  ["347f6b8b-e101-4ba2-beb7-15fb38231425","4bd657ac-8789-403e-a28c-93aba8d0a989"]
+])assert.throws(()=>checkDetachedMusic(music,inspector.replace(from,to)));
+console.log("PASS: twelve protected jobs require exact-main manual authorization; retired drain is read-only and disabled music QA is detached with distinct principals");

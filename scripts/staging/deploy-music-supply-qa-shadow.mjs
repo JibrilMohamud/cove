@@ -74,7 +74,6 @@ for (const name of [
 ])
   assert.ok(found.has(name), "Isolated MUSIC_DB migration missing: " + name);
 
-
 await build({
   entryPoints: ["src/music-supply/worker.ts"],
   bundle: true,
@@ -160,7 +159,6 @@ for (let attempt = 0; attempt < 8; attempt++) {
   await new Promise((resolve) => setTimeout(resolve, 1500));
 }
 assert.ok(certified, "Isolated disabled music Worker bindings never converged");
-
 
 console.log(
   "HOSTED_MUSIC_SUPPLY_SHADOW_PASS current Worker code, complete isolated QA D1 schema/R2, all processing switches disabled, no production bindings or routing.",
