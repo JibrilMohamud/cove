@@ -130,7 +130,19 @@ test("signed-in avatar menu owns personal navigation outside public Community", 
   const fixture = await setup(browser, request, testInfo);
   try {
     const page = await fixture.pageFor("alice");
-    await page.goto("/community");
+    // This is a full document navigation test, not a request-cancellation test.
+    // Let the signed-in Arena's actual privacy read finish before leaving it.
+    const [privacy] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/fore/social/me" &&
+          response.request().method() === "GET",
+      ),
+      page.goto("/community"),
+    ]);
+    expect(privacy.ok(), "Community privacy read succeeds").toBeTruthy();
+    expect((await privacy.json()).profile).toBeTruthy();
+    await expect(page.locator('.cove-arena[data-cove-arena-ready="true"]')).toBeVisible();
     await expect(page.locator(".community-banner")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Community", exact: true })).toBeVisible();
     const sections = page.getByRole("navigation", { name: "Community sections" });
@@ -151,7 +163,16 @@ test("signed-in avatar menu owns personal navigation outside public Community", 
     await menu.getByRole("menuitem", { name: "Settings" }).click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "Network", exact: true }).click();
+    const [network] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/fore/social/network" &&
+          response.request().method() === "GET",
+      ),
+      page.getByRole("link", { name: "Network", exact: true }).click(),
+    ]);
+    expect(network.ok(), "Account network read succeeds").toBeTruthy();
+    await network.json();
     await expect(page).toHaveURL(/\/settings\?tab=network$/);
     await expect(page.getByRole("button", { name: "Following", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Blocked", exact: true })).toBeVisible();

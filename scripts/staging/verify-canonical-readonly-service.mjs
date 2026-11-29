@@ -51,6 +51,34 @@ assert.equal(deploy.deployments[0].versions[0].percentage, 100);
 console.log(
   "PASS: private canonical read service, no native D1, exact provider D1 Read policy, one version at 100%",
 );
+async function verifyFirstPaintOwner() {
+  const owner = await readActiveWorkerVersions(
+    get,
+    "workers/scripts/cove-legal-authority-production",
+  );
+  assert.equal(owner.length, 1);
+  assert.equal(owner[0].percentage, 100);
+  assert.ok(
+    owner[0].bindings.some(
+      (b) => b.name === "COVE_PRODUCTION_STOREFRONT_READ_ENABLED" && b.text === "1",
+    ),
+  );
+  const primary = owner[0].bindings.filter(
+    (b) => b.type === "d1" && (b.id || b.database_id) === "4bd657ac-8789-403e-a28c-93aba8d0a989",
+  );
+  assert.equal(primary.length, 1);
+  assert.equal(primary[0].name, "PRIMARY_DB");
+  assert.ok(!domains.some((d) => d.service === "cove-legal-authority-production"));
+  const ingress = await get("workers/scripts/cove-legal-authority-production/subdomain");
+  assert.equal(ingress.enabled, false);
+  assert.equal(ingress.previews_enabled, false);
+  const limiter = owner[0].bindings.find((b) => b.name === "COVE_STOREFRONT_READ_LIMITER");
+  assert.equal(limiter?.type, "ratelimit");
+  assert.equal(limiter.namespace_id, "991731904");
+  assert.equal(limiter.simple.limit, 180);
+  assert.equal(limiter.simple.period, 60);
+}
+if (process.argv.includes("--owner-first-paint")) await verifyFirstPaintOwner();
 if (process.argv.includes("--ssr")) {
   const active = await readActiveWorkerVersions(get, "workers/scripts/cove-storefront-ssr-staging");
   assert.equal(active.length, 1);
@@ -66,6 +94,13 @@ if (process.argv.includes("--ssr")) {
   );
   assert.ok(ssr.bindings.some((b) => b.name === "COVE_CANONICAL_READONLY_RPC" && b.text === "1"));
   assert.ok(ssr.bindings.some((b) => b.name === "COVE_SSR_STAGING" && b.text === "1"));
+  const firstPaint = ssr.bindings.find((b) => b.name === "COVE_FIRST_PAINT_OWNER");
+  if (ssr.bindings.some((b) => b.name === "COVE_OWNER_FIRST_PAINT_RPC" && b.text === "1")) {
+    assert.equal(firstPaint?.type, "service");
+    assert.equal(firstPaint.service, "cove-legal-authority-production");
+    assert.equal(firstPaint.entrypoint, "CoveStorefrontReadEntrypoint");
+    await verifyFirstPaintOwner();
+  } else assert.equal(firstPaint, undefined, "No unenrolled owner transport");
   console.log(
     "PASS: SSR binding has provider-enforced read-only capability and retains staging authentication",
   );

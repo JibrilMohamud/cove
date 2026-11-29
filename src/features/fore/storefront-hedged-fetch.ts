@@ -20,6 +20,7 @@ export function sanitizedStorefrontBackendTiming(value: string | null): string[]
     "catalog",
     "catalog_sql",
     "catalog_rpc",
+    "owner_primary",
     "catalog_rest_headers",
     "catalog_rest_body",
     "catalog_rest_decode",

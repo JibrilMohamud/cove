@@ -73,6 +73,10 @@ on:
       - "src/routes/index.tsx"
       - "src/routes/__root.tsx"
       - "src/features/fore/storefront-loader.ts"
+      - "src/storefront-strangler/owner-first-paint*.ts"
+      - "src/lib/owner-first-paint-client.ts"
+      - "scripts/check-owner-first-paint.mjs"
+      - "scripts/check-owner-first-paint-native.mjs"
       - "src/features/fore/storefront-anonymous-bootstrap.server.ts"
       - "src/features/fore/storefront-hedged-fetch.ts"
       - "vite.config.ts"
@@ -149,6 +153,8 @@ jobs:
           node scripts/check-staging-isolated-ops-metrics.mjs
           node scripts/check-storefront-firstpaint-rate-limit.mjs
           node scripts/check-storefront-bootstrap.mjs
+          node --no-warnings scripts/check-owner-first-paint.mjs
+          node --test scripts/release/owner-first-paint-version.test.mjs
           node scripts/check-bookstore-first-page.mjs
           node scripts/check-secondary-home-discovery-admission.mjs
           node scripts/check-rights.mjs
@@ -173,6 +179,9 @@ jobs:
         run: node scripts/check-cloudflare-ssr-pilot.mjs
       - name: Retry policy is limited to transient Cloudflare asset-upload errors
         run: node scripts/performance/deploy-cloudflare-staging.mjs --self-test
+      - name: Exercise full native SSR and typed owner RPC with closed full-schema fixtures
+        run: |
+          npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/check-owner-first-paint-native.mjs'
       - name: Dry-run full staging Worker (no network publish)
         env:
           CLOUDFLARE_SEND_METRICS: "false"
@@ -254,7 +263,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
-        run: node scripts/staging/verify-canonical-readonly-service.mjs --require-distinct-inventory
+        run: node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory
       - name: Build immutable reviewed production-source staging artifact
         if: steps.geo.outputs.admitted == 'true'
         run: npm run build

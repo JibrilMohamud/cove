@@ -40,6 +40,13 @@ period = 60
 binding = "COVE_CANONICAL_READONLY"
 service = "cove-canonical-d1-readonly"
 
+# Typed first-paint intent executes the same live primary SQL inside the one
+# existing owner. Other reads retain the provider-enforced D1 Read service.
+[[services]]
+binding = "COVE_FIRST_PAINT_OWNER"
+service = "cove-legal-authority-production"
+entrypoint = "CoveStorefrontReadEntrypoint"
+
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "cove-production-media"
@@ -53,6 +60,7 @@ dataset = "cove_ops_anonymous_http_stage"
 
 [vars]
 COVE_CANONICAL_READONLY_RPC = "1"
+COVE_OWNER_FIRST_PAINT_RPC = "1"
 COVE_OPS_TELEMETRY_MODE = "analytics-engine"
 FORE_PUBLIC_URL = "https://cove-puce-theta.vercel.app"
 FORE_ENVIRONMENT = "production"

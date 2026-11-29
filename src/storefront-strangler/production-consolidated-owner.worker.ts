@@ -3,6 +3,7 @@ import {createCurrentLegalOwnerServiceSchema,handleCurrentLegalOwnerService,CURR
 import {invalidateCurrentLegalBaseline,hashLegalBaseline} from "./current-legal-owner-baseline";
 import {bindProductionQuarantineBusinessDb,productionOwnerConfigured,productionQuarantineConfigured,productionQuarantineReady,quarantineNegativeCommand,quarantineBusinessRoute,QUARANTINE_STATUS,type QuarantineEnv} from "./production-quarantine-owner";
 import {WorkerEntrypoint} from "cloudflare:workers";
+export {CoveStorefrontReadEntrypoint} from "./owner-first-paint-entrypoint";
 import {handleLiteraryOwnerService,type LiteraryOwnerServiceEnv} from "./literary-owner-service";
 import {LITERARY_READ_ROUTE,LITERARY_HANDOFF_ROUTE,LITERARY_PUBLICATION_ROUTE} from "./literary-owner-protocol";
 import {readPublicationSource} from "./publication-source-reader";
@@ -240,6 +241,8 @@ export class CoveBioSyncEntrypoint extends WorkerEntrypoint<Env>{
     try{return await ownerCall(env,OWNER_BIOSYNC_PATH,await body(request,1024));}catch{return refuse();}
   }
 }
+/** Closed public first-paint intent. No SQL or native primary handle crosses
+ * the service binding; all existing default/business legal modes are intact. */
 export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env>{
   async fetch(request:Request):Promise<Response>{
     const env=this.env;

@@ -11,6 +11,7 @@ import { withRequestFirstPaintReadBatch } from "./storefront-request-read-batch"
 import type { CoveEnv } from "./api.server";
 import { readonlyPresentationScope } from "../../lib/cloudflare-native-bindings.server";
 import type { FirstPaintD1QueryMetrics } from "./catalog-model.server";
+import { ownerFirstPaintResponse, type OwnerFirstPaintClientEnv } from "../../lib/owner-first-paint-client";
 
 /**
  * Cloudflare Worker-only, read-only bootstrap for a *provably anonymous*
@@ -57,7 +58,7 @@ export function canUseLeanAnonymousBootstrap(
  */
 export async function serveLeanAnonymousBootstrap(
   request: Request,
-  env: CoveEnv,
+  env: CoveEnv & OwnerFirstPaintClientEnv,
   preparedShelf?: (territory: string) => ReturnType<typeof firstPaintStorefrontShelf>,
   onFailure?: (phase: "limit" | "context" | "catalog" | "page", error: unknown) => void,
 ): Promise<Response> {
@@ -112,6 +113,12 @@ export async function serveLeanAnonymousBootstrap(
   // Admission precedes every primary read. Rejected requests cannot launch
   // catalog/translation work merely by abandoning their eventual response.
   await timed("limit", enforceFirstPaintRateLimit(env, `search:catalog:ip:${ip}`, 180));
+  if (env.COVE_OWNER_FIRST_PAINT_RPC !== undefined && env.COVE_OWNER_FIRST_PAINT_RPC !== "0") {
+    if (env.COVE_OWNER_FIRST_PAINT_RPC !== "1" || env.COVE_SSR_STAGING !== "1" ||
+      typeof env.COVE_FIRST_PAINT_OWNER?.bootstrap !== "function" || preparedShelf)
+      throw Error("owner_first_paint_client_not_enrolled");
+    return ownerFirstPaintResponse(request, env.COVE_FIRST_PAINT_OWNER);
+  }
   const d1Metrics: FirstPaintD1QueryMetrics = {};
   let homepageRows: Record<string, unknown>[] | null = null;
   // Launch the authoritative primary-rights query *before* waiting for

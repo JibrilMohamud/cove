@@ -391,7 +391,7 @@ const report = [
     .slice(0, 5)
     .map(
       (r) =>
-        `sample ${r.sequence}, in-flight ${r.concurrency}, TTFB ${r.ttfbMs}ms, Worker ${r.workerMs ?? "n/a"}ms, outside Worker ${r.residualMs ?? "n/a"}ms, client queue ${r.clientQueueMs ?? "n/a"}ms, sent-to-headers ${r.sentToHeadersMs ?? "n/a"}ms, colo ${r.cfColo}, CF Ray ${r.cfRay ?? "n/a"}`,
+        `sample ${r.sequence}, in-flight ${r.concurrency}, TTFB ${r.ttfbMs}ms, Worker clock ${r.workerMs ?? "n/a"}ms, unmeasured CPU/transport residual ${r.residualMs ?? "n/a"}ms, client queue ${r.clientQueueMs ?? "n/a"}ms, sent-to-headers ${r.sentToHeadersMs ?? "n/a"}ms, colo ${r.cfColo}, CF Ray ${r.cfRay ?? "n/a"}`,
     ),
 ].join("\n");
 console.log(report);
