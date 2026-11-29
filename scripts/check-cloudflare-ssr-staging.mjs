@@ -329,7 +329,7 @@ const table = [
   "Workers.dev staging is not the production hostname.",
   "",
   "The first counted SSR homepage request is the first HTTP request in the newly deployed Worker gate.",
-  "Residual = client TTFB - timed Worker duration; not necessarily a cold-start diagnosis.",
+  "Residual = client TTFB minus the Worker clock interval. It includes unmeasured CPU/rendering and transport; Workers clocks advance only on I/O. It is not measured network or cold-start time.",
   "Undici connect covers any new DNS/TCP/TLS setup and may be n/a for reused sockets.",
   "Undici client-to-headers includes network and remote processing; phases are diagnostic only.",
   "",

@@ -5,6 +5,10 @@ on:
       - "src/storefront-strangler/production-consolidated-*.worker.ts"
       - "src/storefront-strangler/production-quarantine-owner.ts"
       - "src/storefront-strangler/current-legal-owner*.ts"
+      - "src/storefront-strangler/owner-first-paint*.ts"
+      - "src/lib/owner-first-paint-client.ts"
+      - "scripts/check-owner-first-paint*.mjs"
+      - "scripts/release/*owner-first-paint*"
       - "src/storefront-strangler/production-persistence-enrollment.ts"
       - "scripts/release/*production-consolidation*"
       - "scripts/release/prove-consolidated-owner-native.mjs"
@@ -49,6 +53,9 @@ jobs:
       - run: node scripts/release/audit-legacy-cloudflare-credential.mjs --audit
       - run: node --no-warnings scripts/release/prove-production-consolidation-literary-budget.mjs
       - run: node scripts/release/build-production-consolidation.mjs
+      - run: node --no-warnings scripts/check-owner-first-paint.mjs
+      - run: node scripts/release/build-owner-first-paint.mjs
+      - run: node --test scripts/release/owner-first-paint-version.test.mjs
       - name: Exercise exact production-mode BioSync owner with disposable local bindings
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-production-consolidation-biosync-native.mjs'

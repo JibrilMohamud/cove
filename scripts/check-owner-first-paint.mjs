@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { mkdtempSync, cpSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { localBindings } from "./local-api.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "cove-owner-first-paint-"));
+try {
+  cpSync("drizzle", join(dir, "drizzle"), { recursive: true });
+  await build({
+    stdin: {
+      contents: `export * from './src/storefront-strangler/owner-first-paint';
+    export * from './src/lib/owner-first-paint-client';
+    export {serveLeanAnonymousBootstrap} from './src/features/fore/storefront-anonymous-bootstrap.server';`,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    outfile: join(dir, "intent.mjs"),
+    logLevel: "silent",
+  });
+  const p = await import(pathToFileURL(join(dir, "intent.mjs")));
+  const local = localBindings(dir);
+  const input = {
+    nonce: "a".repeat(32),
+    country: "US",
+    language: "en-US,en;q=0.9",
+    ip: "192.0.2.28",
+  };
+  let allow = true,
+    primary = true,
+    sessions = 0,
+    reads = 0;
+  const db = {
+    withSession(mode) {
+      assert.equal(mode, "first-primary");
+      sessions++;
+      return {
+        prepare(sql) {
+          assert.match(sql, /^\s*(SELECT|WITH)\b/i);
+          reads++;
+          return {
+            bind(...values) {
+              return {
+                async all() {
+                  const value = await local.DB.prepare(sql)
+                    .bind(...values)
+                    .all();
+                  return {
+                    ...value,
+                    success: true,
+                    meta: { served_by_primary: primary, changes: 0 },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const env = {
+    PRIMARY_DB: db,
+    COVE_RIGHTS_OWNER_PRIMARY_ID: p.OWNER_FIRST_PAINT_PRIMARY,
+    COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "1",
+    FORE_ENVIRONMENT: "production",
+    COVE_STOREFRONT_READ_LIMITER: { limit: async () => ({ success: allow }) },
+  };
+  const call = async (value = input) => JSON.parse((await p.readOwnerFirstPaint(env, value)).body);
+  const first = await call();
+  assert.ok(first.catalog.results.length > 1);
+  assert.equal(first.context.rightsCountry, "US");
+  assert.equal(first.context.currency, "USD");
+  assert.ok(sessions >= 2 && reads === sessions);
+  const product = first.catalog.results[0];
+  await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
+    .bind(product.editionId)
+    .run();
+  const withdrawn = await call();
+  assert.ok(
+    !withdrawn.catalog.results.some((b) => b.productId === product.productId),
+    "Every call sees current primary withdrawal",
+  );
+  const request = new Request("https://stage.invalid/api/fore/storefront/bootstrap", {
+    headers: {
+      "x-cove-client-country": "US",
+      "cf-connecting-ip": input.ip,
+      "accept-language": input.language,
+    },
+  });
+  const response = await p.ownerFirstPaintResponse(request, {
+    bootstrap: (x) => p.readOwnerFirstPaint(env, x),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("server-timing"), /cove_owner_primary;dur=0/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  for (const change of [
+    { sql: "SELECT * FROM users" },
+    { country: "us" },
+    { nonce: "x" },
+    { ip: "x\r\nHeader: value" },
+    { language: "x".repeat(513) },
+  ]) {
+    const before = reads;
+    await assert.rejects(() => p.readOwnerFirstPaint(env, { ...input, ...change }));
+    assert.equal(reads, before);
+  }
+  const facade = p.ownerFirstPaintReadDb(db);
+  for (const sql of [
+    "DELETE FROM products",
+    "SELECT 1; DELETE FROM products",
+    "WITH x AS (DELETE FROM products RETURNING id) SELECT * FROM x",
+    "PRAGMA query_only=off",
+    "SELECT load_extension('x')",
+  ])
+    assert.throws(() => facade.prepare(sql));
+  await assert.rejects(() => facade.prepare("SELECT 1").run());
+  await assert.rejects(() => facade.batch([]));
+  primary = false;
+  await assert.rejects(call, /primary_unverified/);
+  primary = true;
+  allow = false;
+  const before = reads;
+  await assert.rejects(call);
+  assert.equal(reads, before, "Rate limit precedes native primary reads");
+  allow = true;
+  for (const change of [
+    { COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "0" },
+    { FORE_ENVIRONMENT: "staging" },
+    { COVE_RIGHTS_OWNER_PRIMARY_ID: "other" },
+    { PRIMARY_DB: {} },
+    { COVE_STOREFRONT_READ_LIMITER: undefined },
+  ])
+    await assert.rejects(() => p.readOwnerFirstPaint({ ...env, ...change }, input));
+  for (const change of [
+    { nonce: "b".repeat(32) },
+    { country: "CA" },
+    { primaryId: "other" },
+    { schema: "other" },
+    { body: "x".repeat(1_048_577) },
+  ]) {
+    await assert.rejects(
+      () =>
+        p.ownerFirstPaintResponse(request, {
+          async bootstrap(x) {
+            return { ...(await p.readOwnerFirstPaint(env, x)), ...change };
+          },
+        }),
+      /receipt_denied/,
+    );
+  }
+  let ownerCalls = 0;
+  const clientEnv = {
+    ...local,
+    COVE_SSR_STAGING: "1",
+    COVE_OWNER_FIRST_PAINT_RPC: "1",
+    COVE_FIRST_PAINT_OWNER: {
+      bootstrap: async () => {
+        ownerCalls++;
+        throw Error("owner unavailable");
+      },
+    },
+    COVE_STOREFRONT_READ_LIMITER: { limit: async () => ({ success: false }) },
+  };
+  await assert.rejects(() => p.serveLeanAnonymousBootstrap(request, clientEnv));
+  assert.equal(ownerCalls, 0);
+  clientEnv.COVE_STOREFRONT_READ_LIMITER = { limit: async () => ({ success: true }) };
+  await assert.rejects(
+    () => p.serveLeanAnonymousBootstrap(request, clientEnv),
+    /owner unavailable/,
+  );
+  assert.equal(ownerCalls, 1, "No REST/SQL fallback hides owner failure");
+  console.log(
+    "PASS: typed first-paint intent, exact primary sessions, current withdrawal, two-sided admission, no SQL/handle escape or fallback",
+  );
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
