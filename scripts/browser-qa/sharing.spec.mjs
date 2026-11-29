@@ -160,9 +160,22 @@ test("signed-in avatar menu owns personal navigation outside public Community", 
       "Sign out",
     ])
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
-    await menu.getByRole("menuitem", { name: "Settings" }).click();
+    // Settings mounts its own reader-preferences query after the route loads.
+    // The shell heading is not evidence that the lazy form has loaded.
+    const [preferences] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/fore/social/me" &&
+          response.request().method() === "GET",
+      ),
+      menu.getByRole("menuitem", { name: "Settings" }).click(),
+    ]);
+    expect(preferences.ok(), "Settings privacy read succeeds").toBeTruthy();
+    expect((await preferences.json()).profile).toBeTruthy();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Profile visibility", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Who can follow", { exact: true })).toBeVisible();
     const [network] = await Promise.all([
       page.waitForResponse(
         (response) =>
