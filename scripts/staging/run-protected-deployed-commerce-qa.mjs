@@ -75,6 +75,7 @@ const mask = (secret) => {
 };
 const gate = mask(randomBytes(32).toString("hex"));
 const browserInstance = randomBytes(16).toString("hex");
+const interactive = process.env.COVE_QA_INTERACTIVE_PREVIEW === "1";
 const env = {
   ...process.env,
   COVE_QA_DEPLOYED_ORIGIN: origin,
@@ -102,7 +103,10 @@ try {
   fs.writeFileSync(
     publicConfig,
     owner
-      .browserConfig(src)
+      .browserConfig(interactive ? src.replace(
+        'FORE_PUBLIC_URL = "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev"',
+        'FORE_PUBLIC_URL = "https://checkout-qa.covereads.com"\nCOVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT = "' + owner.expires + '"'
+      ) : src)
       .replace(
         'main = ".output/server/index.mjs"',
         'main = ".output/server/commerce-qa-ingress.mjs"',
@@ -305,6 +309,19 @@ try {
   // stdout/stderr then cannot drain while the browser exercises webhooks,
   // eventually deadlocking the listener and fulfillment/refund verification.
   // Keep the parent asynchronous so the signed webhook listener stays live.
+  if (interactive) {
+    const end = Math.min(Number(owner.expires) - 60_000, Date.now() + 15 * 60_000);
+    assert.ok(end > Date.now(), "Preview owner lifetime exhausted");
+    const message = "Private Stripe TEST checkout ready: https://checkout-qa.covereads.com/ (expires " + new Date(end).toISOString() + "). Sign in, search Cove Synthetic QA Edition, and use a Stripe test card. No production charge. This interactive run is not automated acceptance.";
+    console.log(message);
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + "\n");
+    // Keep the Stripe CLI relay and private owner alive only for this session.
+    while (Date.now() < end) {
+      assert.equal(listener.exitCode, null, "Stripe TEST listener exited");
+      await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(0, end-Date.now()))));
+    }
+    console.log("Interactive preview window closed; no certification assertion made.");
+  } else {
   const result = await new Promise((resolve, reject) => {
     const child = spawn("node", ["scripts/staging/check-deployed-commerce-browser.mjs"], {
       env,
@@ -322,6 +339,7 @@ try {
   });
   assert.equal(result.code, 0, "Authenticated deployed browser QA did not pass");
   console.log("PASS: protected QA customer journey ran against real nonproduction Worker.");
+  }
 } finally {
   // Emit only fixed HTTP statuses, never CLI lines, event IDs or secrets.
   const forwarded = Array.from(consoleText.matchAll(/\[([1-5][0-9]{2})\]\s+POST\s+/g));
