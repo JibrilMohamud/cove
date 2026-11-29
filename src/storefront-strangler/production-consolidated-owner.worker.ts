@@ -295,7 +295,10 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env>{
           const business=nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT));
           await enforceFirstPaintRateLimit(business,"quarantine-catalog:"+(request.headers.get("x-cove-client-ip")||"anonymous").slice(0,128),180);
           return await quarantineCatalogResponse(request,business.DB);
-        }catch(error){return Response.json({error:"Catalog metadata is temporarily unavailable."},{status:503,headers:noStore});}
+        }catch(error){
+          if(error instanceof Error&&"status" in error&&error.status===429)return Response.json({error:"Please wait before trying again."},{status:429,headers:noStore});
+          return Response.json({error:"Catalog metadata is temporarily unavailable."},{status:503,headers:noStore});
+        }
       }
       if(!quarantineBusinessRoute(request))return quarantineUnavailable();
     }else if(!maintenanceBusinessRoute(request))return refuse();
