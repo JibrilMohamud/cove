@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createRequire } from "node:module";
 import { localBindings } from "./local-api.mjs";
-import { validateHtml } from "./check-production-storefront-performance.mjs";
+import { validateHtml, nativeFirstPaintProof } from "./check-production-storefront-performance.mjs";
 import "./release/build-owner-first-paint.mjs";
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = require(
@@ -245,8 +245,7 @@ try {
             assert.match(response.headers.get("server-timing"), /cove_native_thin;dur=0/);
             assert.doesNotMatch(html, /__TSR|tsr-stream|react-refresh/);
             assert.match(html, /id="thin-search"/);
-            if (name === "ssr-direct")
-              assert.match(response.headers.get("server-timing"), /cove_native_ingress;dur=0/);
+            if (name === "ssr-direct") assert.ok(nativeFirstPaintProof(response.headers));
           }
         }),
       );

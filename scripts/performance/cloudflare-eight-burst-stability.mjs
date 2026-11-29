@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 import { timedHttpsClient, ownerPhaseTiming } from "./timed-https-client.mjs";
 import {
   validateHtml,
+  nativeFirstPaintProof,
   percentile,
   safeCloudflareRay,
 } from "../check-production-storefront-performance.mjs";
@@ -45,7 +46,7 @@ for (let burst = 1; burst <= 5; burst++) {
             r.response.headers.get("server-timing") || "",
             /cove_ssr_local_rights;dur=0/,
           );
-          assert.match(r.response.headers.get("server-timing") || "", /cove_native_thin;dur=0/);
+          assert.ok(nativeFirstPaintProof(r.response.headers), "Native architecture proof missing");
           return {
             burst,
             index,
