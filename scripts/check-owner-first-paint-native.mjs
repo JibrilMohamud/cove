@@ -9,6 +9,7 @@ import { resolve, join } from "node:path";
 import { createRequire } from "node:module";
 import { localBindings } from "./local-api.mjs";
 import { validateHtml } from "./check-production-storefront-performance.mjs";
+import "./release/build-owner-first-paint.mjs";
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = require(
   process.env.COVE_MINIFLARE_MODULE || "miniflare",
@@ -27,11 +28,7 @@ try {
       copyright: false,
     })),
   );
-  const owner = await build({
-    stdin: {
-      resolveDir: process.cwd(),
-      loader: "ts",
-      contents: `
+  const fixtureSource = `
     import {CoveStorefrontReadEntrypoint} from './src/storefront-strangler/production-consolidated-owner.worker';
     export class ClosedOwner extends CoveStorefrontReadEntrypoint {
       constructor(ctx,env){super(ctx,{...env,PRIMARY_DB:{withSession(mode){
@@ -42,7 +39,12 @@ try {
         }}}}}};
       }}});}
     }
-    export default {fetch(){return new Response(null,{status:404})}};`,
+    export default {fetch(){return new Response(null,{status:404})}};`;
+  const owner = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "ts",
+      contents: fixtureSource,
     },
     bundle: true,
     platform: "node",
@@ -166,10 +168,54 @@ try {
       COVE_NATIVE_THIN_FIRST_PAINT: "1",
     },
   });
+  const exactOwner = config.workers.find((w) => w.name === "owner");
+  config.workers.push({
+    ...exactOwner,
+    name: "owner-built",
+    script: undefined,
+    modules: [
+      {
+        type: "ESModule",
+        path: "fixture.mjs",
+        contents: fixtureSource.replace(
+          "./src/storefront-strangler/production-consolidated-owner.worker",
+          "./read.mjs",
+        ),
+      },
+      ...["read.mjs", "__cove_first_paint_ui_catalog.mjs"].map((name) => ({
+        type: "ESModule",
+        path: name,
+        contents: readFileSync(join(".output/owner-first-paint", name), "utf8"),
+      })),
+    ],
+  });
+  config.workers.push({
+    name: "owner-built-client",
+    modules: true,
+    compatibilityDate: "2026-10-17",
+    script: `export default {fetch(request,env){return env.OWNER.fetch(request)}}`,
+    serviceBindings: { OWNER: { name: "owner-built", entrypoint: "ClosedOwner" } },
+  });
+  config.workers.push({
+    ...full,
+    name: "ssr-direct",
+    serviceBindings: {
+      ...full.serviceBindings,
+      COVE_FIRST_PAINT_OWNER: { name: "owner-built", entrypoint: "ClosedOwner" },
+    },
+    modules: [...full.modules].sort(
+      (a, b) => (b.path === "native-stage-ingress.mjs") - (a.path === "native-stage-ingress.mjs"),
+    ),
+    bindings: {
+      ...full.bindings,
+      COVE_OWNER_FIRST_PAINT_TRANSPORT: "fetch",
+      COVE_NATIVE_THIN_FIRST_PAINT: "1",
+    },
+  });
   mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config);
   const url = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev/";
   const gets = [];
-  for (const [index, name] of ["ssr", "ssr-fetch", "ssr-thin"].entries()) {
+  for (const [index, name] of ["ssr", "ssr-fetch", "ssr-thin", "ssr-direct"].entries()) {
     const client = await mf.getWorker(name);
     const headers = {
       authorization: "Bearer " + "a".repeat(64),
@@ -195,18 +241,44 @@ try {
           );
           assert.match(response.headers.get("cache-control"), /no-store/);
           assert.match(response.headers.get("server-timing"), /cove_backend_owner_primary;dur=0/);
-          if (name === "ssr-thin") {
+          if (name === "ssr-thin" || name === "ssr-direct") {
             assert.match(response.headers.get("server-timing"), /cove_native_thin;dur=0/);
             assert.doesNotMatch(html, /__TSR|tsr-stream|react-refresh/);
             assert.match(html, /id="thin-search"/);
+            if (name === "ssr-direct")
+              assert.match(response.headers.get("server-timing"), /cove_native_ingress;dur=0/);
           }
         }),
       );
       assert.equal(rows.length, concurrency);
     }
   }
+  // The deployed artifacts must retain the original framework and JSON locale response.
+  const direct = await mf.getWorker("ssr-direct");
+  const security = await direct.fetch(new URL("/.well-known/security.txt", url), {
+    cf: { country: "US" },
+    headers: { authorization: "Bearer " + "a".repeat(64) },
+  });
+  assert.equal(security.status, 200);
+  assert.match(await security.text(), /^Contact:/m);
+  assert.match(security.headers.get("cache-control"), /no-store/);
+  assert.equal((await direct.fetch(new URL("/assets/missing.js", url))).status, 401);
+  const exactClient = await mf.getWorker("owner-built-client");
+  const jsonReply = await exactClient.fetch("https://owner.internal/first-paint", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      nonce: "b".repeat(32),
+      country: "US",
+      language: "es-ES,es;q=0.9",
+      ip: "192.0.2.55",
+    }),
+  });
+  assert.equal(jsonReply.status, 200);
+  const json = JSON.parse((await jsonReply.json()).body);
+  assert.ok(Object.keys(json.context.uiMessages).length > 0);
   // One request's unresolved I/O may not become another request's promise.
-  const get = gets[2];
+  const get = gets[3];
   holdNextRead = true;
   const started = new Promise((resolve) => {
     readStarted = resolve;
