@@ -86,6 +86,7 @@ on:
       - "scripts/performance/strict-capacity-response-diagnostics*.mjs"
       - "scripts/check-cloudflare-ssr-staging.mjs"
       - "scripts/performance/native-ssr-runner-admission*.mjs"
+      - "scripts/release/verify-temporary-worker-maintenance*.mjs"
       - "scripts/performance/deploy-cloudflare-staging.mjs"
       - "scripts/cloudflare-deployment-readiness.mjs"
       - "scripts/check-cloudflare-deployment-readiness.mjs"
@@ -165,7 +166,7 @@ jobs:
           node --test scripts/performance/strict-capacity-response-diagnostics.test.mjs
           node scripts/check-cove-request-context.mjs
           node scripts/check-storefront-hedged.mjs
-          node --test scripts/performance/native-ssr-runner-admission.test.mjs
+          node --test scripts/performance/native-ssr-runner-admission.test.mjs scripts/release/verify-temporary-worker-maintenance.test.mjs
       - name: Build Cloudflare-native frontend
         run: npm run build
       - name: Verify static and SSR artifacts
@@ -234,6 +235,12 @@ jobs:
       - name: Admit physical licensed-market runner before any stage request
         id: geo
         run: node scripts/performance/native-ssr-runner-admission.mjs admit
+      - name: Preflight exact native SSR maintenance authority before install or build
+        if: steps.geo.outputs.admitted == 'true'
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: node scripts/release/verify-temporary-worker-maintenance.mjs native-ssr-stage
       - run: npm ci
         if: steps.geo.outputs.admitted == 'true'
       - name: Require Cloudflare credentials
@@ -267,6 +274,7 @@ jobs:
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
         run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory
       - name: Independently cold-deploy and strictly benchmark three times
+        id: cold
         if: steps.geo.outputs.admitted == 'true'
         shell: bash
         run: |
@@ -292,6 +300,11 @@ jobs:
             # No edge fetch/SSR/asset request is made during this wait; the
             # next HTTP request is still the first genuinely cold SSR probe.
             node scripts/wait-cloudflare-native-deployment.mjs
+            # Later diagnostics may run only on the final successfully settled
+            # deployment, even if its timed benchmark fails.
+            if [ "$trial" -eq 3 ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            fi
             rm -f artifacts/cloudflare-ssr-staging-performance.json
             if ! node scripts/check-cloudflare-ssr-staging.mjs; then
               echo "::error::Cold deployment $trial failed the strict 20/20 gate"
@@ -307,13 +320,14 @@ jobs:
             exit 1
           fi
       - name: Install Chromium for independent LCP measurement
-        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
+        id: chromium
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
         run: npx playwright install --with-deps chromium
       - name: Measure protected Worker homepage TTFB and LCP in fresh browsers
-        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' && steps.chromium.outcome == 'success' }}
         run: node scripts/performance/cloudflare-browser.mjs
       - name: Gate concurrent licensed storefront reads (1/4/8/16 in-flight)
-        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' }}
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
         run: node scripts/performance/cloudflare-concurrency.mjs
       - name: Record complete licensed cohort only after every gate succeeds
         if: steps.geo.outputs.admitted == 'true'

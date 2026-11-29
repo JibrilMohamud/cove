@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
-import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance} from "./verify-temporary-worker-maintenance.mjs";
+import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance,maintenanceFailureCode} from "./verify-temporary-worker-maintenance.mjs";
 const now=Date.parse("2026-11-28T12:00:00Z");
 const expiry=new Date(now+90*60*1000).toISOString();
 const verified={id:"a".repeat(32),status:"active",expires_on:expiry};
@@ -46,4 +46,18 @@ test("all migrated production workflows require verified maintenance before muta
     const guard=source.indexOf("node scripts/release/verify-temporary-worker-maintenance.mjs "+profile);
     assert.ok(guard>=0&&guard<source.indexOf("- name: "+anchor),file);
   }
+});
+
+test("native SSR expiry admission has explicit safe diagnostics and exact boundary behavior",()=>{
+  const at=minutes=>new Date(now+minutes*60*1000).toISOString();
+  const check=(verifiedExpiry,detailExpiry)=>checkMaintenancePolicy({...verified,expires_on:verifiedExpiry},{...make("native-ssr-stage"),expires_on:detailExpiry},"native-ssr-stage",now);
+  for(const [a,b,code] of [
+    [at(20),at(20),"maintenance_expiry_insufficient_remaining"],
+    [at(39),at(39),"maintenance_expiry_insufficient_remaining"],
+    [at(121),at(121),"maintenance_expiry_exceeds_two_hours"],
+    [undefined,undefined,"maintenance_expiry_missing"],
+    [at(90),at(91),"maintenance_expiry_mismatch"]
+  ])assert.throws(()=>check(a,b),error=>maintenanceFailureCode(error)===code);
+  for(const minutes of [40,90,120])assert.equal(check(at(minutes),at(minutes)).temporary,true);
+  assert.equal(maintenanceFailureCode(new Error("provider secret details")),"maintenance_authority_unverified");
 });
