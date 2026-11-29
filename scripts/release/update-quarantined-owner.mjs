@@ -79,11 +79,16 @@ export async function updateQuarantinedOwner({ request, inspect, manifest, sha, 
   let current = old;
   const activate = async (id) => {
     assert.equal(await active(), current, "Owner drift during refresh");
-    await request("POST", root + "/workers/scripts/" + OWNER + "/deployments", {
-      strategy: "percentage",
-      versions: [{ version_id: id, percentage: 100 }],
-      annotations: { "workers/message": "Quarantined owner reliability " + sha },
-    });
+    try {
+      await request("POST", root + "/workers/scripts/" + OWNER + "/deployments", {
+        strategy: "percentage",
+        versions: [{ version_id: id, percentage: 100 }],
+        annotations: { "workers/message": "Quarantined owner reliability " + sha },
+      });
+    } catch (error) {
+      // A lost acknowledgement does not prove the provider rejected activation.
+      if ((await active()) !== id) throw error;
+    }
     assert.equal(await active(), id);
     current = id;
     check(await inspect());

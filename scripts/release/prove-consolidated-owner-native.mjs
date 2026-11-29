@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -120,24 +121,32 @@ try {
     external: ["cloudflare:*", "node:*"],
     logLevel: "silent",
   };
-  await build({
-    ...common,
-    entryPoints: [
-      production
-        ? "src/storefront-strangler/production-consolidated-owner.worker.ts"
-        : "src/storefront-strangler/consolidated-owner-qa.worker.ts",
-    ],
-    outfile: join(root, "owner.mjs"),
-  });
-  await build({
-    ...common,
-    outfile: join(root, "caller.mjs"),
-    entryPoints: [
-      production
-        ? "src/storefront-strangler/production-consolidated-gateway.worker.ts"
-        : "src/storefront-strangler/consolidated-gateway-qa.worker.ts",
-    ],
-  });
+  if (production) {
+    execFileSync(process.execPath, ["scripts/release/build-production-consolidation.mjs"], {
+      stdio: "inherit",
+    });
+    copyFileSync(".output/production-consolidation/owner.mjs", join(root, "owner.mjs"));
+    copyFileSync(".output/production-consolidation/gateway.mjs", join(root, "caller.mjs"));
+  } else {
+    await build({
+      ...common,
+      entryPoints: [
+        production
+          ? "src/storefront-strangler/production-consolidated-owner.worker.ts"
+          : "src/storefront-strangler/consolidated-owner-qa.worker.ts",
+      ],
+      outfile: join(root, "owner.mjs"),
+    });
+    await build({
+      ...common,
+      outfile: join(root, "caller.mjs"),
+      entryPoints: [
+        production
+          ? "src/storefront-strangler/production-consolidated-gateway.worker.ts"
+          : "src/storefront-strangler/consolidated-gateway-qa.worker.ts",
+      ],
+    });
+  }
   const backendToken = "fixture-backend-authentication-0000000000";
   const tokenHash = createHash("sha256").update(backendToken).digest("hex");
   const bindings = {
