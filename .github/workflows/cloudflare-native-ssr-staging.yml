@@ -168,7 +168,7 @@ jobs:
           node scripts/check-storefront-firstpaint-rate-limit.mjs
           node scripts/check-storefront-bootstrap.mjs
           node --no-warnings scripts/check-owner-first-paint.mjs
-          node --test scripts/release/owner-first-paint-version.test.mjs
+          node --test scripts/release/owner-first-paint-version.test.mjs scripts/release/owner-first-paint-artifacts.test.mjs
           node scripts/check-bookstore-first-page.mjs
           node scripts/check-secondary-home-discovery-admission.mjs
           node scripts/check-rights.mjs
@@ -192,6 +192,10 @@ jobs:
           node scripts/check-storefront-strangler.mjs
           npx playwright install --with-deps chromium
           node scripts/test-storefront-strangler-browser.mjs
+      - name: Retain reviewed owner artifacts before the destructive frontend build
+        run: |
+          node scripts/release/build-owner-first-paint.mjs
+          node scripts/release/owner-first-paint-artifacts.mjs retain
       - name: Build Cloudflare-native frontend
         run: npm run build
       - name: Verify static and SSR artifacts
@@ -201,6 +205,8 @@ jobs:
       - name: Exercise full native SSR and typed owner RPC with closed full-schema fixtures
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/check-owner-first-paint-native.mjs'
+      - name: Verify retained owner artifacts survived the actual frontend build
+        run: node scripts/release/owner-first-paint-artifacts.mjs compare
       - name: Retain verified private owner artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -331,6 +337,7 @@ jobs:
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
         run: |
           node scripts/release/build-owner-first-paint.mjs
+          node scripts/release/owner-first-paint-artifacts.mjs retain
           node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory --require-split-owner
       - name: Build immutable reviewed production-source staging artifact
         if: steps.geo.outputs.admitted == 'true'
