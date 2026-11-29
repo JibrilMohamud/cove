@@ -5,6 +5,8 @@ on:
       - "scripts/release/update-quarantined-owner*"
       - "src/storefront-strangler/production-consolidated-*.worker.ts"
       - "src/storefront-strangler/production-quarantine-owner.ts"
+      - "src/storefront-strangler/production-quarantine-metadata.ts"
+      - "src/features/fore/api.server.ts"
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "src/storefront-strangler/owner-first-paint*.ts"
       - "src/lib/owner-first-paint-client.ts"

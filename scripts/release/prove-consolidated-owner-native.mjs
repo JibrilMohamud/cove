@@ -410,8 +410,7 @@ try {
   let counts = null;
   if (production) {
     for (const path of [
-      "/api/fore/catalog",
-      "/api/fore/storefront/context",
+      ...(quarantine ? [] : ["/api/fore/catalog", "/api/fore/storefront/context"]),
       "/api/fore/stripe/webhook",
       "/api/fore/library",
       "/api/fore/reader/content",
@@ -424,6 +423,30 @@ try {
         quarantine ? 451 : 503,
         "Maintenance must not grant unverified rights: " + path,
       );
+    }
+    if (quarantine) {
+      const request = (path) =>
+        client.fetch("https://fixture.invalid" + path, {
+          headers: {
+            "x-cove-backend-token": backendToken,
+            "x-cove-client-country": "US",
+          },
+        });
+      const options = await request("/api/fore/auth/options");
+      assert.equal(options.status, 200);
+      assert.equal(typeof (await options.json()).available, "boolean");
+      const account = await request("/api/fore/account");
+      assert.equal(account.status, 200);
+      assert.equal((await account.json()).user, null);
+      const catalog = await request("/api/fore/catalog?limit=2");
+      assert.equal(catalog.status, 200);
+      const metadata = await catalog.json();
+      assert.equal(metadata.search.backend, "metadata-only");
+      assert.ok(metadata.results.length > 0);
+      assert.ok(metadata.results.every((book) => !book.offer && !book.downloadable));
+      const denied = await request("/api/fore/books/1/epub");
+      assert.equal(denied.status, 451);
+      assert.equal(typeof (await denied.json()).error, "string");
     }
     const isolated = await mf.getD1Database("LITERARY_CONTENT_DB", "owner");
     await isolated.exec(
