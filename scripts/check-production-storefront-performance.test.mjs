@@ -48,11 +48,11 @@ test("latency percentiles are deterministic and do not mutate inputs", () => {
   assert.equal(percentile([], 0.75), null);
 });
 
-test("all supported locales must satisfy strict 1500 ms on every sample", () => {
+test("all locales satisfy p75 and the strict 1500 ms ceiling", () => {
   assert.equal(strictTtfbTargetMs, 1500);
   assert.equal(requestedLanguages.length, 5);
   const samples = requestedLanguages.flatMap((language) =>
-    [250, 375, 550, 799].map((ttfbMs, index) => ({ language, sample: index + 1, ttfbMs })),
+    [250, 375, 550, 600].map((ttfbMs, index) => ({ language, sample: index + 1, ttfbMs })),
   );
   const good = evaluateProbes(samples, []);
   assert.equal(good.status, "pass");
@@ -60,6 +60,13 @@ test("all supported locales must satisfy strict 1500 ms on every sample", () => 
   assert.equal(
     evaluateProbes(
       samples.map((s, i) => (i === 0 ? { ...s, ttfbMs: 1200 } : s)),
+      [],
+    ).status,
+    "pass",
+  );
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i < 5 ? { ...s, ttfbMs: 1200 } : s)),
       [],
     ).status,
     "pass",
