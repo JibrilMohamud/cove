@@ -68,14 +68,16 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha, uiS
   const needsUi = source.includes("./" + FIRST_PAINT_UI_MODULE);
   requireValue(
     needsUi
-      ? typeof uiSource === "string" && uiSource.includes("selectedUiCatalog") && uiSource.length > 100
+      ? typeof uiSource === "string" &&
+          uiSource.includes("selectedUiCatalog") &&
+          uiSource.length > 100
       : uiSource === undefined && !existingUi,
     "first_paint_ui_module_required",
   );
   const modules = installed
-    ? original.modules.filter((x) => x.name !== FIRST_PAINT_UI_MODULE).map((x) =>
-        x.name === FIRST_PAINT_MODULE ? code(FIRST_PAINT_MODULE, source) : x,
-      )
+    ? original.modules
+        .filter((x) => x.name !== FIRST_PAINT_UI_MODULE)
+        .map((x) => (x.name === FIRST_PAINT_MODULE ? code(FIRST_PAINT_MODULE, source) : x))
     : [...original.modules, code(FIRST_PAINT_MODULE, source)];
   if (needsUi) modules.push(code(FIRST_PAINT_UI_MODULE, uiSource));
   const wrapper = `export * from ${JSON.stringify("./" + original.main_module)};\nexport {default} from ${JSON.stringify("./" + original.main_module)};\nexport {CoveStorefrontReadEntrypoint} from './${FIRST_PAINT_MODULE}';\n`;

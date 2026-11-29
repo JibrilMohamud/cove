@@ -147,7 +147,11 @@ export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetr
     },
   });
 }
-export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown, includeUiMessages = true) {
+export async function readOwnerFirstPaint(
+  env: OwnerFirstPaintEnv,
+  raw: unknown,
+  includeUiMessages = true,
+) {
   const input = checkedOwnerFirstPaintInput(raw);
   if (
     env.COVE_PRODUCTION_STOREFRONT_READ_ENABLED !== "1" ||
@@ -168,12 +172,18 @@ export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown,
   // offer and public DTO implementation. The owner independently admits the
   // rate limit; there is no positive grant, snapshot or legal flag change.
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  const result = await serveLeanAnonymousBootstrap(request, {
-    DB: ownerFirstPaintReadDb(env.PRIMARY_DB, metrics),
-    FORE_ENVIRONMENT: "production",
-    FORE_DEFAULT_TERRITORY: "US",
-    COVE_STOREFRONT_READ_LIMITER: env.COVE_STOREFRONT_READ_LIMITER,
-  } as CoveEnv, undefined, undefined, includeUiMessages);
+  const result = await serveLeanAnonymousBootstrap(
+    request,
+    {
+      DB: ownerFirstPaintReadDb(env.PRIMARY_DB, metrics),
+      FORE_ENVIRONMENT: "production",
+      FORE_DEFAULT_TERRITORY: "US",
+      COVE_STOREFRONT_READ_LIMITER: env.COVE_STOREFRONT_READ_LIMITER,
+    } as CoveEnv,
+    undefined,
+    undefined,
+    includeUiMessages,
+  );
   if (result.status !== 200) throw Error("owner_first_paint_unavailable");
   const body = await result.text();
   if (new TextEncoder().encode(body).byteLength > 1_048_576)
