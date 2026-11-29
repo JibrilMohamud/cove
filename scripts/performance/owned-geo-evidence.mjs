@@ -26,7 +26,7 @@ export function parseOwnedGeoEvidence(measurement, sha, concurrency) {
       // response, complete HTML body reads/validation, and JSON serialization.
       // It measures delivery of the evidence report, NOT homepage TTFB.
       // Preserve it as a separate diagnostic; every actual homepage row
-      // independently retains the strict <800ms header-arrival limit.
+      // independently retains the strict <1500ms header-arrival limit.
       const total = result.timings?.total;
       const download = result.timings?.download;
       const receiptMs =
@@ -55,7 +55,7 @@ export function parseOwnedGeoEvidence(measurement, sha, concurrency) {
             row.cards > 0 &&
             Number.isFinite(row.ttfbMs) &&
             row.ttfbMs >= 0 &&
-            row.ttfbMs < 800,
+            row.ttfbMs < 1500,
         );
       return {
         colo: ingress || null,

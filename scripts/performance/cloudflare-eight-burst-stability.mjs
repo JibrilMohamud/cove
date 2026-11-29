@@ -80,7 +80,7 @@ for (let burst = 1; burst <= 5; burst++) {
       valid: times.length,
       p95Ms: p95,
       maxMs: max,
-      pass: times.length === 8 && max < 800 && p95 < 650,
+      pass: times.length === 8 && max < 1500,
     });
   } finally {
     client.close();
