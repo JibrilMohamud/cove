@@ -103,6 +103,16 @@ jobs:
           CF_WORKERS_CONTENT_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_CONTENT_READ_TOKEN }}
           CF_ACCOUNT_TOKENS_AUDIT_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
           CF_USER_AUDIT_TOKEN: ${{ secrets.COVE_CF_USER_TOKENS_AUDIT_READ_TOKEN }}
+      - name: Verify reviewed production manifest using the separate read-only credentials
+        env:
+          COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import { verifyFinalProduction } from "./scripts/release/verify-final-production.mjs";
+          const result = await verifyFinalProduction();
+          console.log(JSON.stringify({deploymentVerified:result.deploymentVerified,commercialReadiness:result.assessment}));
+          JS
       - uses: actions/upload-artifact@v4
         if: always()
         with:

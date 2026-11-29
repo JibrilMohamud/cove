@@ -43,7 +43,7 @@ export async function verifyFinalProduction(env = process.env, send = fetch) {
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    if (!r.ok) throw Error("Production metadata GET HTTP " + r.status);
+    if (!r.ok) throw Error("Production metadata GET " + path + " HTTP " + r.status);
     const x = await r.json();
     assert.equal(x.success, true);
     return x.result;
@@ -117,6 +117,18 @@ export async function verifyFinalProduction(env = process.env, send = fetch) {
     manifest.rollback?.providerVerified === true,
     "Protected production rollback not verified",
   );
+  const rollback = await Promise.all([
+    get(root + manifest.owner.script + "/versions/" + manifest.rollback.ownerVersion),
+    get(root + manifest.gateway.script + "/versions/" + manifest.rollback.gatewayVersion),
+  ]);
+  const bindings = (value) => ({ ...value, bindings: value.resources?.bindings || value.bindings });
+  assertSafePair(bindings(rollback[0]), bindings(rollback[1]));
+  for (const value of [observed.owner, bindings(rollback[0])])
+    assert.equal(
+      value.bindings.find((x) => x.name === "LEGAL_AUTHORITY")?.namespace_id,
+      manifest.legalNamespace,
+      "Legal object namespace drift",
+    );
   // Metadata endpoints report exact immutable serving versions, never merely
   // the newest uploaded settings. Recheck allocation after all reads.
   for (const role of ["owner", "gateway", "readOnly"]) {
