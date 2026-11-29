@@ -1,5 +1,7 @@
 import {
-  authorizedPreview,
+  verifiedPreviewToken,
+  forwardedAssertion,
+  previewTokens,
   previewHost,
   upstreamHost,
   previewResponse,
@@ -10,7 +12,15 @@ export default {
     const url = new URL(request.url);
     if (url.hostname !== previewHost || url.protocol !== "https:")
       return previewResponse("Not found", 404);
-    if (!(await authorizedPreview(request))) return previewResponse("Unauthorized", 401);
+    const assertion = await verifiedPreviewToken(request);
+    if (!assertion) {
+      return previewResponse(
+        previewTokens(request).length
+          ? "Cloudflare Access session could not be verified. Sign out and sign in again. [QA-AUTH-INVALID]"
+          : "Cloudflare Access session was not delivered to the gateway. [QA-AUTH-MISSING]",
+        401,
+      );
+    }
     const origin = request.headers.get("origin");
     if (origin && origin !== "https://" + previewHost)
       return previewResponse("Forbidden origin", 403);
@@ -23,6 +33,10 @@ export default {
       "cf-access-client-secret",
     ])
       headers.delete(name);
+    // Cloudflare-specific headers may be stripped on cross-account subrequests.
+    // Forward only the verified assertion via a dedicated header.
+    headers.delete("cf-access-jwt-assertion");
+    headers.set(forwardedAssertion, assertion);
     const cookies = (headers.get("cookie") || "")
       .split(";")
       .map((x) => x.trim())
