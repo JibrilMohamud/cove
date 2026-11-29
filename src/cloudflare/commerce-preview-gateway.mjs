@@ -27,6 +27,9 @@ export default {
         401,
       );
     }
+    if (url.pathname === "/__checkout_preview/status" && request.method === "GET") {
+      return previewResponse("Cloudflare Access verified. Private checkout gateway ready.", 200);
+    }
     const origin = request.headers.get("origin");
     if (origin && origin !== "https://" + previewHost)
       return previewResponse("Forbidden origin", 403);
@@ -64,7 +67,7 @@ export default {
       );
       const result = await fetch(proxied);
       if (!result.headers.has("x-cove-qa-ingress-instance"))
-        return previewResponse("The private checkout session is not active.", 503);
+        return previewResponse("Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.", 503);
       const output = new Headers(result.headers);
       const location = output.get("location");
       if (location) {
@@ -87,7 +90,7 @@ export default {
         headers: output,
       });
     } catch {
-      return previewResponse("The private checkout session is not active.", 503);
+      return previewResponse("Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.", 503);
     }
   },
 };
