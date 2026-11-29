@@ -68,13 +68,18 @@ export function createDetachedCaptureMirror(env=process.env,send=fetch){
     const existing=new Map(staged.map(r=>[r.country,r]));
     for(let i=0;i<rows.length;i+=5){
       await Promise.all(rows.slice(i,i+5).map(async r=>{
-        if(existing.has(r.country)&&same(existing.get(r.country),r))return;
+        if(existing.has(r.country)&&same(existing.get(r.country),r)){
+          const cached=await targetRead("SELECT "+fields+" FROM "+table+" WHERE run_id=? AND country=?",[run,r.country]);
+          assert.equal(cached.length,1);assert.ok(same(verifyAdvisorySnapshot(cached[0]),r));return;
+        }
         const result=await sourceRead("SELECT "+fields+" FROM cove_publication_source_snapshots WHERE country=?",[r.country]);
         assert.equal(result.length,1);
         const row=verifyAdvisorySnapshot(result[0]);
         // A source may advance during transfer; never regress, extend expiry, or invent a generation.
         assert.ok(row.generation>=r.generation);
         await targetWrite("INSERT INTO "+table+" (run_id,"+fields+") VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,country) DO UPDATE SET generation=excluded.generation,body=excluded.body,sha256=excluded.sha256,created_at=excluded.created_at,expires_at=excluded.expires_at",[run,row.country,row.generation,row.body,row.sha256,row.created_at,row.expires_at]);
+        const verified=await targetRead("SELECT "+fields+" FROM "+table+" WHERE run_id=? AND country=?",[run,row.country]);
+        assert.equal(verified.length,1);assert.ok(same(verifyAdvisorySnapshot(verified[0]),row));assert.equal(verified[0].body,row.body);
       }));
     }
     const copied=await targetRead("SELECT "+metadata+" FROM "+table+" WHERE run_id=? ORDER BY country",[run]);

@@ -1,16 +1,16 @@
 // Real public source -> independent leased ledger -> private R2, using native
 // Worker bindings. No source writes, production route, cron or signing keys.
 import { preparePublicationExport } from "./publication-source-readiness.mjs";
-import { createDetachedCaptureMirror, DETACHED_CAPTURE_D1 } from "./detached-publication-capture-mirror.mjs";
+import {
+  createDetachedCaptureMirror,
+  DETACHED_CAPTURE_D1,
+} from "./detached-publication-capture-mirror.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import ts from "typescript";
-import {
-  freshCaptureCoverage,
-  verifyPinnedCapture,
-} from "./verify-pinned-publication-capture.mjs";
+import { freshCaptureCoverage, verifyPinnedCapture } from "./verify-pinned-publication-capture.mjs";
 const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
 const ledger = "e8f413d9-5685-418f-8f16-a10dd985b96b";
 const source = "4bd657ac-8789-403e-a28c-93aba8d0a989";
@@ -42,11 +42,7 @@ async function api(method, path, body) {
   if (path.includes("/d1/database/")) {
     assert.equal(method, "POST");
     assert.match(body?.sql || "", /^SELECT\b/i);
-    assert.ok(
-      [ledger].some(
-        (id) => path === `/accounts/${account}/d1/database/${id}/query`,
-      ),
-    );
+    assert.ok([ledger].some((id) => path === `/accounts/${account}/d1/database/${id}/query`));
   }
   const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
     method,
@@ -121,7 +117,11 @@ function cleanup() {
         evidence.cleanupFailed = true;
       }
     }
-    try { await mirror.cleanup(); } catch { evidence.cleanupFailed = true; }
+    try {
+      await mirror.cleanup();
+    } catch {
+      evidence.cleanupFailed = true;
+    }
     save();
   })());
 }
@@ -181,7 +181,10 @@ try {
     assert.equal(c.preview_urls, false);
     assert.ok(!c.routes && !c.route && !c.triggers && !c.queues);
     assert.equal(c.vars.COVE_PUBLICATION_ENABLED, "0");
-    assert.equal(c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id, "b299be94-f885-47a5-9d0b-3a3ac494065a");
+    assert.equal(
+      c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id,
+      "b299be94-f885-47a5-9d0b-3a3ac494065a",
+    );
     c.d1_databases.find((x) => x.binding === "DISCOVERY_DB").database_id = ledger;
     c.account_id = account;
     if (lane === "export") {
