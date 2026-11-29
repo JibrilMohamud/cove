@@ -135,3 +135,10 @@ test("independent geo probe refuses unrelated accounts before network", async ()
     assert.equal(calls, 0);
   }
 });
+
+test("synthetic presentation storage is pinned to detached QA and refuses ambiguous mode", () => {
+  const synthetic = { CLOUDFLARE_ACCOUNT_ID: qa.account, COVE_DETACHED_SYNTHETIC_ACCEPTANCE: "1" };
+  assert.equal(stageStorageProfile(synthetic), qa);
+  assert.throws(() => stageStorageProfile({ ...synthetic, CLOUDFLARE_ACCOUNT_ID: "wrong" }));
+  assert.throws(() => stageStorageProfile({ ...synthetic, COVE_DETACHED_CATALOG_ACCEPTANCE: "1" }));
+});

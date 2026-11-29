@@ -34,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9"
-      COVE_CF_STAGE_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "f51e8ccbc394e2d6016ff8c2c303d54b"
+      COVE_CF_QA_DATA_PLANE_READ_TOKEN: ${{ secrets.COVE_CF_QA_DATA_PLANE_READ_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${COVE_CF_STAGE_DATA_PLANE_READ_TOKEN:-}"
+          test -n "${COVE_CF_QA_DATA_PLANE_READ_TOKEN:-}"
           test -z "${CLOUDFLARE_API_TOKEN:-}"
       - name: Check existing isolated D1 R2 and CORE resources using GET only
         run: node scripts/staging/check-strangler-data-plane-preflight.mjs

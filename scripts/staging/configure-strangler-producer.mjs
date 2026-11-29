@@ -8,7 +8,7 @@ assert.ok(["enable", "disable"].includes(mode), "Only enable/disable modes are s
 const config = JSON.parse(
   fs.readFileSync("wrangler.storefront-candidate-producer.stage.jsonc", "utf8"),
 );
-const dbId = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const dbId = "ee57db5e-4e89-4c41-8b56-37d973473098";
 assert.equal(config.d1_databases?.[0]?.database_id, dbId);
 assert.equal(config.workers_dev, false);
 assert.equal(config.preview_urls, false);

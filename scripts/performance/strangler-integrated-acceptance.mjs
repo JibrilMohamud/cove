@@ -9,8 +9,8 @@ import {
   stranglerAcceptanceTokenFor,
 } from "./strangler-acceptance-credentials.mjs";
 
-const account = "d26430caa63ec55f6612e32f36aca5e9";
-const dbId = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
+const dbId = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const prodDbId = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const credentials = checkedStranglerAcceptanceCredentials(process.env);
 const fixtureSql =
@@ -18,7 +18,7 @@ const fixtureSql =
 assert.match(process.env.GITHUB_RUN_ID || "", /^\d+$/);
 const namePrefix = "cove-strangler-perf-" + process.env.GITHUB_RUN_ID;
 let name = namePrefix + "-1";
-let origin = `https://${name}.cove-jibrilmohamud.workers.dev`;
+let origin = `https://${name}.cove-qa-reads.workers.dev`;
 const createdWorkers = [];
 const configPath = "wrangler.strangler-perf-run.jsonc";
 const config = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8"));
@@ -156,7 +156,7 @@ async function deployFresh(round) {
   // A unique Worker identity prevents stale encrypted secrets from previous
   // deployments in remote POPs contaminating an independent cold observation.
   name = namePrefix + "-" + round;
-  origin = `https://${name}.cove-jibrilmohamud.workers.dev`;
+  origin = `https://${name}.cove-qa-reads.workers.dev`;
   createdWorkers.push(name);
   config.name = name;
   config.vars.FORE_PUBLIC_URL = origin;

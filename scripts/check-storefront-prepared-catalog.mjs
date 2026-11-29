@@ -108,7 +108,7 @@ try {
     FORE_ENVIRONMENT: "production",
     COVE_SSR_STAGING: "1",
     COVE_STRANGLER_MODE: "isolated-evaluation",
-    COVE_STRANGLER_DATABASE_ID: "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3",
+    COVE_STRANGLER_DATABASE_ID: "ee57db5e-4e89-4c41-8b56-37d973473098",
     COVE_STRANGLER_READ_MODEL: "1",
     COVE_SSR_STAGING_GATE_KEY: "a".repeat(64),
     PRESENTATION: store,

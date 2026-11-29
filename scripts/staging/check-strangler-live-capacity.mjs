@@ -9,7 +9,7 @@ import {
   closeStageTransport,
 } from "./strangler-http-transport.mjs";
 
-const origin = "https://cove-strangler-m1-staging.cove-jibrilmohamud.workers.dev";
+const origin = "https://cove-strangler-m1-staging.cove-qa-reads.workers.dev";
 const key = process.env.COVE_STRANGLER_STAGE_KEY || "";
 assert.match(key, /^[a-f0-9]{64}$/);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));

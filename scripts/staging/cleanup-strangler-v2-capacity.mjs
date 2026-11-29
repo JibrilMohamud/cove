@@ -7,7 +7,7 @@ import path from "node:path";
 // Never wildcard-delete and never touch production/ or real/ namespaces.
 const run = process.env.GITHUB_RUN_ID || "";
 assert.match(run, /^[1-9][0-9]{7,14}$/);
-const account = "d26430caa63ec55f6612e32f36aca5e9";
+const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
 assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
 const prefix = `campaign/${run}/synthetic/`;
 const directory = ".output/strangler/private-v2-capacity";

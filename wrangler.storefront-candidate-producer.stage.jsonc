@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "account_id": "f51e8ccbc394e2d6016ff8c2c303d54b",
   "name": "cove-strangler-candidate-producer-stage",
   "main": ".output/strangler/producer.mjs",
   "compatibility_date": "2026-10-19",
@@ -12,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "cove-perf-isolated-candidate-20261019",
-      "database_id": "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3",
+      "database_id": "ee57db5e-4e89-4c41-8b56-37d973473098",
       "migrations_dir": "drizzle"
     }
   ],
@@ -25,6 +26,6 @@
   "vars": {
     "COVE_SSR_STAGING": "1",
     "COVE_STRANGLER_MODE": "isolated-evaluation",
-    "COVE_STRANGLER_DATABASE_ID": "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3"
+    "COVE_STRANGLER_DATABASE_ID": "ee57db5e-4e89-4c41-8b56-37d973473098"
   }
 }

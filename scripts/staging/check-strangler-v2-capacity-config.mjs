@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 // Source-only CI check. Do not publish, provision, query D1 or contact R2/KV.
-const stage = "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+const stage = "ee57db5e-4e89-4c41-8b56-37d973473098";
 const production = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const run = "43419027989";
 const original = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8"));
@@ -22,6 +22,7 @@ try {
 const ephemeral = JSON.parse(
   fs.readFileSync(".output/strangler/protected-capacity.stage.jsonc", "utf8"),
 );
+assert.equal(ephemeral.account_id, "f51e8ccbc394e2d6016ff8c2c303d54b");
 assert.equal(ephemeral.workers_dev, true);
 assert.equal(ephemeral.preview_urls, false);
 assert.ok(!ephemeral.routes && !ephemeral.route);
@@ -31,7 +32,7 @@ assert.equal(ephemeral.r2_buckets?.length, 1);
 assert.equal(ephemeral.r2_buckets?.[0]?.binding, "PRESENTATION");
 assert.equal(ephemeral.r2_buckets?.[0]?.bucket_name, "cove-strangler-private-presentation-stage");
 assert.deepEqual(ephemeral.kv_namespaces, [
-  { binding: "PRESENTATION_KV", id: "8245d5f2116a445d9571405b41b7c8c3" },
+  { binding: "PRESENTATION_KV", id: "4ee2b29f7abd40c1b3e9d1b04fd2205c" },
 ]);
 assert.equal(ephemeral.vars?.COVE_STRANGLER_READ_MODEL, "2");
 assert.equal(ephemeral.vars?.COVE_PRESENTATION_KV_ACCELERATE, "1");

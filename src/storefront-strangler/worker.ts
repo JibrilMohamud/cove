@@ -57,7 +57,7 @@ export default {
     // The reviewed config must also contain only the dedicated synthetic D1.
     const syntheticEvaluation =
       env.COVE_STRANGLER_MODE === "isolated-evaluation" &&
-      env.COVE_STRANGLER_DATABASE_ID === "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3";
+      env.COVE_STRANGLER_DATABASE_ID === "ee57db5e-4e89-4c41-8b56-37d973473098";
     // The full-catalog snapshot has a distinct, exact read-only preview mode.
     // It must not inherit a production owner, CORE or release authority.
     const isolatedRealCatalogAcceptance =
