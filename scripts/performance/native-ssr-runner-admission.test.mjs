@@ -50,6 +50,21 @@ test("protected diagnostics require the final settled deployment, not just geogr
   const ready = stage.indexOf('echo "ready=true" >> "$GITHUB_OUTPUT"');
   assert.ok(ready > stage.indexOf("node scripts/wait-cloudflare-native-deployment.mjs"));
   assert.ok(ready < stage.indexOf("node scripts/check-cloudflare-ssr-staging.mjs"));
-  assert.equal(stage.match(/steps\.cold\.outputs\.ready == 'true'/g)?.length, 4);
-  assert.match(stage, /steps\.chromium\.outcome == 'success'/);
+  // Check each retained diagnostic independently, not a stale count of steps.
+  const steps = stage.split(/^      - /m).slice(1);
+  for (const command of [
+    "npx playwright install --with-deps chromium",
+    "node scripts/performance/cloudflare-browser.mjs",
+    "node scripts/performance/cloudflare-concurrency.mjs",
+  ]) {
+    const matches = steps.filter((step) => step.includes("run: " + command + "\n"));
+    assert.equal(matches.length, 1, command);
+    assert.match(matches[0], /steps\.geo\.outputs\.admitted == 'true'/);
+    assert.match(matches[0], /steps\.cold\.outputs\.ready == 'true'/);
+    assert.match(matches[0], /!cancelled\(\)/);
+    if (command.endsWith("cloudflare-browser.mjs")) {
+      assert.match(matches[0], /steps\.chromium\.outcome == 'success'/);
+    }
+  }
+  assert.doesNotMatch(stage, /cloudflare-eight-burst-stability\.mjs/);
 });
