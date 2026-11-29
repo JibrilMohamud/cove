@@ -140,6 +140,7 @@ try {
           COVE_PRODUCTION_PERSISTENCE_CRON_ENABLED: "1",
           FORE_ENVIRONMENT: "production",
           FORE_AUTH_MODE: "supabase",
+          STRIPE_SECRET_KEY: "sk_test_native_schedule_fixture",
           COVE_RIGHTS_OWNER_ENABLED: quarantine ? "1" : "0",
           ...(quarantine ? { COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1" } : {}),
           COVE_RIGHTS_OWNER_PRIMARY_ID: productionPrimaryLabel,

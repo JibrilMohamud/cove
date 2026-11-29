@@ -8,6 +8,24 @@ export const BIOSYNC_PATH="/__cove/biosync/publish-checked";
 export const OWNER_BIOSYNC_PATH="/biosync/publish-checked";
 export const OWNER_SCHEDULE_PATH="/production/private-backend-scheduled-tick";
 export const OWNER_PUBLICATION_RECOVERY_PATH="/publication/recover-recorded";
+/** An empty refund queue must still be checked when the consolidated owner
+ * inherits Stripe configuration. This receipt never leases or completes a
+ * refund. Pending work remains a visible failure until provider enrollment. */
+export function emptyProductionPreorderRefundLease(raw:unknown,hasEligible:()=>Promise<boolean>){
+  const x=raw as {action?:unknown;operationId?:unknown;payload?:{input?:{workerId?:unknown;limit?:unknown;leaseSeconds?:unknown}}}|null;
+  if(!x||Object.keys(x).sort().join(",")!=="action,operationId,payload"||x.action!=="lease-refunds"||
+    typeof x.operationId!=="string"||!/^preorder:[a-f0-9-]{36}$/.test(x.operationId)||
+    !x.payload||Object.keys(x.payload).join(",")!=="input"||!x.payload.input||
+    Object.keys(x.payload.input).sort().join(",")!=="leaseSeconds,limit,workerId"||
+    typeof x.payload.input.workerId!=="string"||x.payload.input.workerId.length<3||x.payload.input.workerId.length>120||
+    !Number.isSafeInteger(x.payload.input.limit)||Number(x.payload.input.limit)<1||Number(x.payload.input.limit)>50||
+    !Number.isSafeInteger(x.payload.input.leaseSeconds)||Number(x.payload.input.leaseSeconds)<30||Number(x.payload.input.leaseSeconds)>1800)
+    throw Error("production_preorder_refund_lease_invalid");
+  return hasEligible().then(pending=>{
+    if(pending)throw Error("production_preorder_refunds_require_provider_enrollment");
+    return {schema:"cove.owner-preorder-qa.v1",ownerFirst:true,operationId:x.operationId,action:x.action,result:{jobs:[]}};
+  });
+}
 /** The disabled-positive maintenance owner must still distinguish an empty
  * recovery journal from real work that it cannot legally resume. No journal
  * rows or cursors may be modified by this check. */

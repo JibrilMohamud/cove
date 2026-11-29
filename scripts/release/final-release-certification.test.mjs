@@ -33,7 +33,7 @@ test("TEST children, writer exclusivity and complete quarantine cannot imply com
 });
 test("every required child and final deployment recheck is necessary", () => {
   const report = {
-    production: { deploymentVerified: true, assessment: { problems: [] } },
+    production: { deploymentVerified: true, assessment: { passed: true, problems: [] } },
     children: FINAL_CHILDREN.map((x) => ({ workflow: x.name, passed: true })),
     performance: { passed: true },
     finalDeploymentVerified: true,

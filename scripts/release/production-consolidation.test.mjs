@@ -10,6 +10,13 @@ const dir=mkdtempSync(join(tmpdir(),"cove-prod-enrollment-"));
 await build({entryPoints:["src/storefront-strangler/production-persistence-enrollment.ts"],
   outfile:join(dir,"policy.mjs"),bundle:true,format:"esm",platform:"node"});
 const p=await import(pathToFileURL(join(dir,"policy.mjs")).href);
+test("Stripe-configured production schedules acknowledge only an actually empty preorder refund queue",async()=>{
+ const input={action:"lease-refunds",operationId:"preorder:11111111-1111-4111-8111-111111111111",payload:{input:{workerId:"fixture-worker",limit:20,leaseSeconds:300}}};
+ const empty=await p.emptyProductionPreorderRefundLease(input,async()=>false);
+ assert.deepEqual(empty.result,{jobs:[]});
+ await assert.rejects(()=>p.emptyProductionPreorderRefundLease(input,async()=>true),/require_provider_enrollment/);
+ for(const changed of [{...input,action:"complete-refund"},{...input,payload:{input:{...input.payload.input,success:true}}}])assert.throws(()=>p.emptyProductionPreorderRefundLease(changed,async()=>false),/lease_invalid/);
+});
 const config=path=>JSON.parse(readFileSync(path,"utf8"));
 const owner=config("wrangler.consolidated-owner.production-candidate.jsonc");
 const gateway=config("wrangler.consolidated-gateway.production-candidate.jsonc");

@@ -139,7 +139,7 @@ export async function executeCutover(
   const state = existsSync(checkpoint)
     ? JSON.parse(readFileSync(checkpoint, "utf8"))
     : { schema: "cove.production-owner-cutover.v1", sha, steps: [] };
-  assert.equal(state.sha, sha, "Resume only the same reviewed source");
+  if (command !== "repair") assert.equal(state.sha, sha, "Resume only the same reviewed source");
   const save = () =>
     writeFileSync(checkpoint, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
   const api = async (method, path, body, query) => {
@@ -225,10 +225,11 @@ export async function executeCutover(
     state.subdomains = {};
     for (const name of [OWNER, BACKEND, VERIFIER]) {
       const id = await active(name);
-      state.originals[name] = {
-        ...(await version(name, id)),
-        bindings: (await api("GET", "/workers/scripts/" + name + "/settings")).bindings || [],
-      };
+      const immutable = await version(name, id);
+      // /settings may describe an inactive upload; inherit ONLY the actual
+      // serving version's resources, including opaque secret references.
+      state.originals[name] = { ...immutable, bindings: immutable.bindings || [] };
+      assert.equal(await active(name), id, "Deployment changed during snapshot: " + name);
       state.active[name] = id;
       state.schedules[name] = (
         await api("GET", "/workers/scripts/" + name + "/schedules")
@@ -372,8 +373,11 @@ export async function executeCutover(
     );
     state.cutover = true;
     save();
-  } else if (command === "cleanup") {
-    assert.ok(state.cutover, "Finish or explicitly recover the checkpoint before removing control");
+  } else if (command === "cleanup" || command === "park-control") {
+    assert.ok(
+      state.cutover || (command === "park-control" && state.legacySchedulesStopped && state.denial),
+      "Finish or explicitly recover the checkpoint before removing control",
+    );
     await activate(OWNER, state.cleanOwnerVersion, state.active[OWNER]);
     await activate(VERIFIER, state.readinessVersion, state.active[VERIFIER]);
     // Only aggregate read-only health remains reachable. The temporary
@@ -390,6 +394,61 @@ export async function executeCutover(
       await version(BACKEND, state.active[BACKEND]),
     );
     state.cleaned = true;
+    save();
+  } else if (command === "repair") {
+    assert.ok(
+      state.cleaned && state.denial && state.legacySchedulesStopped && !state.cutover,
+      "Repair only a parked, quarantined and unbound cutover",
+    );
+    assertSafePair(
+      await version(OWNER, state.active[OWNER]),
+      await version(BACKEND, state.active[BACKEND]),
+    );
+    state.previousShas = [...(state.previousShas || []), state.sha];
+    state.sha = sha;
+    state.nonce = randomBytes(32).toString("hex");
+    state.controlBindings = [
+      { name: "COVE_RELEASE_CONTROL_NONCE", type: "secret_text", text: state.nonce },
+      {
+        name: "COVE_RELEASE_CONTROL_EXPIRES",
+        type: "plain_text",
+        text: String(Date.now() + 900000),
+      },
+    ];
+    save();
+    state.quarantineVersion = await ownerVersion(true, true);
+    state.cleanOwnerVersion = await ownerVersion(true, true, false);
+    state.rollbackOwnerVersion = await ownerVersion(true, true, false);
+    state.verifierVersion = await upload(VERIFIER, {
+      compatibility_date: "2026-10-25",
+      main_module: "verifier.mjs",
+      bindings: [
+        ...state.controlBindings,
+        { name: "OWNER", type: "service", service: OWNER, entrypoint: "CoveReleaseControl" },
+      ],
+      modules: [codeModule("verifier.mjs", verifierModule())],
+    });
+    save();
+    await activate(OWNER, state.quarantineVersion, state.active[OWNER]);
+    await activate(VERIFIER, state.verifierVersion, state.active[VERIFIER]);
+    assert.equal((await probe({ action: "inspect" })).ready, true);
+    for (const item of state.scheduleReceipts.filter((x) => !x.completed)) {
+      const receipt = await probe({ action: "tick", cron: item.cron });
+      Object.assign(item, receipt);
+      delete item.error;
+      save();
+    }
+    assert.ok(
+      state.scheduleReceipts.length === CRONS.length &&
+        state.scheduleReceipts.every((x) => x.completed),
+    );
+    await api(
+      "PUT",
+      "/workers/scripts/" + OWNER + "/schedules",
+      [...new Set([...state.schedules[OWNER], ...CRONS])].map((cron) => ({ cron })),
+    );
+    state.cutover = true;
+    state.cleaned = false;
     save();
   } else if (command === "rollback-rehearsal") {
     assert.ok(state.cleaned);
