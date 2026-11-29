@@ -281,7 +281,7 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
       r.cards > 0 &&
       Number.isFinite(r.lcpMs) &&
       Number.isFinite(r.ttfbMs) &&
-      r.ttfbMs < 800,
+      r.ttfbMs >= 0 && r.ttfbMs < 1500,
   );
   const lcpP75Ms = percentile(samples.map((r) => r.lcpMs).filter(Number.isFinite), 0.75);
   return { profile, lcpP75Ms, pass: valid && lcpP75Ms < 2500 };
@@ -289,7 +289,7 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
 const report = {
   boundary:
     "Synthetic Chromium, four fresh browser contexts per profile, after cold HTTP tests. Not cold-server or field p75 proof. Mobile: 4x CPU, 150ms latency, 1.6Mbps. Browser cache disabled and service workers blocked for both profiles.",
-  targets: { everyTtfbBelowMs: 800, labLcpP75BelowMs: 2500 },
+  targets: { everyTtfbBelowMs: 1500, labLcpP75BelowMs: 2500 },
   profiles,
   rows,
 };

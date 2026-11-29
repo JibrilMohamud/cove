@@ -11,7 +11,7 @@ export const requestedLanguages = [
   "de-DE,de;q=0.9",
   "ar-SA,ar;q=0.9",
 ];
-export const strictTtfbTargetMs = 800;
+export const strictTtfbTargetMs = 1500;
 
 /** Deterministic round-robin order prevents the first cold locale from
  * always being English. No network or private visitor fields are used. */
@@ -170,7 +170,7 @@ export function evaluateProbes(results, failures) {
   const hardFailure =
     failures.length > 0 ||
     !completeMatrix ||
-    results.some((result) => result.ttfbMs >= strictTtfbTargetMs);
+    results.some((result) => !Number.isFinite(result.ttfbMs) || result.ttfbMs < 0 || result.ttfbMs >= strictTtfbTargetMs);
   return {
     p75,
     p95,

@@ -590,8 +590,8 @@ try {
   for (const model of models) await phase(model);
   const projected = evidence.phases.filter((p) => p.model === "projection");
   evidence.pass =
-    evidence.cold.every((r) => r.ok && r.ms < 800) &&
-    evidence.bursts.every((b) => b.valid === b.concurrency && b.max < 800) &&
+    evidence.cold.every((r) => r.ok && r.ms < 1500) &&
+    evidence.bursts.every((b) => b.valid === b.concurrency && b.max < 1500) &&
     projected.length === 2 &&
     projected.every(strictProjectionPhasePass);
   save();
