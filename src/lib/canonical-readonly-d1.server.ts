@@ -84,6 +84,12 @@ export function canonicalReadonlyFetchTransport(service: {
 export function canonicalReadonlyD1(service: CanonicalReadService) {
   const descriptors = new WeakMap<object, Query>();
   async function invoke(queries: Query[]): Promise<Result[]> {
+    // Provider-enforced D1 Read remains the authority. Reject obvious
+    // write statements locally too: legacy cache maintenance may call
+    // first() on INSERT RETURNING or batch() with DELETE/UPSERT statements.
+    // These must not burn REST/D1 capacity merely to be rejected remotely.
+    if (queries.some(({ sql }) => /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|ATTACH|DETACH|VACUUM|REINDEX|ANALYZE|BEGIN|COMMIT|ROLLBACK)\b/i.test(sql)))
+      throw new Error("Canonical database is read-only");
     const started = performance.now();
     const response = await service.query(queries);
     if (!Array.isArray(response) || response.length !== queries.length)
@@ -130,6 +136,7 @@ export function canonicalReadonlyD1(service: CanonicalReadService) {
     return statement;
   }
   const db = {
+    covePrimaryOnlyReadTransport: true as const,
     prepare,
     async batch(statements: object[]) {
       const queries = statements.map((statement) => {

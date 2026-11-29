@@ -1,3 +1,5 @@
+import { isPrimaryD1Overload } from "../lib/primary-d1-overload";
+
 /** Fixed diagnostic vocabulary only: never log SQL, tokens, headers or user data. */
 export function bootstrapFailureKind(error: unknown): string {
   const messages: string[] = [];
@@ -30,6 +32,7 @@ export function bootstrapFailureKind(error: unknown): string {
     return "d1-resource-window";
   if (/D1 DB is overloaded\. Too many requests queued/i.test(message)) return "d1-queue-full";
   if (/D1 DB is overloaded\. Requests queued for too long/i.test(message)) return "d1-queue-wait";
+  if (isPrimaryD1Overload(error)) return "service-overloaded";
   if (/overloaded|too many requests|queue.*full/i.test(message)) return "service-overloaded";
   if (/reset|restart|disconnected|transient|network|temporarily unavailable/i.test(message))
     return "transient-service";

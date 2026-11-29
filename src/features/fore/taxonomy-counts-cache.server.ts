@@ -143,6 +143,11 @@ export async function presentationTaxonomyCounts(
   const key = PREFIX + hash;
   const refreshKey = GLOBAL_REFRESH_KEY;
   const now = nowMs();
+  // This facade cannot acquire the durable write lease. A reader who
+  // explicitly asks for taxonomy must get an exact live calculation on a
+  // cold cache, not poll forever waiting for an impossible cache refresh.
+  if ((db as CatalogDB & { covePrimaryOnlyReadTransport?: boolean }).covePrimaryOnlyReadTransport)
+    defer = undefined;
 
   try {
     const cached = await db

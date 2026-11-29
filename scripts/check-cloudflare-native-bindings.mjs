@@ -160,6 +160,16 @@ try {
   assert.equal(await a.DB.prepare("SELECT 1").first("value"), 1);
   assert.equal(await b.DB.prepare("SELECT 1").first("value"), 2);
   await assert.rejects(() => b.DB.prepare("DELETE FROM products").run(), /read-only/);
+  assert.equal(b.DB.covePrimaryOnlyReadTransport, true);
+  await assert.rejects(
+    () => b.DB.prepare("INSERT INTO api_cache(key) VALUES('test') RETURNING key").first(),
+    /read-only/,
+  );
+  await assert.rejects(
+    () => b.DB.batch([b.DB.prepare("SELECT 1"), b.DB.prepare("DELETE FROM api_cache")]),
+    /read-only/,
+  );
+  assert.equal(liveReads, 2, "Failed mutation and mixed batch never reach the REST service");
   const other = await resolveNativeWorkerBindings(plain, stageRpc);
   assert.equal(readonlyPresentationScope(other.DB), other.DB);
   assert.notEqual(readonlyPresentationScope(other.DB), readonlyPresentationScope(a.DB));

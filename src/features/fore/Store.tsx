@@ -1092,18 +1092,6 @@ export function StorePage({
     return () => clearTimeout(t);
   }, [query]);
 
-  const taxonomy = useQuery<TaxonomyResponse>({
-    queryKey: ["storefront-taxonomy", language, storefront.rightsCountry, storefront.locale],
-    queryFn: () =>
-      api("/taxonomy" + (language !== "all" ? "?language=" + encodeURIComponent(language) : "")),
-    staleTime: 30 * 60_000,
-    refetchInterval: (query) => (query.state.data?.countsPending ? 5_000 : false),
-    gcTime: typeof window === "undefined" ? Infinity : 60 * 60_000,
-    refetchOnWindowFocus: false,
-    retry: 1,
-    initialData: language === "all" ? matchingInitial?.taxonomy : undefined,
-    initialDataUpdatedAt: matchingInitial?.at,
-  });
   useEffect(() => {
     const page = storefrontPage.data;
     if (!page || typeof document === "undefined" || page.redirectTo) return;
@@ -1188,6 +1176,43 @@ export function StorePage({
         page: "1",
         currency: storefront.currency,
       }).toString();
+  // A verified first-page shelf is already real catalog content. Exact
+  // global counts/facets and taxonomy are expensive presentation work, not
+  // required to read the shelf. Request them on user intent instead of
+  // launching a catalog-wide scan after every anonymous page load. This
+  // applies to actual readers, not just performance or staging traffic.
+  const initialPreview =
+    !data.user &&
+    matchingInitial?.catalog.preview === true &&
+    matchingInitial.catalogQuery === params.toString();
+  const metadataScope = JSON.stringify([
+    params.toString(),
+    storefront.rightsCountry,
+    storefront.locale,
+    data.user?.id || "guest",
+  ]);
+  const [catalogDemand, setCatalogDemand] = useState<string | null>(null);
+  const [taxonomyDemand, setTaxonomyDemand] = useState<string | null>(null);
+  const fullCatalogRequested = catalogDemand === metadataScope;
+  const taxonomyRequested = taxonomyDemand === metadataScope;
+  const taxonomy = useQuery<TaxonomyResponse>({
+    queryKey: ["storefront-taxonomy", language, storefront.rightsCountry, storefront.locale],
+    queryFn: ({ signal }) =>
+      api(
+        "/taxonomy" + (language !== "all" ? "?language=" + encodeURIComponent(language) : ""),
+        "GET",
+        undefined,
+        { signal, retryReads: !fastAnonymousHome },
+      ),
+    enabled: !fastAnonymousHome || (typeof window !== "undefined" && taxonomyRequested),
+    staleTime: 30 * 60_000,
+    refetchInterval: (query) => (query.state.data?.countsPending ? 5_000 : false),
+    gcTime: typeof window === "undefined" ? Infinity : 60 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    initialData: language === "all" ? matchingInitial?.taxonomy : undefined,
+    initialDataUpdatedAt: matchingInitial?.at,
+  });
   const fastShelf = useQuery<CatalogResponse>({
     queryKey: [
       "bookstore-first-paint",
@@ -1208,7 +1233,16 @@ export function StorePage({
         query: params.toString(),
       });
     },
-    enabled: typeof window !== "undefined" && fastAnonymousHome && !matchingInitial?.catalog,
+    enabled:
+      typeof window !== "undefined" &&
+      fastAnonymousHome &&
+      !fullCatalogRequested,
+    initialData: initialPreview ? matchingInitial?.catalog : undefined,
+    initialDataUpdatedAt: initialPreview ? matchingInitial?.at : undefined,
+    // Refresh only the small primary-rights shelf for a reader who stays on
+    // this page. The 30-second preview lifetime is not extended by caching.
+    refetchInterval: fullCatalogRequested ? false : 30_000,
+    refetchIntervalInBackground: false,
     staleTime: 30_000,
     gcTime: 60_000,
     refetchOnWindowFocus: false,
@@ -1221,6 +1255,7 @@ export function StorePage({
   // timer. Never substitute an unverified or cross-market cached book.
   const [catalogFallbackReady, setCatalogFallbackReady] = useState(false);
   useEffect(() => {
+    setCatalogFallbackReady(false);
     if (!fastAnonymousHome || matchingInitial?.catalog || fastPreview || fastShelf.isError) return;
     const timeout = window.setTimeout(() => setCatalogFallbackReady(true), 800);
     return () => window.clearTimeout(timeout);
@@ -1235,10 +1270,6 @@ export function StorePage({
   // SSR already includes 24 *fresh, canonical rights-checked* book cards.
   // Avoid an immediate, heavyweight full-catalog read during critical paint:
   // the live API still re-authorizes every product detail, checkout and EPUB.
-  const initialPreview =
-    !data.user &&
-    matchingInitial?.catalog.preview === true &&
-    matchingInitial.catalogQuery === params.toString();
   const result = useQuery<CatalogResponse>({
     queryKey: [
       "catalog",
@@ -1248,21 +1279,20 @@ export function StorePage({
       storefront.locale,
       data.user?.id || "guest",
     ],
-    queryFn: ({ signal }) => api("/catalog?" + params, "GET", undefined, { signal }),
-    // Wait for the small live-rights shelf (or its explicit failure) before
-    // starting the 20s cold COUNT/facet request on an unbootstrapped homepage.
-    // During SSR, never duplicate the verified first-paint bootstrap with
-    // an expensive exact COUNT/facet catalog request. Browser hydration
-    // retains its existing fallback and progressive count/facet refresh.
+    queryFn: ({ signal }) =>
+      api("/catalog?" + params, "GET", undefined, { signal, retryReads: !fastAnonymousHome }),
+    // Preserve the automatic independently-authorized full search fallback
+    // if no first-paint shelf arrives. A healthy preview does not fan out
+    // expensive global aggregates until the reader actually asks for them.
     enabled:
       !fastAnonymousHome ||
       (typeof window !== "undefined" &&
-        (!!matchingInitial?.catalog || !!fastPreview || fastShelf.isError || catalogFallbackReady)),
+        (fullCatalogRequested ||
+          (!initialPreview && !fastPreview && (fastShelf.isError || catalogFallbackReady)))),
     placeholderData: fastAnonymousHome ? fastPreview : undefined,
-    // A brief first-paint grace period prevents 24-card preview hydration
-    // from competing with the very next server request for D1 capacity.
-    // A bounded background refresh follows once the visual path has settled.
-    staleTime: initialPreview ? 4_000 : 5 * 60_000,
+    // On explicit demand, immediately replace the display-only preview
+    // with exact counts, facets and channel-verified catalog data.
+    staleTime: initialPreview ? 0 : 5 * 60_000,
     // The limited public facet projection may legitimately return pending
     // while one background lease refreshes labels. Retry the real catalog
     // until complete; never cache or treat an empty shell as definitive.
@@ -1277,24 +1307,14 @@ export function StorePage({
         : undefined,
     initialDataUpdatedAt: matchingInitial?.at,
   });
-  useEffect(() => {
-    if (!initialPreview || result.data?.preview !== true) return;
-    let refreshed = false;
-    const refresh = () => {
-      if (document.visibilityState !== "visible" || refreshed) return;
-      refreshed = true;
-      document.removeEventListener("visibilitychange", refresh);
-      void result.refetch();
-    };
-    // Never persist or replay an unverified catalog across visits or markets.
-    // Query key changes cancel this delay; user actions still hit live APIs.
-    const timer = window.setTimeout(refresh, 4_500);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [initialPreview, result.data?.preview, result.refetch, params.toString()]);
+  function requestCatalogDetails() {
+    setCatalogDemand(metadataScope);
+    if (fullCatalogRequested && !result.isFetching) void result.refetch();
+  }
+  function requestTaxonomy() {
+    setTaxonomyDemand(metadataScope);
+    if (taxonomyRequested && !taxonomy.isFetching && taxonomy.isError) void taxonomy.refetch();
+  }
 
   useEffect(() => {
     const queryId = result.data?.search?.queryId;
@@ -1351,33 +1371,54 @@ export function StorePage({
   // A failed slow COUNT/facet request must never erase a verified live
   // first-paint shelf. This is display-only; no rights or entitlements
   // are conferred by the preview.
-  const catalogDisplay = result.data ?? fastPreview;
+  const catalogDisplay = result.data?.preview ? (fastPreview ?? result.data) : (result.data ?? fastPreview);
   const books = catalogDisplay?.results || [];
   const home = ["/", "/store"].includes(landingPath) && !filtered && page === 1;
-  // Merchandising and recommendations are optional enrichment, not the live
-  // legal-rights shelf. Starting both read-heavy requests during hydration
-  // increases primary D1 pressure precisely when the real catalog must paint.
-  // Defer them briefly until a verified first-page shelf is already visible.
-  // Returning to the homepage during this session can reuse loaded query data.
+  // Discovery lives after the catalog. Observe its real viewport boundary
+  // rather than launching database-heavy reads on a fixed post-hydration
+  // timer. Keyboard users (and browsers without IntersectionObserver) can
+  // also explicitly load the shelves. No test-only or stage-only branch.
   const [homeDiscoveryReady, setHomeDiscoveryReady] = useState(false);
+  const discoveryAnchor = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!home || books.length === 0 || homeDiscoveryReady) return;
-    const timer = window.setTimeout(() => setHomeDiscoveryReady(true), 1_400);
-    return () => window.clearTimeout(timer);
+    if (!home || books.length === 0) {
+      setHomeDiscoveryReady(false);
+      return;
+    }
+    if (homeDiscoveryReady || !discoveryAnchor.current || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setHomeDiscoveryReady(true);
+      },
+      { rootMargin: "0px 0px 160px 0px" },
+    );
+    observer.observe(discoveryAnchor.current);
+    return () => observer.disconnect();
   }, [home, books.length, homeDiscoveryReady]);
   const merch = useQuery<MerchResponse>({
     queryKey: ["merchandising", visitor, !!data.user],
-    queryFn: () => api(`/merchandising?visitor=${encodeURIComponent(visitor)}`),
+    queryFn: ({ signal }) =>
+      api(`/merchandising?visitor=${encodeURIComponent(visitor)}`, "GET", undefined, {
+        signal,
+        retryReads: false,
+      }),
     enabled: home && homeDiscoveryReady && !!visitor && books.length > 0,
     staleTime: 60_000,
-    retry: 1,
+    retry: false,
   });
   const recommendations = useQuery<RecommendationResponse>({
     queryKey: ["recommendations-home", visitor, data.user?.id || "anonymous"],
-    queryFn: () => api(`/recommendations/home?visitor=${encodeURIComponent(visitor)}&limit=12`),
-    enabled: home && homeDiscoveryReady && !!visitor && books.length > 0,
+    queryFn: ({ signal }) =>
+      api(`/recommendations/home?visitor=${encodeURIComponent(visitor)}&limit=12`, "GET", undefined, {
+        signal,
+        retryReads: false,
+      }),
+    enabled:
+      home && homeDiscoveryReady && !!visitor && books.length > 0 &&
+      (merch.isSuccess || merch.isError),
     staleTime: 5 * 60_000,
-    retry: 1,
+    retry: false,
   });
 
   const current = data.library
@@ -1621,6 +1662,15 @@ export function StorePage({
         <a href="/preorders">Coming soon</a>
         <a href="/deals">Deals</a>
       </div>
+      {fastAnonymousHome && !taxonomy.data?.nodes?.length && (
+        <button
+          className="button outline"
+          onClick={requestTaxonomy}
+          disabled={taxonomy.isFetching}
+        >
+          {taxonomy.isFetching ? "Loading categories…" : "Load browse categories"}
+        </button>
+      )}
       <TaxonomyBrowse taxonomy={taxonomy.data} activePath={taxonomyPath} />
 
       <div className="catalog-controls">
@@ -1652,9 +1702,19 @@ export function StorePage({
                 : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
             {catalogDisplay?.ingestion?.status === "running" && <small> · Catalog updating</small>}
           </span>
+          {fastAnonymousHome && catalogDisplay?.preview && (
+            <button
+              className="button outline"
+              onClick={requestCatalogDetails}
+              disabled={result.isFetching}
+            >
+              {result.isFetching ? "Loading filters and totals…" : "Load catalog filters and totals"}
+            </button>
+          )}
           <div className="filter-selects">
             <Select
               value={language}
+              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
               onValueChange={(v) => setFilter("language", v === "all" ? null : v)}
             >
               <SelectTrigger aria-label="Book language">
@@ -1671,6 +1731,7 @@ export function StorePage({
             </Select>
             <Select
               value={format}
+              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
               onValueChange={(v) => setFilter("format", v === "all" ? null : v)}
             >
               <SelectTrigger aria-label="Book format">
@@ -1713,7 +1774,11 @@ export function StorePage({
       </div>
 
       <div className="search-facets" aria-label="Search filters">
-        <Select value={taxonomyPath || "all"} onValueChange={chooseTaxonomy}>
+        <Select
+          value={taxonomyPath || "all"}
+          onOpenChange={(open) => { if (open && fastAnonymousHome && !taxonomy.data) requestTaxonomy(); }}
+          onValueChange={chooseTaxonomy}
+        >
           <SelectTrigger aria-label="Retail category">
             <SelectValue placeholder="Category" />
           </SelectTrigger>
@@ -1731,6 +1796,7 @@ export function StorePage({
         </Select>
         <Select
           value={publisher}
+              onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
           onValueChange={(v) => setFilter("publisher", v === "all" ? null : v)}
         >
           <SelectTrigger aria-label="Publisher">
@@ -1745,7 +1811,11 @@ export function StorePage({
             ))}
           </SelectContent>
         </Select>
-        <Select value={series} onValueChange={(v) => setFilter("series", v === "all" ? null : v)}>
+        <Select
+          value={series}
+          onOpenChange={(open) => { if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails(); }}
+          onValueChange={(v) => setFilter("series", v === "all" ? null : v)}
+        >
           <SelectTrigger aria-label="Series">
             <SelectValue placeholder="Series" />
           </SelectTrigger>
@@ -1947,6 +2017,15 @@ export function StorePage({
       )}
 
       {/* Optional discovery modules follow the stable first-page catalog. */}
+      {home && books.length > 0 && (
+        <div ref={discoveryAnchor}>
+          {!homeDiscoveryReady && (
+            <button className="button outline" onClick={() => setHomeDiscoveryReady(true)}>
+              Discover more books
+            </button>
+          )}
+        </div>
+      )}
       {home && heroBook && hero && (
         <div className="discovery-row">
           <section className="featured-book" data-placement={hero.id} ref={heroImpressionRef}>
