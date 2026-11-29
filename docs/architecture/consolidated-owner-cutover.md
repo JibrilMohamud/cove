@@ -4,11 +4,11 @@ The production cutover was executed on November 29, 2026. The machine-readable a
 
 ## Active deployment
 
-Source commit: `4e81853d2f91a3b2440dc743916a6d18326ba072` (PRs #969 and #970).
+Initial cutover source: `4e81853d2f91a3b2440dc743916a6d18326ba072` (PRs #969 and #970). Active owner reliability source: `04b34e46fcf776682a30877683c58d19009a63fb` (PR #972).
 
 | Role                         | Serving version at 100%                | Physical authority                                                                                           |
 | ---------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Legal and persistence owner  | `3b7465d4-2b5b-4021-93c7-18cee0849a79` | Existing primary D1 and legal object namespace; separate literary database preserved                         |
+| Legal and persistence owner  | `96d56efa-20e2-4175-a0b8-9e2f34b1c1ad` | Existing primary D1 and legal object namespace; separate literary database preserved                         |
 | Persistence gateway          | `25b6a3be-cff4-4fa9-b8c2-15c205121e8b` | Private named business owner plus inherited authentication digest; no D1, R2, Stripe or legal object binding |
 | Canonical read-only service  | `f252025f-04c4-4e71-a9e9-134ee3f4c6c3` | Existing read-only API identity, no native primary binding                                                   |
 | Aggregate readiness verifier | `0588b64b-8935-4a14-8423-14b257083bb7` | Named read-only owner entrypoint; no maintenance control or D1 binding                                       |
@@ -64,3 +64,13 @@ Public status must report storefront and downloads unavailable in quarantine, wi
 The independent physical audit also rechecks the reviewed manifest with its separate metadata and account-inventory read credentials, including actual safe rollback bindings and the unchanged legal object namespace. This deployment preflight reports commercial readiness separately; a physical-audit pass cannot convert missing legal or LIVE evidence into commercial approval. The final campaign additionally rejects missing/stale/failed durable schedule evidence.
 
 A separate read-only check of the connected Cove LIVE Stripe account on November 29 confirmed charges and payouts enabled, no currently/past-due account requirements, one enabled LIVE webhook at `https://www.covereads.com/api/fore/stripe/webhook`, and zero LIVE PaymentIntents in the complete returned list. Account configuration is ready; genuine payment/fulfillment/refund evidence does not exist. No LIVE charge or provider write was performed. The final campaign also requires the existing complete real-catalog search/filter/browser acceptance in its final performance phase, after substantive proofs and the independent writer audit have completed.
+
+## Activated reliability refresh and independent audit
+
+The independent physical audit [run 46294508496](https://github.com/JibrilMohamud/cove/actions/runs/46294508496) passed with 474 immutable active versions, one primary-bound Worker, zero competing privileged account tokens, verified user-token/principal coverage and disabled version previews throughout the fleet. Its 1,905 read-only requests encountered no rate limits. This is physical exclusivity evidence, not commercial certification.
+
+The reliability source passed all 29 PR workflows before merge. At `2026-11-29T18:46:19Z`, the owner-only refresh activated version `96d56efa-20e2-4175-a0b8-9e2f34b1c1ad`, exercised equivalent rollback owner `a09b3d1c-34f2-496d-aa3e-f9a1a7637b70`, and restored the intended version. The gateway stayed at `25b6a3be-cff4-4fa9-b8c2-15c205121e8b` throughout; that unchanged gateway forms the actually exercised current rollback pair. The earlier byte-identical safe gateway rollback `189125c0-3f07-470b-9280-a3869fef4017` is retained separately in the manifest.
+
+Both deployed modules were compared byte for byte with the exact native-tested artifacts. No binding, namespace, schedule or customer/payment record was changed by this refresh. Its credential allowed editing only the owner and reading only the gateway; it was revoked immediately after verification. The complete provider inventory again contained 13/13 tokens and zero primary/Worker/token-administration mutation credentials.
+
+New readiness reports genuine recent schedule failures until they age out of the 15-minute observation window; historical failures are not deleted or relabeled. The final verifier waits briefly for an ordinary in-flight receipt to complete instead of misclassifying that timing race. Persistent pending work and actual failures still reject readiness. Its final verdict also distinguishes changed deployment metadata from failed legal/commerce/reliability readiness.

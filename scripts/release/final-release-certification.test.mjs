@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { FINAL_CHILDREN, finalVerdict } from "./run-final-release-certification.mjs";
-import { assessProductionReadiness } from "./verify-final-production.mjs";
+import { assessProductionReadiness, readOwnerReadiness } from "./verify-final-production.mjs";
 import { assessPublicSamples } from "../performance/certify-public-production.mjs";
 
 test("TEST children, writer exclusivity and complete quarantine cannot imply commercial readiness", () => {
@@ -171,4 +171,52 @@ test("complete real-catalog search/browser acceptance is required and deferred t
   assert.deepEqual(catalog.jobs, ["protected-real-catalog-acceptance"]);
   assert.equal(catalog.inputs.confirm_real_catalog_readonly, "true");
   assert.equal(catalog.phase, "final-performance");
+});
+
+test("normal in-flight schedules wait for durable completion; failures are not retried or waived", async () => {
+  const minute = Math.floor(Date.now() / 60000);
+  const latest = Array.from({ length: 7 }, (_, i) => ({
+    state: i === 0 ? "pending" : "complete",
+    slot: minute,
+  }));
+  let calls = 0,
+    pauses = 0;
+  const result = await readOwnerReadiness(
+    "https://fixture.invalid",
+    async () =>
+      Response.json({
+        scheduledWork:
+          ++calls === 1
+            ? { healthy: false, recentFailures: 0, latest }
+            : { healthy: true, recentFailures: 0 },
+      }),
+    async () => {
+      pauses++;
+    },
+  );
+  assert.equal(result.scheduledWork.healthy, true);
+  assert.equal(calls, 2);
+  assert.equal(pauses, 1);
+  calls = 0;
+  const failed = await readOwnerReadiness(
+    "https://fixture.invalid",
+    async () => {
+      calls++;
+      return Response.json({ scheduledWork: { healthy: false, recentFailures: 1, latest } });
+    },
+    async () => assert.fail("Failed work must not be retried"),
+  );
+  assert.equal(failed.scheduledWork.healthy, false);
+  assert.equal(calls, 1);
+  calls = 0;
+  const pending = await readOwnerReadiness(
+    "https://fixture.invalid",
+    async () => {
+      calls++;
+      return Response.json({ scheduledWork: { healthy: false, recentFailures: 0, latest } });
+    },
+    async () => {},
+  );
+  assert.equal(calls, 31);
+  assert.equal(pending.scheduledWork.healthy, false);
 });

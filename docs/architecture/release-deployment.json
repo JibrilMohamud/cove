@@ -5,10 +5,10 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "3b7465d4-2b5b-4021-93c7-18cee0849a79",
+    "version": "96d56efa-20e2-4175-a0b8-9e2f34b1c1ad",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "225d1ddc0c5c5d1ade61c5b76f6c5956fa9775188755cc5fcd59b746c7c46ace"
+    "moduleSha256": "30391a46110814c1530c2a43fe79c38fa9878500993b0b47331cb221ed855f58"
   },
   "gateway": {
     "script": "cove-persistence-backend",
@@ -22,10 +22,11 @@
     "version": "f252025f-04c4-4e71-a9e9-134ee3f4c6c3"
   },
   "rollback": {
-    "ownerVersion": "fa444bda-f930-408c-966a-b69510b6717e",
-    "gatewayVersion": "189125c0-3f07-470b-9280-a3869fef4017",
+    "ownerVersion": "a09b3d1c-34f2-496d-aa3e-f9a1a7637b70",
+    "gatewayVersion": "25b6a3be-cff4-4fa9-b8c2-15c205121e8b",
     "providerVerified": true,
-    "verifiedAt": "2026-11-29T14:15:49.274Z"
+    "verifiedAt": "2026-11-29T18:46:19.155Z",
+    "previousSafeGatewayVersion": "189125c0-3f07-470b-9280-a3869fef4017"
   },
   "readinessUrl": "https://cove-production-owner-verifier.cove-jibrilmohamud.workers.dev/readiness",
   "cutoverVerified": true,
@@ -34,11 +35,12 @@
     "COVE_CF_STAGE_WORKERS_DEPLOY_TOKEN",
     "Cove Protected Worker Version Upload",
     "COVE_CF_PROD_MAINTENANCE_TOKEN",
-    "Cove bounded consolidated cutover 20261129"
+    "Cove bounded consolidated cutover 20261129",
+    "Cove bounded owner reliability 20261129"
   ],
   "minimumCatalogProducts": 82247,
-  "sourceSha": "4e81853d2f91a3b2440dc743916a6d18326ba072",
-  "observedAt": "2026-11-29T14:19:46.840231Z",
+  "sourceSha": "04b34e46fcf776682a30877683c58d19009a63fb",
+  "observedAt": "2026-11-29T18:46:19.155Z",
   "publicOrigin": "https://www.covereads.com",
   "previewIsolation": {
     "coveScripts": 474,
@@ -60,5 +62,17 @@
     "independentlyAuthorizedScopes": 0,
     "quarantine": true,
     "releaseReady": false
+  },
+  "physicalWriterAudit": {
+    "runId": 46294508496,
+    "sourceSha": "7a4db77393aef54db6735f8f74ed4f92fd7f2cd1",
+    "certified": true,
+    "workerCount": 474,
+    "primaryWriterCount": 1,
+    "privilegedAccountTokenCount": 0,
+    "userTokenAndPrincipalCoverageVerified": true,
+    "versionPreviewIsolationVerified": true,
+    "observedAt": "2026-11-29T18:35:21Z",
+    "refreshKeepsIdenticalBindingAuthority": true
   }
 }

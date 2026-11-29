@@ -180,8 +180,14 @@ export async function certifyFinalRelease(env = process.env) {
     const after = await verifyFinalProduction(env);
     report.finalDeploymentVerified =
       after.deploymentVerified &&
-      JSON.stringify(after.manifest) === JSON.stringify(report.production.manifest) &&
-      after.assessment.passed;
+      JSON.stringify(after.manifest) === JSON.stringify(report.production.manifest);
+    report.finalProduction = after;
+    const before = report.production.assessment;
+    report.production.assessment = {
+      ...before,
+      passed: before?.passed === true && after.assessment.passed === true,
+      problems: [...new Set([...(before?.problems || []), ...after.assessment.problems])],
+    };
   } catch (error) {
     report.finalDeploymentVerified = false;
     report.finalDeploymentError = error.message;
