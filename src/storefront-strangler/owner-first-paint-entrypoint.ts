@@ -28,7 +28,7 @@ export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPai
         throw Error("owner_first_paint_fetch_not_enrolled");
       const body = await request.text();
       if (body.length > 4096) return new Response(null, { status: 400 });
-      const reply = await readOwnerFirstPaint(this.env, JSON.parse(body));
+      const reply = await readOwnerFirstPaint(this.env, JSON.parse(body), !html);
       const response = html
         ? ownerFirstPaintHtml(reply, entered)
         : Response.json(reply, { headers: { "cache-control": "no-store" } });

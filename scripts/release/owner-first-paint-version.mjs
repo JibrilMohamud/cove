@@ -4,10 +4,11 @@ export const FIRST_PAINT_OWNER = "cove-legal-authority-production";
 export const FIRST_PAINT_PRIMARY = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 export const FIRST_PAINT_MODULE = "__cove_first_paint_read.mjs";
 export const FIRST_PAINT_WRAPPER = "__cove_first_paint_owner.mjs";
+export const FIRST_PAINT_UI_MODULE = "__cove_first_paint_ui_catalog.mjs";
 const requireValue = (ok, reason) => {
   if (!ok) throw Error(reason);
 };
-export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
+export function prepareOwnerFirstPaintVersion(original, source, reviewedSha, uiSource) {
   requireValue(
     /^[a-f0-9-]{36}$/.test(original.id || "") && /^[a-f0-9]{40}$/.test(reviewedSha || ""),
     "first_paint_exact_version_required",
@@ -63,6 +64,20 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
       Array.from(new TextEncoder().encode(text), (x) => String.fromCharCode(x)).join(""),
     ),
   });
+  const existingUi = original.modules.find((x) => x.name === FIRST_PAINT_UI_MODULE);
+  const needsUi = source.includes("./" + FIRST_PAINT_UI_MODULE);
+  requireValue(
+    needsUi
+      ? typeof uiSource === "string" && uiSource.includes("selectedUiCatalog") && uiSource.length > 100
+      : uiSource === undefined && !existingUi,
+    "first_paint_ui_module_required",
+  );
+  const modules = installed
+    ? original.modules.filter((x) => x.name !== FIRST_PAINT_UI_MODULE).map((x) =>
+        x.name === FIRST_PAINT_MODULE ? code(FIRST_PAINT_MODULE, source) : x,
+      )
+    : [...original.modules, code(FIRST_PAINT_MODULE, source)];
+  if (needsUi) modules.push(code(FIRST_PAINT_UI_MODULE, uiSource));
   const wrapper = `export * from ${JSON.stringify("./" + original.main_module)};\nexport {default} from ${JSON.stringify("./" + original.main_module)};\nexport {CoveStorefrontReadEntrypoint} from './${FIRST_PAINT_MODULE}';\n`;
   const transport = b.find((x) => x.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT");
   requireValue(
@@ -71,11 +86,7 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
   );
   const result = {
     main_module: FIRST_PAINT_WRAPPER,
-    modules: installed
-      ? original.modules.map((x) =>
-          x.name === FIRST_PAINT_MODULE ? code(FIRST_PAINT_MODULE, source) : x,
-        )
-      : [...original.modules, code(FIRST_PAINT_MODULE, source), code(FIRST_PAINT_WRAPPER, wrapper)],
+    modules: installed ? modules : [...modules, code(FIRST_PAINT_WRAPPER, wrapper)],
     bindings: [
       ...(transport?.text === "fetch-v2"
         ? []

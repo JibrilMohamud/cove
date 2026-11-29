@@ -1,6 +1,8 @@
 import { build } from "esbuild";
 import { cp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 
+if (process.env.COVE_CLOUDFLARE_SSR_PILOT === "1") await import("./build-native-ssr-ingress.mjs");
+
 if (process.env.VERCEL) {
   console.log(
     "Vercel build detected; keeping Nitro Vercel output and skipping Sites Worker staging.",

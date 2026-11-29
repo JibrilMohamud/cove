@@ -147,7 +147,7 @@ export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetr
     },
   });
 }
-export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown) {
+export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown, includeUiMessages = true) {
   const input = checkedOwnerFirstPaintInput(raw);
   if (
     env.COVE_PRODUCTION_STOREFRONT_READ_ENABLED !== "1" ||
@@ -173,7 +173,7 @@ export async function readOwnerFirstPaint(env: OwnerFirstPaintEnv, raw: unknown)
     FORE_ENVIRONMENT: "production",
     FORE_DEFAULT_TERRITORY: "US",
     COVE_STOREFRONT_READ_LIMITER: env.COVE_STOREFRONT_READ_LIMITER,
-  } as CoveEnv);
+  } as CoveEnv, undefined, undefined, includeUiMessages);
   if (result.status !== 200) throw Error("owner_first_paint_unavailable");
   const body = await result.text();
   if (new TextEncoder().encode(body).byteLength > 1_048_576)
