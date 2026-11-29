@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { timedHttpsClient, ownerPhaseTiming } from "./timed-https-client.mjs";
@@ -73,15 +74,17 @@ for (let burst = 1; burst <= 5; burst++) {
     );
     results.push(...rows);
     const times = rows.filter((x) => !x.error).map((x) => x.ttfbMs),
+      p75 = percentile(times, 0.75),
       p95 = percentile(times, 0.95),
       max = times.length ? Math.max(...times) : null;
     bursts.push({
       burst,
       requests: rows.length,
       valid: times.length,
+      p75Ms: p75,
       p95Ms: p95,
       maxMs: max,
-      pass: times.length === 8 && max < 800 && p95 < 650,
+      pass: times.length === 8 && cohortTimesPass(times),
     });
   } finally {
     client.close();

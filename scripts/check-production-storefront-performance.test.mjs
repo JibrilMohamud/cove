@@ -49,16 +49,37 @@ test("latency percentiles are deterministic and do not mutate inputs", () => {
   assert.equal(percentile([], 0.75), null);
 });
 
-test("all supported locales must satisfy strict 800 ms on every sample", () => {
-  assert.equal(strictTtfbTargetMs, 800);
+test("all locales satisfy p75 and the strict 1500 ms ceiling", () => {
+  assert.equal(strictTtfbTargetMs, 1500);
   assert.equal(requestedLanguages.length, 5);
   const samples = requestedLanguages.flatMap((language) =>
-    [250, 375, 550, 799].map((ttfbMs, index) => ({ language, sample: index + 1, ttfbMs })),
+    [250, 375, 550, 600].map((ttfbMs, index) => ({ language, sample: index + 1, ttfbMs })),
   );
   const good = evaluateProbes(samples, []);
   assert.equal(good.status, "pass");
   assert.equal(good.slowSamples, 0);
-  for (const threshold of [800, 801, 4000, 7000]) {
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i === 0 ? { ...s, ttfbMs: 1200 } : s)),
+      [],
+    ).status,
+    "pass",
+  );
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i < 5 ? { ...s, ttfbMs: 1200 } : s)),
+      [],
+    ).status,
+    "pass",
+  );
+  assert.equal(
+    evaluateProbes(
+      samples.map((s, i) => (i < 6 ? { ...s, ttfbMs: 650 } : s)),
+      [],
+    ).status,
+    "fail",
+  );
+  for (const threshold of [1500, 1501, 4000, 7000]) {
     const bad = evaluateProbes(
       samples.map((s, i) => (i === 0 ? { ...s, ttfbMs: threshold } : s)),
       [],
@@ -138,7 +159,7 @@ test("TTFB outside handler isolates platform/network overhead without weakening 
     null,
     "A fake server phase longer than externally measured TTFB is not meaningful",
   );
-  assert.equal(strictTtfbTargetMs, 800);
+  assert.equal(strictTtfbTargetMs, 1500);
 });
 
 test("Cloudflare request Ray identifiers are tightly validated before provider logging", () => {

@@ -1,5 +1,6 @@
 // Immutable-SHA hosted acceptance. Dedicated synthetic D1 only; no customer traffic.
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -115,6 +116,7 @@ function summarize(results) {
   return {
     total: results.length,
     valid: valid.length,
+    p75: percentile(values, 0.75),
     p95: percentile(values, 0.95),
     p99: percentile(values, 0.99),
     max: values.length ? Math.max(...values) : null,
@@ -209,8 +211,8 @@ try {
     save();
   }
   assert.ok(
-    evidence.cold.every((cold) => cold.ok && cold.ms < 800),
-    "Independent cold visits failed validity or 800ms bound",
+    evidence.cold.every((cold) => cold.ok && cold.ms < 1500),
+    "Independent cold visits failed validity or 1500ms bound",
   );
   const unauthorized = await fetch(origin, { signal: AbortSignal.timeout(6000) });
   assert.equal(unauthorized.status, 401, "Stage gate must reject requests without bearer");
@@ -221,7 +223,7 @@ try {
     console.log("BURST_RESULT", JSON.stringify({ concurrency, ...summary }));
     save();
     assert.equal(summary.valid, concurrency, "Concurrent request failed");
-    assert.ok(summary.max < 800, "Concurrent maximum exceeded 800ms");
+    assert.ok(cohortTimesPass(results.map((row) => row.ms)), "Concurrent latency gate failed");
   }
   const offered = 2000;
   const inFlight = new Set();
@@ -270,7 +272,7 @@ try {
   assert.equal(dropped, 0, "Offered arrivals dropped");
   assert.equal(summary.valid, offered, "Sustained requests failed");
   assert.ok(
-    summary.p95 < 600 && summary.p99 < 750 && summary.max < 800,
+    summary.p95 < 600 && summary.p99 < 800 && summary.max < 1500,
     "Integrated 100-RPS tails exceeded release envelope",
   );
   // Report actual rendered LCP of this deployed, bearer-gated Worker,

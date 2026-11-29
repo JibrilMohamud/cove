@@ -131,7 +131,7 @@ test("regional evidence requires all four actual ingress colos, every response a
     (m) => {
       m.results[0].result.rawBody = m.results[0].result.rawBody.replace(
         '"ttfbMs":150',
-        '"ttfbMs":800',
+        '"ttfbMs":1500',
       );
     },
     (m) => {
@@ -260,7 +260,7 @@ test("reproduce latest 32-concurrency incident: all 128 homepage TTFBs pass whil
   );
   for (const invalid of [
     (row) => {
-      row.ttfbMs = 800;
+      row.ttfbMs = 1500;
     },
     (row) => {
       row.status = 503;

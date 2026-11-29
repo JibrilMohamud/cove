@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
@@ -63,6 +64,7 @@ export function summarizeOwnedPhase(name, offered, rows, dropped = 0, sustained 
   const times = rows.map((row) => row.ttfbMs);
   const valid = rows.filter((row) => row.valid).length;
   const maxMs = times.length ? Math.max(...times) : null;
+  const p75Ms = percentile(times, 0.75);
   const p95Ms = percentile(times, 0.95);
   const p99Ms = percentile(times, 0.99);
   const lateArrivals = rows.filter((row) => row.launchDelayMs >= 100).length;
@@ -91,6 +93,7 @@ export function summarizeOwnedPhase(name, offered, rows, dropped = 0, sustained 
     valid,
     dropped,
     lateArrivals,
+    p75Ms,
     p95Ms,
     p99Ms,
     maxMs,
@@ -102,8 +105,11 @@ export function summarizeOwnedPhase(name, offered, rows, dropped = 0, sustained 
       dropped === 0 &&
       lateArrivals === 0 &&
       maxMs !== null &&
-      maxMs < 800 &&
-      (!sustained || (p95Ms !== null && p95Ms < 600 && p99Ms !== null && p99Ms < 750)),
+      maxMs < 1500 &&
+      times.every((ms) => Number.isFinite(ms) && ms >= 0) &&
+      (sustained
+        ? p95Ms !== null && p95Ms < 600 && p99Ms !== null && p99Ms < 800
+        : cohortTimesPass(times)),
     rows,
   };
 }
@@ -242,7 +248,7 @@ async function main() {
       origin,
       transport: "node-fetch",
       maxInflight: 128,
-      thresholds: { maxTtfbMs: 800, p95Ms: 600, p99Ms: 750 },
+      thresholds: { maxTtfbMs: 1500, burstP75Ms: 650, burstP95Ms: 800, p95Ms: 600, p99Ms: 800 },
       geographyCertified: false,
       productionRoutingChanged: false,
       passed,

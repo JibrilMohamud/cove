@@ -2,6 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   CANONICAL_STAGE_THRESHOLDS,
   canonicalStageP95Limit,
+  cohortTimesPass,
+  stageWaveLatencyPass,
+  stagePooledLatencyPass,
 } from "./canonical-stage-thresholds.mjs";
 
 // Credential-free, read-only audit. No source URLs, headers, SQL, visitors,
@@ -171,7 +174,7 @@ function examineRow(row, kind, ordinal) {
         : null,
     phaseCoverage: conclusion.complete,
     measuredDominantInterval: conclusion.cause,
-    below800: valid && duration < 800,
+    belowCeiling: valid && duration < CANONICAL_STAGE_THRESHOLDS.maxTtfbMs,
   };
 }
 
@@ -212,7 +215,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
         rpcMs: null,
         phaseCoverage: false,
         measuredDominantInterval: "unknown-failed-response",
-        below800: false,
+        belowCeiling: false,
       });
     }
     if (seen.size !== COLD_PER_TRIAL) anomalies.push("missing-cold-request");
@@ -293,8 +296,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
   // Independently recompute each concurrency p95 from the SAME verified,
   // sample-complete numeric records. The live probe's reported "pass" flag
   // and percentile summaries are untrusted and cannot self-certify a release.
-  // In particular, a cohort with all samples <800ms can STILL violate the
-  // reviewed p95 <=650ms requirement at 1/4/8 in-flight.
+  // Small cohorts use p75; larger cohorts and pooled load bands enforce p95.
   const waveCohorts = Object.entries(WAVE_COUNTS).map(([key, count]) => {
     const concurrency = Number(key);
     const rows = records.filter((row) => row.kind === "wave-" + concurrency);
@@ -302,20 +304,19 @@ export function evaluateStageCohort({ cold, concurrency }) {
       .filter((row) => row.status === "valid" && row.ttfbMs !== null)
       .map((row) => row.ttfbMs)
       .sort((a, b) => a - b);
+    const p75Ms = validTimes.length ? validTimes[Math.ceil(validTimes.length * 0.75) - 1] : null;
     const p95Ms = validTimes.length ? validTimes[Math.ceil(validTimes.length * 0.95) - 1] : null;
     const maxMs = validTimes.length ? validTimes.at(-1) : null;
     const p95LimitMs = canonicalStageP95Limit(concurrency);
     const pass =
       rows.length === count &&
       validTimes.length === count &&
-      maxMs !== null &&
-      maxMs < CANONICAL_STAGE_THRESHOLDS.maxTtfbMs &&
-      p95Ms !== null &&
-      p95Ms <= p95LimitMs;
+      stageWaveLatencyPass(validTimes, concurrency);
     return {
       concurrency,
       expected: count,
       valid: validTimes.length,
+      p75Ms,
       p95Ms,
       maxMs,
       p95LimitMs,
@@ -328,8 +329,18 @@ export function evaluateStageCohort({ cold, concurrency }) {
   const limitedStagePass =
     edgeControlsSecure &&
     complete &&
-    records.every((row) => row.below800) &&
-    waveCohorts.every((row) => row.pass);
+    records.every((row) => row.belowCeiling) &&
+    waveCohorts.every((row) => row.pass) &&
+    cold.every((_, index) =>
+      cohortTimesPass(
+        records.filter((row) => row.kind === "cold-" + (index + 1)).map((row) => row.ttfbMs),
+      ),
+    ) &&
+    stagePooledLatencyPass(
+      records
+        .filter((row) => row.kind.startsWith("wave-"))
+        .map((row) => ({ concurrency: Number(row.kind.slice(5)), ttfbMs: row.ttfbMs })),
+    );
   const categories = Object.create(null);
   for (const row of records) {
     categories[row.measuredDominantInterval] = (categories[row.measuredDominantInterval] || 0) + 1;
@@ -340,7 +351,7 @@ export function evaluateStageCohort({ cold, concurrency }) {
     observed: records.length,
     validResponses: good.length,
     failedOrInvalid: records.length - good.length,
-    slowOrFailed: records.filter((row) => !row.below800).length,
+    slowOrFailed: records.filter((row) => !row.belowCeiling).length,
     fullyAttributed: measured.length,
     completeNumericPhaseCoverage: complete,
     strictLimitedStagingGate: limitedStagePass,

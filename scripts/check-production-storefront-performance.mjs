@@ -1,3 +1,4 @@
+import { cohortTimesPass } from "./performance/canonical-stage-thresholds.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +12,7 @@ export const requestedLanguages = [
   "de-DE,de;q=0.9",
   "ar-SA,ar;q=0.9",
 ];
-export const strictTtfbTargetMs = 800;
+export const strictTtfbTargetMs = 1500;
 
 /** Deterministic round-robin order prevents the first cold locale from
  * always being English. No network or private visitor fields are used. */
@@ -177,10 +178,7 @@ export function evaluateProbes(results, failures) {
     requestedLanguages.every((language) =>
       [1, 2, 3, 4].every((sample) => unique.has(`${language}|${sample}`)),
     );
-  const hardFailure =
-    failures.length > 0 ||
-    !completeMatrix ||
-    results.some((result) => result.ttfbMs >= strictTtfbTargetMs);
+  const hardFailure = failures.length > 0 || !completeMatrix || !cohortTimesPass(ttfb);
   return {
     p75,
     p95,

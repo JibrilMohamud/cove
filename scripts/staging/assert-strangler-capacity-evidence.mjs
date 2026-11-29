@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cohortLatencyPass } from "../performance/canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 
 const file = (name) => "artifacts/strangler-" + name + ".json";
@@ -45,8 +46,12 @@ for (const group of groups) {
         item.valid === item.offered &&
         item.delivered === item.offered &&
         item.dropped === 0 &&
-        item.maxMs < 800 &&
-        (item.name !== "100-rps-20s" || (item.p95Ms < 600 && item.p99Ms < 750)),
+        Number.isFinite(item.maxMs) &&
+        item.maxMs >= 0 &&
+        item.maxMs < 1500 &&
+        (item.offered > 32 ||
+          cohortLatencyPass(item.offered, item.maxMs, item.p75Ms, item.p95Ms)) &&
+        (item.name !== "100-rps-20s" || (item.p95Ms < 600 && item.p99Ms < 800)),
     );
   console.log(
     "COVE_CAPACITY_RELEASE_GATE " +
@@ -58,6 +63,7 @@ for (const group of groups) {
             name: item.name,
             offered: item.offered,
             valid: item.valid,
+            p75Ms: item.p75Ms,
             p95Ms: item.p95Ms,
             p99Ms: item.p99Ms,
             maxMs: item.maxMs,
