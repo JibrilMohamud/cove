@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier -- Keep privacy-redacted LCP diagnostics next to the observational gate. */
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs/promises";
 import { chromium, devices } from "@playwright/test";
 import { safeCapacityFailureTiming } from "./strict-capacity-response-diagnostics.mjs";
@@ -284,12 +285,18 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
       r.ttfbMs >= 0 && r.ttfbMs < 1500,
   );
   const lcpP75Ms = percentile(samples.map((r) => r.lcpMs).filter(Number.isFinite), 0.75);
-  return { profile, lcpP75Ms, pass: valid && lcpP75Ms < 2500 };
+  const times = samples.map((r) => r.ttfbMs);
+  return {
+    profile,
+    ttfbP75Ms: percentile(times, 0.75),
+    lcpP75Ms,
+    pass: samples.length === 4 && valid && cohortTimesPass(times) && lcpP75Ms < 2500,
+  };
 });
 const report = {
   boundary:
     "Synthetic Chromium, four fresh browser contexts per profile, after cold HTTP tests. Not cold-server or field p75 proof. Mobile: 4x CPU, 150ms latency, 1.6Mbps. Browser cache disabled and service workers blocked for both profiles.",
-  targets: { everyTtfbBelowMs: 1500, labLcpP75BelowMs: 2500 },
+  targets: { everyTtfbBelowMs: 1500, labTtfbP75BelowMs: 650, labLcpP75BelowMs: 2500 },
   profiles,
   rows,
 };

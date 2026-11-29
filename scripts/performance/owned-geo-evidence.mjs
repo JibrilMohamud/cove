@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import { ownedGeoColos } from "./owned-geo-probe-worker.mjs";
 
 export function parseOwnedGeoEvidence(measurement, sha, concurrency) {
@@ -46,6 +47,7 @@ export function parseOwnedGeoEvidence(measurement, sha, concurrency) {
         rows.length === concurrency &&
         Number.isFinite(receiptMs) &&
         receiptMs >= 0 &&
+        cohortTimesPass(rows.map((row) => row.ttfbMs)) &&
         rows.every(
           (row) =>
             row.status === 200 &&

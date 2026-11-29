@@ -1,5 +1,6 @@
 // Immutable-SHA hosted acceptance. Dedicated synthetic D1 only; no customer traffic.
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -115,6 +116,7 @@ function summarize(results) {
   return {
     total: results.length,
     valid: valid.length,
+    p75: percentile(values, 0.75),
     p95: percentile(values, 0.95),
     p99: percentile(values, 0.99),
     max: values.length ? Math.max(...values) : null,
@@ -221,7 +223,7 @@ try {
     console.log("BURST_RESULT", JSON.stringify({ concurrency, ...summary }));
     save();
     assert.equal(summary.valid, concurrency, "Concurrent request failed");
-    assert.ok(summary.max < 1500, "Concurrent maximum exceeded 1500ms");
+    assert.ok(cohortTimesPass(results.map((row) => row.ms)), "Concurrent latency gate failed");
   }
   const offered = 2000;
   const inFlight = new Set();

@@ -53,6 +53,16 @@ test("isolated outliers below 1500ms pass; ceiling and late samples fail", () =>
   assert.equal(summarizeOwnedPhase("100-rps", 2000, rows, 0, true).pass, false);
   assert.equal(summarizeOwnedPhase("burst", 1, [row(100, { launchDelayMs: 100 })]).pass, false);
 });
+test("small bursts use p75 and larger bursts use p95", () => {
+  const samples = [220, 280, 310, 370, 420, 490, 910, 1120].map((ms) => row(ms));
+  assert.equal(summarizeOwnedPhase("cold-8", 8, samples).pass, true);
+  samples[5].ttfbMs = 650;
+  assert.equal(summarizeOwnedPhase("cold-8", 8, samples).pass, false);
+  const large = Array.from({ length: 32 }, (_, i) => row(i === 31 ? 1499 : 799));
+  assert.equal(summarizeOwnedPhase("warm-32", 32, large).pass, true);
+  large[30].ttfbMs = 800;
+  assert.equal(summarizeOwnedPhase("warm-32", 32, large).pass, false);
+});
 test("sustained p95/p99 thresholds are strict and do not apply to bursts", () => {
   assert.equal(
     summarizeOwnedPhase(

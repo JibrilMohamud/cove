@@ -1,5 +1,6 @@
 // Protected synthetic-only ABBA campaign. All failures and arrivals are retained.
 import assert from "node:assert/strict";
+import { cohortTimesPass } from "./canonical-stage-thresholds.mjs";
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -203,6 +204,7 @@ function summary(rows) {
   return {
     total: rows.length,
     valid: rows.filter((x) => x.ok).length,
+    p75: p(0.75),
     p95: p(0.95),
     p99: p(0.99),
     max: values.at(-1) ?? null,
@@ -591,7 +593,9 @@ try {
   const projected = evidence.phases.filter((p) => p.model === "projection");
   evidence.pass =
     evidence.cold.every((r) => r.ok && r.ms < 1500) &&
-    evidence.bursts.every((b) => b.valid === b.concurrency && b.max < 1500) &&
+    evidence.bursts.every(
+      (b) => b.valid === b.concurrency && cohortTimesPass(b.rows.map((row) => row.ms)),
+    ) &&
     projected.length === 2 &&
     projected.every(strictProjectionPhasePass);
   save();
