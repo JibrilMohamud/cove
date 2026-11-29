@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import bridge from "./detached-commerce-owner-bridge.mjs";
 import { verifyDetachedBridge, publishDetachedBridge } from "./verify-detached-commerce-bridge.mjs";
+import { detachedOwnerExpiry, interactivePreviewDeadline } from "./detached-commerce-owner.mjs";
 
 const gate = "a".repeat(64);
 const instance = "b".repeat(32);
@@ -28,6 +29,26 @@ test("bridge proves readiness and denies both invalid credentials", async () => 
     assert.equal(response.status, 401);
     assert.equal(response.headers.get("x-cove-qa-bridge-instance"), instance);
   }
+});
+
+test("interactive preview lease is accepted by the actual publication bridge", async () => {
+  const now = Date.now();
+  const expiry = detachedOwnerExpiry(now);
+  assert.equal(Number(expiry) - now, 14 * 60_000);
+  assert.equal(interactivePreviewDeadline(expiry), Number(expiry) - 60_000);
+  const probe = (expires) =>
+    bridge.fetch(
+      new Request(origin + "/publish", {
+        method: "POST",
+        body: "probe:" + instance,
+        headers: { authorization: "Bearer " + gate },
+      }),
+      { ...env, EXPIRES: expires },
+    );
+  assert.equal((await probe(expiry)).status, 204);
+  // Regression: the former 30-minute interactive lease was rejected before
+  // any publication, storefront deployment, or Stripe listener could start.
+  assert.equal((await probe(String(now + 30 * 60_000))).status, 503);
 });
 
 test("provider 404 requires a new complete verified sequence", async () => {

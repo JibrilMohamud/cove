@@ -7,7 +7,11 @@ import fs from "node:fs";
 import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { provisionDetachedOwner, cleanupDetachedOwner } from "./detached-commerce-owner.mjs";
+import {
+  provisionDetachedOwner,
+  cleanupDetachedOwner,
+  interactivePreviewDeadline,
+} from "./detached-commerce-owner.mjs";
 
 const qaWorker = "cove-commerce-customer-qa-stage";
 const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
@@ -108,7 +112,7 @@ try {
           ? src.replace(
               'FORE_PUBLIC_URL = "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev"',
               'FORE_PUBLIC_URL = "https://checkout-qa.covereads.com"\nCOVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT = "' +
-                owner.expires +
+                interactivePreviewDeadline(owner.expires) +
                 '"',
             )
           : src,
@@ -316,8 +320,8 @@ try {
   // eventually deadlocking the listener and fulfillment/refund verification.
   // Keep the parent asynchronous so the signed webhook listener stays live.
   if (interactive) {
-    const end = Math.min(Number(owner.expires) - 60_000, Date.now() + 15 * 60_000);
-    assert.ok(end > Date.now(), "Preview owner lifetime exhausted");
+    const end = interactivePreviewDeadline(owner.expires);
+    assert.ok(end > Date.now() + 60_000, "Preview owner lifetime exhausted before use");
     const message =
       "Private Stripe TEST checkout ready: https://checkout-qa.covereads.com/ (expires " +
       new Date(end).toISOString() +

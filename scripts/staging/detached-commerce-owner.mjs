@@ -6,6 +6,20 @@ import { verifyDetachedBridge, publishDetachedBridge } from "./verify-detached-c
 
 const account = "f51e8ccbc394e2d6016ff8c2c303d54b";
 const primary = "f9354381-bd9f-496b-bd05-d6f62a32ec0c";
+
+// Both the private owner and its publication bridge enforce a 15-minute maximum.
+// Leave one minute of headroom for clock skew; interactive preview is no exception.
+export function detachedOwnerExpiry(now = Date.now()) {
+  return String(now + 14 * 60_000);
+}
+
+// Stop admitting preview requests before the owner lease expires, including if
+// the workflow runner disappears before its normal cleanup can execute.
+export function interactivePreviewDeadline(expires) {
+  const deadline = Number(expires) - 60_000;
+  assert.ok(Number.isSafeInteger(deadline), "Invalid detached owner expiration");
+  return deadline;
+}
 function names() {
   assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
   assert.equal(process.env.GITHUB_REF, "refs/heads/main");
@@ -59,9 +73,7 @@ export async function provisionDetachedOwner(wrangler) {
   const instance = randomBytes(16).toString("hex");
   console.log("::add-mask::" + secret);
   console.log("::add-mask::" + gate);
-  const expires = String(
-    Date.now() + (process.env.COVE_QA_INTERACTIVE_PREVIEW === "1" ? 30 : 14) * 60_000,
-  );
+  const expires = detachedOwnerExpiry();
   const config = JSON.parse(fs.readFileSync("wrangler.legal-paid-authority.example.jsonc", "utf8"));
   config.name = owner;
   config.account_id = account;

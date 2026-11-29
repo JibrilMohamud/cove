@@ -23,7 +23,7 @@ export function commerceQaIngress(app, instance) {
         if (
           !Number.isFinite(expires) ||
           expires <= Date.now() ||
-          expires > Date.now() + 30 * 60_000 ||
+          expires > Date.now() + 15 * 60_000 ||
           !(await verifyBridgeRequest(request, env.COVE_QA_PREVIEW_BRIDGE_SECRET)) ||
           !/^[a-f0-9]{64}$/.test(env.COVE_SSR_STAGING_GATE_KEY || "")
         ) {

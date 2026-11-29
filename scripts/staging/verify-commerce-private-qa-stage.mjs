@@ -34,6 +34,7 @@ for (const secret of [
   "STRIPE_SECRET_KEY",
   "STRIPE_PUBLISHABLE_KEY",
   "SUPABASE_PUBLISHABLE_KEY",
+  ...(process.env.COVE_QA_INTERACTIVE_PREVIEW === "1" ? ["COVE_QA_PREVIEW_BRIDGE_SECRET"] : []),
 ]) {
   assert.ok(
     binds.some((b) => b.name === secret && b.type === "secret_text"),

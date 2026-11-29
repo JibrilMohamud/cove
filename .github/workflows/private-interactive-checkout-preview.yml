@@ -64,6 +64,8 @@ jobs:
           echo "Protected QA identities provided; no credential value printed."
       - run: node scripts/staging/check-commerce-private-qa-stage.mjs
       - run: node scripts/staging/check-commerce-qa-stage-write-gate.mjs
+      - name: Verify preview authentication and owner lease before remote deployment
+        run: node --test scripts/staging/commerce-preview-access.test.mjs scripts/staging/verify-detached-commerce-bridge.test.mjs
       - run: npm run build
       - run: node scripts/build-storefront-strangler.mjs
       - run: npm install --global @stripe/cli
