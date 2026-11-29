@@ -54,21 +54,46 @@ function prepareConfigs() {
     // Force IDENTICAL ingress-edge placement in BOTH cohorts, independent of
     // current Smart Placement experiments. Test placement separately later.
     let config = template.replace(/\[placement\]\s*mode\s*=\s*"smart"\s*/m, "");
-    config = config.replace(/^name = "cove-storefront-ssr-staging"$/m, `name = "${cohort.name}"\naccount_id = "${account}"\npreview_urls = false`);
-    config = config.replace(`database_id = "${"4bd657ac-8789-403e-a28c-93aba8d0a989"}"`, `database_id = "${databaseId}"`);
-    config = config.replace('database_name = "cove-production"', 'database_name = "cove-real-catalog-snapshot-20261125"');
-    config = config.replace('bucket_name = "cove-production-media"', `bucket_name = "${mediaBucket}"`);
-    config = config.replace('main = ".output/server/index.mjs"', 'main = ".output/server/paired-isolated-entry.mjs"');
-    assert.doesNotMatch(config, /4bd657ac-8789-403e-a28c-93aba8d0a989|cove-production-media|^\s*routes?\s*=/m);
-    assert.ok(config.includes(`database_id = "${databaseId}"`) && config.includes(`account_id = "${account}"`));
+    config = config.replace(
+      /^name = "cove-storefront-ssr-staging"$/m,
+      `name = "${cohort.name}"\naccount_id = "${account}"\npreview_urls = false`,
+    );
+    config = config.replace(
+      'database_id = "4bd657ac-8789-403e-a28c-93aba8d0a989"',
+      `database_id = "${databaseId}"`,
+    );
+    config = config.replace(
+      'database_name = "cove-production"',
+      'database_name = "cove-real-catalog-snapshot-20261125"',
+    );
+    config = config.replace(
+      'bucket_name = "cove-production-media"',
+      `bucket_name = "${mediaBucket}"`,
+    );
+    config = config.replace(
+      'main = ".output/server/index.mjs"',
+      'main = ".output/server/paired-isolated-entry.mjs"',
+    );
+    assert.doesNotMatch(
+      config,
+      /4bd657ac-8789-403e-a28c-93aba8d0a989|cove-production-media|^\s*routes?\s*=/m,
+    );
+    assert.ok(
+      config.includes(`database_id = "${databaseId}"`) &&
+        config.includes(`account_id = "${account}"`),
+    );
     // Both unmodified historical bundles get exactly the same reviewed read-only adapter.
     command(root, path.join(root, "node_modules/.bin/esbuild"), [
       path.resolve(root, "../harness/src/storefront-strangler/readonly-stage-d1.ts"),
-      "--bundle", "--format=esm", "--platform=neutral",
+      "--bundle",
+      "--format=esm",
+      "--platform=neutral",
       "--outfile=" + path.join(cohort.dir, ".output/server/paired-readonly.mjs"),
     ]);
-    fs.writeFileSync(path.join(cohort.dir, ".output/server/paired-isolated-entry.mjs"),
-      'import app from "./index.mjs";\nimport {readOnlyStageD1} from "./paired-readonly.mjs";\nexport default {fetch(request,env,ctx){if(env.COVE_SSR_STAGING!=="1")return new Response(null,{status:503});return app.fetch(request,{...env,DB:readOnlyStageD1(env.DB)},ctx)}};\n');
+    fs.writeFileSync(
+      path.join(cohort.dir, ".output/server/paired-isolated-entry.mjs"),
+      'import app from "./index.mjs";\nimport {readOnlyStageD1} from "./paired-readonly.mjs";\nexport default {fetch(request,env,ctx){if(env.COVE_SSR_STAGING!=="1")return new Response(null,{status:503});return app.fetch(request,{...env,DB:readOnlyStageD1(env.DB)},ctx)}};\n',
+    );
     // Cloudflare shares rate counters between scripts with the same namespace.
     // Each cohort has a different identifier, but the EXACT same limit/key
     // policy; neither cohort shares counters with the ordinary staging Worker.
@@ -203,8 +228,14 @@ async function main() {
   assert.equal(process.env.COVE_PAIR_RELEASE_FREEZE, "1");
   assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, account);
   assert.equal(process.env.COVE_REAL_CATALOG_SNAPSHOT_D1_ID, databaseId);
-  assert.equal(process.env.COVE_REAL_CATALOG_SNAPSHOT_D1_NAME, "cove-real-catalog-snapshot-20261125");
-  assert.ok(process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN && process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN !== process.env.CLOUDFLARE_API_TOKEN);
+  assert.equal(
+    process.env.COVE_REAL_CATALOG_SNAPSHOT_D1_NAME,
+    "cove-real-catalog-snapshot-20261125",
+  );
+  assert.ok(
+    process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN &&
+      process.env.COVE_CF_QA_DATA_PLANE_READ_TOKEN !== process.env.CLOUDFLARE_API_TOKEN,
+  );
   assert.match(process.env.CLOUDFLARE_API_TOKEN || "", /\S/);
   const revision = {
     baseline: command(cohorts.baseline.dir, "git", ["rev-parse", "HEAD"]),
@@ -216,7 +247,8 @@ async function main() {
   const manifest = {
     revision,
     placement: "same-ingress-edge",
-    config: "identical protected detached sanitized catalog snapshot and isolated R2; not live production",
+    config:
+      "identical protected detached sanitized catalog snapshot and isolated R2; not live production",
     orderedTrials: [],
     outcomes: [],
     d1Intervals: [],
