@@ -7,7 +7,11 @@ import {
   previewHost,
   upstreamHost,
 } from "../../src/cloudflare/commerce-preview-access.mjs";
-import { bridgeHeader, signBridgeRequest, verifyBridgeRequest } from "../../src/cloudflare/commerce-preview-bridge-auth.mjs";
+import {
+  bridgeHeader,
+  signBridgeRequest,
+  verifyBridgeRequest,
+} from "../../src/cloudflare/commerce-preview-bridge-auth.mjs";
 import gateway from "../../src/cloudflare/commerce-preview-gateway.mjs";
 import { commerceQaIngress } from "../../src/cloudflare/commerce-qa-ingress.mjs";
 test("interactive Access JWT is independently verified; expiry and audience fail closed", async () => {
