@@ -65,7 +65,10 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
   });
   const wrapper = `export * from ${JSON.stringify("./" + original.main_module)};\nexport {default} from ${JSON.stringify("./" + original.main_module)};\nexport {CoveStorefrontReadEntrypoint} from './${FIRST_PAINT_MODULE}';\n`;
   const transport = b.find((x) => x.name === "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT");
-  requireValue(!transport || transport.text === "fetch-v1", "first_paint_transport_drift");
+  requireValue(
+    !transport || ["fetch-v1", "fetch-v2"].includes(transport.text),
+    "first_paint_transport_drift",
+  );
   const result = {
     main_module: FIRST_PAINT_WRAPPER,
     modules: installed
@@ -74,16 +77,20 @@ export function prepareOwnerFirstPaintVersion(original, source, reviewedSha) {
         )
       : [...original.modules, code(FIRST_PAINT_MODULE, source), code(FIRST_PAINT_WRAPPER, wrapper)],
     bindings: [
-      ...(transport
+      ...(transport?.text === "fetch-v2"
         ? []
         : [
             {
               name: "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT",
               type: "plain_text",
-              text: "fetch-v1",
+              text: "fetch-v2",
             },
           ]),
-      ...b.map((x) => ({ name: x.name, type: "inherit", version_id: original.id })),
+      ...b
+        .filter(
+          (x) => x.name !== "COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT" || x.text === "fetch-v2",
+        )
+        .map((x) => ({ name: x.name, type: "inherit", version_id: original.id })),
       ...(installed
         ? []
         : [

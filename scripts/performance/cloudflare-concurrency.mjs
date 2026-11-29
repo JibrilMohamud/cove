@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { timedHttpsClient, ownerPhaseTiming } from "./timed-https-client.mjs";
 import {
   compactCanonicalPhaseTiming,
   PROTECTED_EDGE_CONTROLS,
@@ -14,8 +15,6 @@ import {
 } from "./strict-capacity-response-diagnostics.mjs";
 import fs from "node:fs";
 import { performance } from "node:perf_hooks";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { channel } from "node:diagnostics_channel";
 import {
   percentile,
   productionOrigin,
@@ -64,28 +63,7 @@ const thresholds = CANONICAL_STAGE_THRESHOLDS;
 // Measure this *per request* so an 800ms failure is never falsely attributed
 // to Worker compute or D1 query execution. Only numeric times are retained;
 // no URL, IP, headers, bearer tokens or request objects enter artifacts.
-const probeContext = new AsyncLocalStorage();
-const requestSpans = new WeakMap();
-channel("undici:request:create").subscribe(({ request }) => {
-  const span = probeContext.getStore();
-  if (span && request?.origin === origin && request?.path === "/" && request?.method === "GET") {
-    span.createdAt = performance.now();
-    requestSpans.set(request, span);
-  }
-});
-channel("undici:client:sendHeaders").subscribe(({ request }) => {
-  const span = requestSpans.get(request);
-  if (span) span.sentAt = performance.now();
-});
-channel("undici:request:headers").subscribe(({ request }) => {
-  const span = requestSpans.get(request);
-  if (span) span.headersAt = performance.now();
-});
-function elapsed(ended, started) {
-  return Number.isFinite(ended) && Number.isFinite(started)
-    ? Math.max(0, Math.round(ended - started))
-    : null;
-}
+const client = timedHttpsClient(origin);
 function workerDuration(headers) {
   const match = (headers.get("server-timing") || "").match(
     /(?:^|,)\s*cove_total;dur=(\d+(?:\.\d+)?)/,
@@ -109,19 +87,16 @@ async function fetchOne(concurrency) {
   let failurePhases = [];
   const span = {};
   try {
-    const response = await probeContext.run(span, () =>
-      fetch(origin + "/", {
-        method: "GET",
-        redirect: "manual",
-        headers: {
-          Authorization: "Bearer " + token,
-          Accept: "text/html",
-          "Accept-Language": languages[(sequence - 1) % languages.length],
-          "Cache-Control": "no-store",
-        },
-        signal: AbortSignal.timeout(15000),
-      }),
-    );
+    const result = await client.get("/", {
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: "text/html",
+        "Accept-Language": languages[(sequence - 1) % languages.length],
+        "Cache-Control": "no-store",
+      },
+    });
+    const { response, transport } = result;
+    Object.assign(span, transport);
     httpStatus = response.status;
     firstByteMs = Math.round(performance.now() - begin);
     cfRay = safeCloudflareRay(response.headers);
@@ -150,8 +125,8 @@ async function fetchOne(concurrency) {
     failureKind = "diagnostic-processing-unavailable";
     const timing = safeProbeTelemetry(response.headers, firstByteMs, totalMs);
     const workerMs = observedWorkerMs;
-    const clientQueueMs = elapsed(span.sentAt, span.createdAt);
-    const sentToHeadersMs = elapsed(span.headersAt, span.sentAt);
+    const clientQueueMs = span.clientQueueMs;
+    const sentToHeadersMs = span.sentToHeadersMs;
     const residualMs = workerMs === null ? null : Math.max(0, Math.round(firstByteMs - workerMs));
     const cfColo = cfRay?.split("-")[1] || "unknown";
     return {
@@ -168,6 +143,8 @@ async function fetchOne(concurrency) {
           ? compactCanonicalPhaseTiming(response.headers.get("server-timing"))
           : timing.timing,
       workerMs,
+      ...ownerPhaseTiming(response.headers),
+      transport: { ...transport },
       clientQueueMs,
       sentToHeadersMs,
       residualMs,
@@ -187,8 +164,8 @@ async function fetchOne(concurrency) {
       timing: null,
       failurePhases,
       workerMs: observedWorkerMs,
-      clientQueueMs: elapsed(span.sentAt, span.createdAt),
-      sentToHeadersMs: elapsed(span.headersAt, span.sentAt),
+      clientQueueMs: span.clientQueueMs ?? null,
+      sentToHeadersMs: span.sentToHeadersMs ?? null,
       residualMs:
         observedWorkerMs === null || firstByteMs === null
           ? null
@@ -252,7 +229,7 @@ const summaries = waves.map(({ concurrency, requests }) => {
       maxMs < thresholds.maxTtfbMs &&
       p95Ms !== null &&
       // Higher load may increase p95 but may never breach the hard 800ms gate.
-      p95Ms <= canonicalStageP95Limit(concurrency),
+      p95Ms < canonicalStageP95Limit(concurrency),
   };
 });
 // Run *after* licensed tests to avoid prewarming the truly cold SSR trials.
@@ -264,14 +241,10 @@ async function deniedControl(concurrency) {
   const begin = performance.now();
   const span = {};
   try {
-    const response = await probeContext.run(span, () =>
-      fetch(origin + "/", {
-        method: "GET",
-        redirect: "manual",
-        headers: { Accept: "text/html", "Cache-Control": "no-store" },
-        signal: AbortSignal.timeout(15000),
-      }),
-    );
+    const { response, transport } = await client.get("/", {
+      headers: { Accept: "text/html", "Cache-Control": "no-store" },
+    });
+    Object.assign(span, transport);
     const ttfbMs = Math.round(performance.now() - begin);
     await response.text();
     return {
@@ -279,8 +252,8 @@ async function deniedControl(concurrency) {
       ttfbMs,
       status: response.status,
       colo: (response.headers.get("cf-ray") || "").match(/-([A-Z]{3})$/)?.[1] || "unknown",
-      clientQueueMs: elapsed(span.sentAt, span.createdAt),
-      sentToHeadersMs: elapsed(span.headersAt, span.sentAt),
+      clientQueueMs: span.clientQueueMs ?? null,
+      sentToHeadersMs: span.sentToHeadersMs ?? null,
       denied:
         response.status === 401 && /no-store/.test(response.headers.get("cache-control") || ""),
     };
@@ -290,8 +263,8 @@ async function deniedControl(concurrency) {
       ttfbMs: Math.round(performance.now() - begin),
       status: 0,
       colo: "unknown",
-      clientQueueMs: elapsed(span.sentAt, span.createdAt),
-      sentToHeadersMs: elapsed(span.headersAt, span.sentAt),
+      clientQueueMs: span.clientQueueMs ?? null,
+      sentToHeadersMs: span.sentToHeadersMs ?? null,
       denied: false,
     };
   }
@@ -400,3 +373,5 @@ console.log(report);
 if (process.env.GITHUB_STEP_SUMMARY)
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
 if (!passed) process.exitCode = 1;
+
+client.close();

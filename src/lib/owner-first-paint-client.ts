@@ -39,27 +39,7 @@ export async function ownerFirstPaintResponse(
     // pending read or RPC capability is retained for a subsequent visitor.
     const body = await response.text();
     if (body.length > 1_060_000) throw Error("owner_first_paint_receipt_denied");
-    if (!response.ok) {
-      const failure = JSON.parse(body) as { schema?: unknown; failure?: unknown };
-      const allowed = new Set([
-        "rate-limited",
-        "limiter-unavailable",
-        "d1-resource-window",
-        "d1-queue-full",
-        "d1-queue-wait",
-        "service-overloaded",
-        "transient-service",
-        "database",
-        "unclassified",
-      ]);
-      if (
-        failure.schema !== "cove.owner-first-paint-error.v1" ||
-        typeof failure.failure !== "string" ||
-        !allowed.has(failure.failure)
-      )
-        throw Error("owner_first_paint_receipt_denied");
-      throw Error("owner_first_paint:" + failure.failure);
-    }
+    if (!response.ok) throwOwnerFailure(body);
     raw = JSON.parse(body);
   } else raw = await port.bootstrap(input);
   const reply = raw as {
@@ -93,4 +73,74 @@ export async function ownerFirstPaintResponse(
         `, cove_owner_primary;dur=0, cove_catalog_rpc;dur=${(performance.now() - started).toFixed(1)}`,
     },
   });
+}
+
+/** Stream the already rendered, validated owner response. A fresh nonce binds
+ * scope to this invocation; the owner caps and constructs the complete body
+ * before returning headers. No pending I/O or HTML is retained across calls. */
+export async function ownerFirstPaintHtmlResponse(request: Request, port: OwnerFirstPaintPort) {
+  if (typeof port.fetch !== "function") throw Error("owner_first_paint_fetch_not_enrolled");
+  const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("");
+  const country = request.headers.get("x-cove-client-country") || "";
+  const began = performance.now();
+  const response = await port.fetch(
+    new Request("https://owner.internal/first-paint/html", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        nonce,
+        country,
+        language: request.headers.get("accept-language") || "",
+        ip: request.headers.get("cf-connecting-ip") || "",
+      }),
+      signal: request.signal,
+    }),
+  );
+  const headersMs = performance.now() - began;
+  if (!response.ok) {
+    const body = await response.text();
+    if (body.length > 4096) throw Error("owner_first_paint_receipt_denied");
+    throwOwnerFailure(body);
+  }
+  const bytes = Number(response.headers.get("content-length"));
+  if (
+    response.status !== 200 ||
+    response.headers.get("x-cove-owner-schema") !== "cove.owner-first-paint-html.v1" ||
+    response.headers.get("x-cove-owner-nonce") !== nonce ||
+    response.headers.get("x-cove-owner-country") !== country ||
+    response.headers.get("x-cove-owner-primary") !== "4bd657ac-8789-403e-a28c-93aba8d0a989" ||
+    response.headers.get("content-type") !== "text/html; charset=utf-8" ||
+    response.headers.get("cache-control") !== "no-store" ||
+    !Number.isInteger(bytes) ||
+    bytes < 1 ||
+    bytes > 1_048_576
+  ) {
+    await response.body?.cancel();
+    throw Error("owner_first_paint_receipt_denied");
+  }
+  return { response, trace: nonce, headersMs };
+}
+
+function throwOwnerFailure(body: string): never {
+  const failure = JSON.parse(body) as { schema?: unknown; failure?: unknown };
+  const allowed = new Set([
+    "rate-limited",
+    "limiter-unavailable",
+    "d1-resource-window",
+    "d1-queue-full",
+    "d1-queue-wait",
+    "service-overloaded",
+    "transient-service",
+    "database",
+    "unclassified",
+  ]);
+  if (
+    failure.schema !== "cove.owner-first-paint-error.v1" ||
+    typeof failure.failure !== "string" ||
+    !allowed.has(failure.failure)
+  )
+    throw Error("owner_first_paint_receipt_denied");
+  throw Error("owner_first_paint:" + failure.failure);
 }

@@ -24,6 +24,13 @@ for (const file of [
     /^minify\s*=\s*false$/m,
     "Never double-minify the native SSR/D1 entry before compatibility validation",
   );
+const stagingConfig = fs.readFileSync("wrangler.frontend.staging.toml", "utf8");
+assert.match(
+  stagingConfig,
+  /^no_bundle\s*=\s*true$/m,
+  "Deploy the same ESM boundaries exercised by the native runtime proof",
+);
+assert.match(stagingConfig, /^find_additional_modules\s*=\s*true$/m);
 // Inspect the actual generated graph: a harmless global polyfill can merge
 // with a reader chunk and silently make it eager before cove_total begins.
 const graph = new Map();
@@ -76,7 +83,7 @@ const thinEntries = [...deployedGraph].filter((file) =>
 assert.equal(thinEntries.length, 1, "Must ship the framework-free first-paint adapter");
 const thin = closure(thinEntries[0]);
 const thinBytes = [...thin].reduce((sum, file) => sum + fs.statSync(file).size, 0);
-assert.ok(thinBytes < 256 * 1024, "Anonymous first paint must stay below 256 KiB uncompressed");
+assert.ok(thinBytes < 128 * 1024, "Anonymous first paint must stay below 128 KiB uncompressed");
 for (const file of thin)
   assert.doesNotMatch(
     path.basename(file),

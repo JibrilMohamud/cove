@@ -1,7 +1,7 @@
-import { ownerFirstPaintResponse, type OwnerFirstPaintClientEnv } from "./owner-first-paint-client";
-import { verifiedFirstPageShelf } from "../features/fore/bookstore-first-paint";
-import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
-import { renderStranglerStorefront } from "../storefront-strangler/render";
+import {
+  ownerFirstPaintHtmlResponse,
+  type OwnerFirstPaintClientEnv,
+} from "./owner-first-paint-client";
 import { sanitizedStorefrontBackendTiming } from "../features/fore/storefront-hedged-fetch";
 import { bootstrapFailureKind } from "../storefront-strangler/failure";
 import { renderErrorPage } from "./error-page";
@@ -54,42 +54,33 @@ export async function maybeNativeThinFirstPaint(
     });
     if (verdict?.success !== true) throw Error("owner_first_paint:rate-limited");
     phase = "owner";
-    const response = await ownerFirstPaintResponse(request, env.COVE_FIRST_PAINT_OWNER, "fetch");
-    const value = (await response.json()) as StorefrontBootstrap;
-    if (
-      !value?.context ||
-      !/^[A-Z]{3}$/.test(value.context.currency || "") ||
-      !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(value.context.locale || "") ||
-      !Array.isArray(value.context.availableMarkets) ||
-      !value.page ||
-      typeof value.page !== "object"
-    )
-      throw Error("thin_invalid_bootstrap");
-    verifiedFirstPageShelf(value, {
-      country,
-      currency: value.context.currency,
-      locale: value.context.locale,
-      query: new URLSearchParams({
-        search: "",
-        sort: "popular",
-        page: "1",
-        currency: value.context.currency,
-      }).toString(),
+    const { response, trace, headersMs } = await ownerFirstPaintHtmlResponse(
+      request,
+      env.COVE_FIRST_PAINT_OWNER,
+    );
+    console.info(
+      JSON.stringify({
+        event: "native_first_paint_headers",
+        trace,
+        serviceClockMs: headersMs,
+        totalClockMs: performance.now() - start,
+      }),
+    );
+    // The owner validates the current DTO and renders before its response.
+    // Forward that request-owned stream without a nested JSON round trip.
+    const headers = new Headers({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-cove-performance-trace": trace,
+      "server-timing": [
+        ...sanitizedStorefrontBackendTiming(response.headers.get("server-timing")),
+        `cove_service_headers;dur=${headersMs.toFixed(1)}`,
+        "cove_ssr_local_rights;dur=0",
+        "cove_native_thin;dur=0",
+        `cove_total;dur=${(performance.now() - start).toFixed(1)}`,
+      ].join(", "),
     });
-    phase = "render";
-    const html = renderStranglerStorefront(value, env.FORE_PUBLIC_URL || url.origin, true);
-    return new Response(html, {
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "server-timing": [
-          ...sanitizedStorefrontBackendTiming(response.headers.get("server-timing")),
-          "cove_ssr_local_rights;dur=0",
-          "cove_native_thin;dur=0",
-          `cove_total;dur=${(performance.now() - start).toFixed(1)}`,
-        ].join(", "),
-      },
-    });
+    return new Response(response.body, { headers });
   } catch (error) {
     const kind = bootstrapFailureKind(error);
     console.warn(JSON.stringify({ event: "native_first_paint_failed", phase, kind }));
