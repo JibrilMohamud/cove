@@ -8,22 +8,14 @@ assert.match(source,/timeout-minutes: 120/);
 assert.match(source,/environment: cove-production-release-audit/);
 assert.match(source,/github\.ref == 'refs\/heads\/main'/);
 assert.match(source,/inputs\.reviewed_main_sha == github\.sha/);
-// These are the exact protected source families that previously merged
-// without triggering hosted evidence. No test-only or PR event may dispatch
-// the manually protected child workflows.
-for(const file of [
-  "scripts/staging/prove-private-paid-owner.mjs",
-  "scripts/staging/verify-literary-postpublication-readonly.mjs",
-  "scripts/staging/check-strangler-data-plane-preflight.mjs",
-  "scripts/staging/check-protected-canonical-real-d1-differential.mjs",
-  "scripts/staging/rights-differential-coverage.mjs"
-])assert.ok(source.includes('      - "'+file+'"'),
-  "A production certification-sensitive source file is missing from main batch dispatch");
-// A verifier-only edit has its own protected metadata-only push workflow;
-// preserve completed hosted proofs whose runtime/source did not change.
+// Historical diagnostics remain manually available, but must not repeat the
+// obsolete eleven-child experiment after ordinary runtime merges. The new
+// final release campaign owns the ordered commercial readiness decision.
+assert.doesNotMatch(source,/^  push:/m);
+assert.doesNotMatch(source,/github\.event_name == 'push'/);
+assert.match(source,/github\.event_name == 'workflow_dispatch'/);
+assert.ok(source.includes('test "$GITHUB_EVENT_NAME" = "workflow_dispatch"'));
 const userFlow=readFileSync(".github/workflows/cove-protected-user-token-readonly.yml","utf8");
-const bulkPush=source.slice(source.indexOf("  push:"),source.indexOf("  workflow_dispatch:"));
-assert.ok(!bulkPush.includes('      - "scripts/release/certify-exclusive-primary-d1.mjs"'));
 assert.match(userFlow,/push:\s+branches: \[main\]/);
 assert.ok(userFlow.includes('      - "scripts/release/certify-exclusive-primary-d1.mjs"'));
 assert.match(userFlow,/environment: cove-production-release-audit/);
