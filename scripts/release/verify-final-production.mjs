@@ -37,9 +37,10 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
 export async function verifyFinalProduction(env = process.env, send = fetch) {
   const token = env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
   assert.ok(token?.length >= 20, "Missing read-only Worker metadata credential");
+  const contentToken = env.COVE_CF_WORKERS_CONTENT_READ_TOKEN || token;
   const get = async (path) => {
     const r = await send("https://api.cloudflare.com/client/v4" + path, {
-      headers: { authorization: "Bearer " + token },
+      headers: { authorization: "Bearer " + (path.includes("/versions/") ? contentToken : token) },
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
