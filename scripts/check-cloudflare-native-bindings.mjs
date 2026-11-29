@@ -14,7 +14,9 @@ try {
     outfile: path.join(root, "bindings.mjs"),
     logLevel: "silent",
   });
-  const { resolveNativeWorkerBindings } = await import(path.join(root, "bindings.mjs"));
+  const { resolveNativeWorkerBindings, readonlyPresentationScope } = await import(
+    path.join(root, "bindings.mjs"),
+  );
   const d1 = { prepare: () => ({}) };
   const worker = { DB: d1, BUCKET: { name: "r2" }, COVE_SSR_STAGING_GATE_KEY: "native-only" };
   const plain = new Request("https://cove.example/", {
@@ -137,6 +139,36 @@ try {
     },
   }));
   await assert.rejects(missingNoStore.DB.prepare("SELECT 2").first(), /Canonical read unavailable/);
+  const nativeStage = new Request(
+    "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev/",
+  );
+  let liveReads = 0;
+  const stageRpc = {
+    COVE_SSR_STAGING: "1",
+    COVE_CANONICAL_READONLY_RPC: "1",
+    COVE_CANONICAL_READONLY: {
+      async query() {
+        liveReads++;
+        return [{ success: true, results: [{ value: liveReads }], meta: {} }];
+      },
+    },
+  };
+  const a = await resolveNativeWorkerBindings(nativeStage, stageRpc);
+  const b = await resolveNativeWorkerBindings(nativeStage, stageRpc);
+  assert.notEqual(a.DB, b.DB, "Never share request-owned read facades");
+  assert.equal(readonlyPresentationScope(a.DB), readonlyPresentationScope(b.DB));
+  assert.equal(await a.DB.prepare("SELECT 1").first("value"), 1);
+  assert.equal(await b.DB.prepare("SELECT 1").first("value"), 2);
+  await assert.rejects(() => b.DB.prepare("DELETE FROM products").run(), /read-only/);
+  const other = await resolveNativeWorkerBindings(plain, stageRpc);
+  assert.equal(readonlyPresentationScope(other.DB), other.DB);
+  assert.notEqual(readonlyPresentationScope(other.DB), readonlyPresentationScope(a.DB));
+  const nonStage = await resolveNativeWorkerBindings(nativeStage, {
+    ...stageRpc,
+    COVE_SSR_STAGING: "0",
+  });
+  assert.equal(readonlyPresentationScope(nonStage.DB), nonStage.DB);
+  assert.equal(readonlyPresentationScope(fetched.DB), fetched.DB);
   console.log("Cloudflare-native D1 binding handoff and legal country isolation: PASS");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

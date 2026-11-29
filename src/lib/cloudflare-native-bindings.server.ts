@@ -5,6 +5,15 @@ import {
 } from "./canonical-readonly-d1.server";
 import { trustedWorkerCountry } from "./cloudflare-country.server";
 
+// A stable isolate-local identity, never a binding, promise, statement or query.
+// Only the exact live-read native SSR staging Worker may reuse completed
+// public display/market data across its request-local read facades.
+const nativeStagePresentationScope = Object.freeze({});
+const presentationScopes = new WeakMap<object, object>();
+export function readonlyPresentationScope(db: object): object {
+  return presentationScopes.get(db) ?? db;
+}
+
 /**
  * Nitro's Cloudflare preset can pass a Node-compatible process.env object
  * into the application SSR entry instead of the native Worker binding object.
@@ -42,7 +51,14 @@ export async function resolveNativeWorkerBindings(
     }
     if (typeof service?.query !== "function")
       throw new Error("Invalid canonical read-only bindings");
-    return { ...worker, DB: canonicalReadonlyD1(service) };
+    const db = canonicalReadonlyD1(service);
+    if (
+      worker.COVE_SSR_STAGING === "1" &&
+      new URL(request.url).origin ===
+        "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev"
+    )
+      presentationScopes.set(db, nativeStagePresentationScope);
+    return { ...worker, DB: db };
   }
   if (
     (current.COVE_CANONICAL_READONLY_RPC === "1" ||

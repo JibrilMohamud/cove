@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import staticCoverPaths from "../../storefront-strangler/static-cover-paths.json";
 import { requestCove, type RequestOptions } from "./api-transport";
 export type CatalogBook = {
   /** Canonical Cove public product identifier. Source-system identifiers live in sourceExternalId. */
@@ -223,9 +224,21 @@ const localCovers = new Set([
 ]);
 export const coverOf = (b: CatalogBook) => {
   const sourceRef = String(b.sourceExternalId ?? b.id);
-  return localCovers.has(sourceRef)
-    ? "/covers/" + sourceRef + ".jpg"
-    : b.formats?.["image/jpeg"] || b.formats?.["image/png"] || "";
+  // Only the matching canonical Gutenberg edition can use a bundled cover.
+  // External source IDs alone are not globally unique across aggregators.
+  const canonical = !b.uploaded && b.editionId === "ed_gutenberg_" + sourceRef;
+  const bundled = canonical
+    ? (staticCoverPaths as Record<string, string>)[sourceRef] ||
+      (localCovers.has(sourceRef) ? "/covers/" + sourceRef + ".jpg" : "")
+    : "";
+  const legacy = !b.editionId && !b.uploaded && !b.sourceName && localCovers.has(sourceRef);
+  return (
+    bundled ||
+    (legacy ? "/covers/" + sourceRef + ".jpg" : "") ||
+    b.formats?.["image/jpeg"] ||
+    b.formats?.["image/png"] ||
+    ""
+  );
 };
 export const bookPath = (id: string | number) => {
   const ref = String(id);

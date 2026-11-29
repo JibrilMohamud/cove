@@ -95,6 +95,7 @@ try {
       let failedStylesheetRequests = 0;
       let imageFailures = 0,
         imageHttpFailures = 0;
+      const imageFailureKinds = {};
       const scripts = {
         ok: 0,
         redirects: 0,
@@ -111,7 +112,26 @@ try {
       });
       page.on("requestfailed", (request) => {
         if (request.resourceType() === "script") failedScriptRequests++;
-        if (request.resourceType() === "image") imageFailures++;
+        if (request.resourceType() === "image") {
+          imageFailures++;
+          // Bounded categories only; never retain URL, bearer, or raw browser error.
+          const raw = request.failure()?.errorText || "";
+          const kind = [
+            "net::ERR_ABORTED",
+            "net::ERR_BLOCKED_BY_CLIENT",
+            "net::ERR_BLOCKED_BY_RESPONSE",
+            "net::ERR_CONNECTION_RESET",
+            "net::ERR_CONNECTION_CLOSED",
+            "net::ERR_CONNECTION_REFUSED",
+            "net::ERR_NAME_NOT_RESOLVED",
+            "net::ERR_TIMED_OUT",
+            "net::ERR_CERT_AUTHORITY_INVALID",
+            "net::ERR_FAILED",
+          ].includes(raw) ? raw : "other";
+          const scope = new URL(request.url()).origin === origin ? "same-origin" : "external";
+          const bucket = scope + ":" + kind;
+          imageFailureKinds[bucket] = (imageFailureKinds[bucket] || 0) + 1;
+        }
         if (request.resourceType() === "stylesheet") failedStylesheetRequests++;
       });
       page.on("response", (response) => {
@@ -218,6 +238,7 @@ try {
         failedStylesheetRequests,
         imageFailures,
         imageHttpFailures,
+        imageFailureKinds,
         scripts,
         interceptionErrors,
         ...responseTelemetry,

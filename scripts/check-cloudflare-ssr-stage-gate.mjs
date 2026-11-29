@@ -96,6 +96,16 @@ try {
   assert.match(sealed.headers.get("x-robots-tag"), /noindex/);
   assert.equal(isStagingStaticAsset("/assets/main.js"), true);
   assert.equal(isStagingStaticAsset("/_build/client.js"), true);
+  assert.equal(isStagingStaticAsset("/covers/1000.png"), true);
+  assert.equal(isStagingStaticAsset("/covers/1.jpg"), true);
+  assert.equal(isStagingStaticAsset("/covers/1.epub"), false);
+  assert.equal(isStagingStaticAsset("/covers/private/1.jpg"), false);
+  for (const cover of ["/covers/1000.png", "/covers/1.jpg"]) {
+    const req = new Request("https://cove.test" + cover);
+    assert.equal((await rejectUnauthenticatedStagingRequest(req, env)).status, 401);
+    const admitted = new Request(req, { headers: { Authorization: "Bearer " + token } });
+    assert.equal(await rejectUnauthenticatedStagingRequest(admitted, env), null);
+  }
   assert.equal(isStagingStaticAsset("/api/fore/catalog"), false);
   assert.equal(isStagingStaticAsset("/"), false);
   const countrySource = fs.readFileSync("src/lib/cloudflare-country.server.ts", "utf8");
