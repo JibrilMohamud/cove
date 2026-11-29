@@ -67,7 +67,10 @@ export default {
       );
       const result = await fetch(proxied);
       if (!result.headers.has("x-cove-qa-ingress-instance"))
-        return previewResponse("Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.", 503);
+        return previewResponse(
+          "Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.",
+          503,
+        );
       const output = new Headers(result.headers);
       const location = output.get("location");
       if (location) {
@@ -90,7 +93,10 @@ export default {
         headers: output,
       });
     } catch {
-      return previewResponse("Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.", 503);
+      return previewResponse(
+        "Sign-in verified. The private checkout session is not active. Start the interactive QA workflow.",
+        503,
+      );
     }
   },
 };
