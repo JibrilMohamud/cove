@@ -1,5 +1,9 @@
 import type { OwnerFirstPaintInput } from "../storefront-strangler/owner-first-paint";
 export type OwnerFirstPaintPort = { bootstrap(input: OwnerFirstPaintInput): Promise<unknown> };
+export type OwnerFirstPaintClientEnv = {
+  COVE_OWNER_FIRST_PAINT_RPC?: string;
+  COVE_FIRST_PAINT_OWNER?: OwnerFirstPaintPort;
+};
 export async function ownerFirstPaintResponse(request: Request, port: OwnerFirstPaintPort) {
   const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
     .map((x) => x.toString(16).padStart(2, "0"))

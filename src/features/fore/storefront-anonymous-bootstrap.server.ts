@@ -11,7 +11,7 @@ import { withRequestFirstPaintReadBatch } from "./storefront-request-read-batch"
 import type { CoveEnv } from "./api.server";
 import { readonlyPresentationScope } from "../../lib/cloudflare-native-bindings.server";
 import type { FirstPaintD1QueryMetrics } from "./catalog-model.server";
-import { ownerFirstPaintResponse } from "../../lib/owner-first-paint-client";
+import { ownerFirstPaintResponse, type OwnerFirstPaintClientEnv } from "../../lib/owner-first-paint-client";
 
 /**
  * Cloudflare Worker-only, read-only bootstrap for a *provably anonymous*
@@ -58,7 +58,7 @@ export function canUseLeanAnonymousBootstrap(
  */
 export async function serveLeanAnonymousBootstrap(
   request: Request,
-  env: CoveEnv,
+  env: CoveEnv & OwnerFirstPaintClientEnv,
   preparedShelf?: (territory: string) => ReturnType<typeof firstPaintStorefrontShelf>,
   onFailure?: (phase: "limit" | "context" | "catalog" | "page", error: unknown) => void,
 ): Promise<Response> {

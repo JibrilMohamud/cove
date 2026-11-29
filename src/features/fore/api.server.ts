@@ -525,8 +525,6 @@ export type CoveEnv = {
     limit(input: { key: string }): Promise<{ success: boolean }>;
   };
   COVE_SSR_STAGING?: string;
-  COVE_OWNER_FIRST_PAINT_RPC?: string;
-  COVE_FIRST_PAINT_OWNER?: import("../../lib/owner-first-paint-client").OwnerFirstPaintPort;
   // Isolated QA ONLY: never deploy a positive/negative canonical writer
   // service binding or enable a production rights-owner cutover by default.
   COVE_CANONICAL_LEGAL_WRITE_LOCK?: string;
