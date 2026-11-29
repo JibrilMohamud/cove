@@ -218,7 +218,11 @@ test("production probe interleaves locales without losing or repeating samples",
 
 test("native architecture proof uses the full wire header and requires all three markers", () => {
   const timing = Array(32).fill("cove_backend_context;dur=12.5").join(", ");
-  const markers = ["cove_native_thin;dur=0", "cove_native_ingress;dur=0", "cove_owner_split_ui;dur=0"];
+  const markers = [
+    "cove_native_thin;dur=0",
+    "cove_native_ingress;dur=0",
+    "cove_owner_split_ui;dur=0",
+  ];
   const headers = new Headers({ "server-timing": [timing, ...markers].join(", ") });
   assert.equal(nativeFirstPaintProof(headers), true);
   assert.equal(safeProbeTelemetry(headers, 0, 0).timing.includes(markers[2]), false);

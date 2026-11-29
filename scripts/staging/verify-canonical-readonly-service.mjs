@@ -84,7 +84,11 @@ async function verifyFirstPaintOwner() {
       hash("read.mjs") +
       " ui=" +
       hash("__cove_first_paint_ui_catalog.mjs");
-    assert.equal(version.annotations?.["workers/message"], expected, "Exact split owner build required");
+    assert.equal(
+      version.annotations?.["workers/message"],
+      expected,
+      "Exact split owner build required",
+    );
     console.log("PASS: active owner matches both reviewed immutable first-paint module digests");
   }
   const primary = owner[0].bindings.filter(
