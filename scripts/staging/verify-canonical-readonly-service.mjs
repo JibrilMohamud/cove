@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readActiveWorkerVersions } from "../read-active-worker-versions.mjs";
 const account = "d26430caa63ec55f6612e32f36aca5e9";
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -69,6 +71,22 @@ async function verifyFirstPaintOwner() {
     ),
     "Private fetch owner must be independently deployed before staging",
   );
+  if (process.argv.includes("--require-split-owner")) {
+    const version = await get(
+      "workers/scripts/cove-legal-authority-production/versions/" + owner[0].versionId,
+    );
+    const hash = (name) =>
+      createHash("sha256")
+        .update(readFileSync(".output/owner-first-paint/" + name))
+        .digest("hex");
+    const expected =
+      "cove-first-paint-split-ui-v1 read=" +
+      hash("read.mjs") +
+      " ui=" +
+      hash("__cove_first_paint_ui_catalog.mjs");
+    assert.equal(version.annotations?.["workers/message"], expected, "Exact split owner build required");
+    console.log("PASS: active owner matches both reviewed immutable first-paint module digests");
+  }
   const primary = owner[0].bindings.filter(
     (b) => b.type === "d1" && (b.id || b.database_id) === "4bd657ac-8789-403e-a28c-93aba8d0a989",
   );

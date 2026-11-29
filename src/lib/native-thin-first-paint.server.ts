@@ -77,6 +77,9 @@ export async function maybeNativeThinFirstPaint(
         `cove_service_headers;dur=${headersMs.toFixed(1)}`,
         "cove_ssr_local_rights;dur=0",
         "cove_native_thin;dur=0",
+        ...(response.headers.get("x-cove-owner-read-mode") === "split-ui-v1"
+          ? ["cove_owner_split_ui;dur=0"]
+          : []),
         `cove_total;dur=${(performance.now() - start).toFixed(1)}`,
       ].join(", "),
     });

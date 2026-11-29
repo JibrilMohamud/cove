@@ -7,6 +7,7 @@ import {
   percentile,
   productionOrigin,
   safeProbeTelemetry,
+  nativeFirstPaintProof,
 } from "../check-production-storefront-performance.mjs";
 
 // Runs AFTER every cold HTTP trial. Browser asset requests must never warm
@@ -172,6 +173,9 @@ try {
             0,
             0,
           );
+          responseTelemetry.nativeFirstPaintProof = nativeFirstPaintProof({
+            get: (name) => headerValues[name.toLowerCase()] ?? null,
+          });
           delete responseTelemetry.ttfbMs;
           delete responseTelemetry.totalMs;
         } catch {
@@ -267,7 +271,7 @@ const profiles = ["desktop", "mobile-4g"].map((profile) => {
     (r) =>
       !r.failure &&
       (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT !== "1" ||
-        /cove_native_thin;dur=0(?:,|$)/.test(r.timing || "")) &&
+        r.nativeFirstPaintProof === true) &&
       !r.pageErrors &&
       !r.interceptionErrors &&
       !r.failedScriptRequests &&

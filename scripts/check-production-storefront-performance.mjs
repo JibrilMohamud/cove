@@ -84,6 +84,16 @@ export function estimatedOutsideAppTtfbMs(headers, ttfbMs) {
   return Math.round(ttfbMs - appMs);
 }
 
+/** Inspect complete wire headers, not the capped display-only timing string. */
+export function nativeFirstPaintProof(headers) {
+  const parts = new Set((headers.get("server-timing") || "").split(",").map((x) => x.trim()));
+  return (
+    parts.has("cove_native_thin;dur=0") &&
+    parts.has("cove_native_ingress;dur=0") &&
+    parts.has("cove_owner_split_ui;dur=0")
+  );
+}
+
 /** Only allow numeric server timing and known CDN cache labels into diagnostics. */
 export function safeProbeTelemetry(headers, ttfbMs, totalMs) {
   const counters = {};

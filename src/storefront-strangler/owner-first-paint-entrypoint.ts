@@ -32,6 +32,7 @@ export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPai
       const response = html
         ? ownerFirstPaintHtml(reply, entered)
         : Response.json(reply, { headers: { "cache-control": "no-store" } });
+      if (html) response.headers.set("x-cove-owner-read-mode", "split-ui-v1");
       console.info(
         JSON.stringify({
           event: "owner_first_paint_complete",
