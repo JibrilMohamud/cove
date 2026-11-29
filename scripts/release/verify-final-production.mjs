@@ -34,6 +34,40 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
   return { passed: problems.length === 0, problems, readiness: value };
 }
 
+// A normal running cron can briefly be the newest durable receipt. Wait for
+// its existing completion instead of turning that timing race into a failed
+// campaign. Real failures, missing evidence and persistent pending work deny.
+export async function readOwnerReadiness(
+  url,
+  send = fetch,
+  pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
+  let value;
+  for (let attempt = 0; attempt <= 30; attempt++) {
+    const r = await send(url, { redirect: "error", signal: AbortSignal.timeout(60000) });
+    assert.equal(r.status, 200, "Production owner readiness unavailable");
+    value = await r.json();
+    const work = value?.scheduledWork,
+      minute = Math.floor(Date.now() / 60000);
+    const inFlight =
+      work?.healthy === false &&
+      work?.recentFailures === 0 &&
+      Array.isArray(work.latest) &&
+      work.latest.length === CRONS.length &&
+      work.latest.every((x) => ["complete", "pending"].includes(x.state)) &&
+      work.latest.some(
+        (x) =>
+          x.state === "pending" &&
+          Number.isSafeInteger(x.slot) &&
+          x.slot <= minute &&
+          minute - x.slot <= 5,
+      );
+    if (!inFlight || attempt === 30) return value;
+    await pause(2000);
+  }
+  return value;
+}
+
 export async function verifyFinalProduction(env = process.env, send = fetch) {
   const token = env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
   assert.ok(token?.length >= 20, "Missing read-only Worker metadata credential");
@@ -148,14 +182,10 @@ export async function verifyFinalProduction(env = process.env, send = fetch) {
     ),
     "Unreviewed production readiness URL",
   );
-  const r = await send(manifest.readinessUrl, {
-    redirect: "error",
-    signal: AbortSignal.timeout(60000),
-  });
-  assert.equal(r.status, 200, "Production owner readiness unavailable");
+  const readiness = await readOwnerReadiness(manifest.readinessUrl, send);
   return {
     deploymentVerified: true,
     manifest,
-    assessment: assessProductionReadiness(await r.json(), manifest.minimumCatalogProducts),
+    assessment: assessProductionReadiness(readiness, manifest.minimumCatalogProducts),
   };
 }
