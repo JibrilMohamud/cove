@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   authorizedPreview,
+  forwardedAssertion,
   previewHost,
   upstreamHost,
 } from "../../src/cloudflare/commerce-preview-access.mjs";
@@ -52,6 +53,8 @@ test("interactive Access JWT is independently verified; expiry and audience fail
       return Response.json({ keys: [publicKey] });
     proxied++;
     assert.equal(url.hostname, upstreamHost);
+    assert.ok(input.headers.get(forwardedAssertion));
+    assert.equal(input.headers.has("cf-access-jwt-assertion"), false);
     return new Response("ok", {
       headers: {
         "x-cove-qa-ingress-instance": "a".repeat(32),
@@ -81,11 +84,18 @@ test("interactive Access JWT is independently verified; expiry and audience fail
     const result = await gateway.fetch(request(good));
     assert.equal(result.status, 200);
     assert.equal(proxied, 1);
+    const cookieRequest = new Request("https://" + previewHost + "/", {
+      headers: { cookie: "CF_Authorization=" + good },
+    });
+    assert.equal(await authorizedPreview(cookieRequest), true);
+    assert.equal((await gateway.fetch(cookieRequest)).status, 200);
+    assert.equal(proxied, 2);
     assert.doesNotMatch(result.headers.get("set-cookie"), /domain=/i);
     const app = {
       async fetch(req) {
         assert.equal(req.headers.get("authorization"), "Bearer " + "b".repeat(64));
         assert.equal(req.headers.has("cf-access-jwt-assertion"), false);
+        assert.equal(req.headers.has(forwardedAssertion), false);
         return new Response("ok");
       },
     };
@@ -98,6 +108,18 @@ test("interactive Access JWT is independently verified; expiry and audience fail
       COVE_SSR_STAGING_GATE_KEY: "b".repeat(64),
     };
     assert.equal((await ingress.fetch(request(good, upstreamHost), env)).status, 401);
+    const forwarded = new Request("https://" + upstreamHost + "/", {
+      headers: { [forwardedAssertion]: good },
+    });
+    assert.equal(
+      (
+        await ingress.fetch(forwarded, {
+          ...env,
+          COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT: String(Date.now() + 60000),
+        })
+      ).status,
+      200,
+    );
     assert.equal(
       (
         await ingress.fetch(request(good, upstreamHost), {
