@@ -59,7 +59,7 @@ export async function provisionDetachedOwner(wrangler) {
   const instance = randomBytes(16).toString("hex");
   console.log("::add-mask::" + secret);
   console.log("::add-mask::" + gate);
-  const expires = String(Date.now() + 14 * 60_000);
+  const expires = String(Date.now() + (process.env.COVE_QA_INTERACTIVE_PREVIEW === "1" ? 30 : 14) * 60_000);
   const config = JSON.parse(fs.readFileSync("wrangler.legal-paid-authority.example.jsonc", "utf8"));
   config.name = owner;
   config.account_id = account;
@@ -108,6 +108,7 @@ export async function provisionDetachedOwner(wrangler) {
   await remove(bridge);
   return {
     secret,
+    expires,
     browserConfig(src) {
       assert.ok(src.includes('database_id = "' + primary + '"'));
       assert.ok(src.includes('account_id = "' + account + '"'));
