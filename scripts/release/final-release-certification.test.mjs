@@ -137,3 +137,38 @@ test("LIVE inspection never creates transactions and cannot turn TEST or zero-or
     false,
   );
 });
+
+test("recent or missing production schedule evidence cannot certify reliability", () => {
+  const value = {
+    schema: "cove.production-release-readiness.v1",
+    observedAtMs: Date.now(),
+    ownerEnabled: true,
+    physicalOwnerEnrolled: true,
+    classifiedProducts: 82247,
+    independentlyAuthorizedScopes: 1,
+    positiveAuthorityReady: true,
+    commerce: { enabled: true, liveConfigured: true, liveWitness: { verified: true } },
+  };
+  for (const scheduledWork of [
+    undefined,
+    { healthy: false },
+    { healthy: false, recentFailures: 1 },
+  ]) {
+    const r = assessProductionReadiness({ ...value, scheduledWork });
+    assert.equal(r.passed, false);
+    assert.ok(r.problems.includes("production_scheduled_reliability_unverified"));
+  }
+  assert.equal(
+    assessProductionReadiness({ ...value, scheduledWork: { healthy: true } }).passed,
+    true,
+  );
+});
+
+test("complete real-catalog search/browser acceptance is required and deferred to performance phase", () => {
+  const catalog = FINAL_CHILDREN.find(
+    (x) => x.name === "fast-storefront-real-catalog-acceptance.yml",
+  );
+  assert.deepEqual(catalog.jobs, ["protected-real-catalog-acceptance"]);
+  assert.equal(catalog.inputs.confirm_real_catalog_readonly, "true");
+  assert.equal(catalog.phase, "final-performance");
+});

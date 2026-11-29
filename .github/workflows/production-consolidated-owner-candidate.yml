@@ -2,6 +2,7 @@ name: Production consolidated owner candidate
 on:
   pull_request:
     paths:
+      - "scripts/release/update-quarantined-owner*"
       - "src/storefront-strangler/production-consolidated-*.worker.ts"
       - "src/storefront-strangler/production-quarantine-owner.ts"
       - "src/storefront-strangler/current-legal-owner*.ts"
@@ -50,7 +51,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/release/production-consolidation.test.mjs scripts/release/archive-production-biosync-bridge.test.mjs
-      - run: node --test scripts/release/production-owner-cutover.test.mjs
+      - run: node --test scripts/release/production-owner-cutover.test.mjs scripts/release/update-quarantined-owner.test.mjs
       - run: python3 -m unittest scripts.audio_pipeline.test_biosync_production_owner_transport
       - run: python3 -m py_compile scripts/audio_pipeline/biosync_canary.py scripts/audio_pipeline/biosync_production_owner_transport.py
       - run: node --test scripts/release/activate-production-literary-budget-owner.test.mjs

@@ -50,7 +50,7 @@ function inspect(source) {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  assert.equal(calls.length, 31, "Worker logger inventory must be explicitly re-reviewed");
+  assert.equal(calls.length, 32, "Worker logger inventory must be explicitly re-reviewed");
   return true;
 }
 // The scheduled Vercel audio trigger writes a status-only diagnostic to D1.
@@ -124,6 +124,10 @@ assert.doesNotMatch(
   "Production Worker log collection cannot be enabled before full imported-module and invocation-log privacy review",
 );
 for (const [existing, unsafe] of [
+  [
+    'console.info("Catalog positive ingestion held by the canonical quarantine")',
+    'console.info("Catalog positive ingestion held by the canonical quarantine", hold)',
+  ],
   [
     'console.warn("Catalog search sync failed")',
     'console.warn("Catalog search sync failed", error)',

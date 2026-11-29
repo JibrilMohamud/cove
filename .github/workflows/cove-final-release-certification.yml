@@ -50,6 +50,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REVIEWED_SHA: ${{ inputs.reviewed_main_sha || github.sha }}
       COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
+      COVE_CF_WORKERS_CONTENT_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_CONTENT_READ_TOKEN }}
       COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
     steps:
       - uses: actions/checkout@v6

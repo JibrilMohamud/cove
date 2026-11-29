@@ -22,6 +22,8 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
     problems.push("catalog_classification_incomplete");
   if (value?.positiveAuthorityReady !== true || !(value?.independentlyAuthorizedScopes > 0))
     problems.push("no_current_independent_positive_legal_authority");
+  if (value?.scheduledWork?.healthy !== true)
+    problems.push("production_scheduled_reliability_unverified");
   if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");
   if (value?.commerce?.liveConfigured !== true)
     problems.push("stripe_live_configuration_incomplete");
@@ -35,13 +37,14 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
 export async function verifyFinalProduction(env = process.env, send = fetch) {
   const token = env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
   assert.ok(token?.length >= 20, "Missing read-only Worker metadata credential");
+  const contentToken = env.COVE_CF_WORKERS_CONTENT_READ_TOKEN || token;
   const get = async (path) => {
     const r = await send("https://api.cloudflare.com/client/v4" + path, {
-      headers: { authorization: "Bearer " + token },
+      headers: { authorization: "Bearer " + (path.includes("/versions/") ? contentToken : token) },
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    if (!r.ok) throw Error("Production metadata GET HTTP " + r.status);
+    if (!r.ok) throw Error("Production metadata GET " + path + " HTTP " + r.status);
     const x = await r.json();
     assert.equal(x.success, true);
     return x.result;
@@ -115,6 +118,18 @@ export async function verifyFinalProduction(env = process.env, send = fetch) {
     manifest.rollback?.providerVerified === true,
     "Protected production rollback not verified",
   );
+  const rollback = await Promise.all([
+    get(root + manifest.owner.script + "/versions/" + manifest.rollback.ownerVersion),
+    get(root + manifest.gateway.script + "/versions/" + manifest.rollback.gatewayVersion),
+  ]);
+  const bindings = (value) => ({ ...value, bindings: value.resources?.bindings || value.bindings });
+  assertSafePair(bindings(rollback[0]), bindings(rollback[1]));
+  for (const value of [observed.owner, bindings(rollback[0])])
+    assert.equal(
+      value.bindings.find((x) => x.name === "LEGAL_AUTHORITY")?.namespace_id,
+      manifest.legalNamespace,
+      "Legal object namespace drift",
+    );
   // Metadata endpoints report exact immutable serving versions, never merely
   // the newest uploaded settings. Recheck allocation after all reads.
   for (const role of ["owner", "gateway", "readOnly"]) {
