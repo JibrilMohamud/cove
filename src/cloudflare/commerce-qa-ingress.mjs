@@ -1,11 +1,7 @@
 // Ephemeral detached commerce QA only. The application retains its existing
 // bearer, account, HMAC and legal-owner checks. This marker identifies which
 // deployed wrapper answered; it never authorizes a request or contains a key.
-import {
-  verifiedPreviewToken,
-  forwardedAssertion,
-  previewResponse,
-} from "./commerce-preview-access.mjs";
+import { verifiedPreviewToken, forwardedAssertion, previewResponse } from "./commerce-preview-access.mjs";
 const hostname = "cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev";
 export function commerceQaIngress(app, instance) {
   if (!/^[a-f0-9]{32}$/.test(instance || "")) throw Error("Invalid QA ingress instance");
@@ -21,7 +17,10 @@ export function commerceQaIngress(app, instance) {
         return new Response(null, { status: 503 });
       // A human preview is enabled only by the protected workflow and expires
       // independently of deployment cleanup. The normal CI bearer is unchanged.
-      if (request.headers.has(forwardedAssertion) || request.headers.has("cf-access-jwt-assertion")) {
+      if (
+        request.headers.has(forwardedAssertion) ||
+        request.headers.has("cf-access-jwt-assertion")
+      ) {
         const expires = Number(env.COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT || 0);
         if (
           !Number.isFinite(expires) ||
