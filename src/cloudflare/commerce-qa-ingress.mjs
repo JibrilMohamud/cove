@@ -19,10 +19,13 @@ export function commerceQaIngress(app, instance) {
       // independently of deployment cleanup. The normal CI bearer is unchanged.
       if (request.headers.has("cf-access-jwt-assertion")) {
         const expires = Number(env.COVE_QA_INTERACTIVE_PREVIEW_EXPIRES_AT || 0);
-        if (!Number.isFinite(expires) || expires <= Date.now() ||
-            expires > Date.now() + 30 * 60_000 ||
-            !(await authorizedPreview(request)) ||
-            !/^[a-f0-9]{64}$/.test(env.COVE_SSR_STAGING_GATE_KEY || "")) {
+        if (
+          !Number.isFinite(expires) ||
+          expires <= Date.now() ||
+          expires > Date.now() + 30 * 60_000 ||
+          !(await authorizedPreview(request)) ||
+          !/^[a-f0-9]{64}$/.test(env.COVE_SSR_STAGING_GATE_KEY || "")
+        ) {
           return previewResponse("Unauthorized or expired checkout preview", 401);
         }
         const headers = new Headers(request.headers);
