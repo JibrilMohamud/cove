@@ -670,6 +670,27 @@ export class CoveBioSyncEntrypoint extends WorkerEntrypoint<Env> {
  * the service binding; all existing default/business legal modes are intact. */
 export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
+    // A failed upstream or owner check must never escape the public API as
+    // a platform HTML error or an empty response. Keep all authority checks
+    // fail-closed; only normalize the error representation.
+    const api = new URL(request.url).pathname.startsWith("/api/fore/");
+    try {
+      const response = await this.dispatchBusiness(request);
+      if (api && !response.ok && response.status >= 400 && !response.body)
+        return Response.json(
+          { error: "The requested service is unavailable." },
+          { status: response.status, headers: response.headers },
+        );
+      return response;
+    } catch (error) {
+      if (!api) throw error;
+      return Response.json(
+        { error: "The requested service is temporarily unavailable." },
+        { status: 503, headers: noStore },
+      );
+    }
+  }
+  private async dispatchBusiness(request: Request): Promise<Response> {
     const env = this.env;
     if (!productionOwnerConfigured(env)) return refuse();
     if (productionBiosyncRequest(request)) {
