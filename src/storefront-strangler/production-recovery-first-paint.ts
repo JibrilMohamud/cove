@@ -3,22 +3,25 @@ import { resolveStorefrontContext } from "../features/fore/localization.server";
 import { quarantineCatalogResponse } from "./production-quarantine-metadata";
 import { recoveryCatalog, recoveryTerritory } from "./production-existing-free-recovery";
 import { ownerFirstPaintReadDb, type OwnerReadMetrics } from "./owner-first-paint";
-import { productionQuarantineConfigured } from "./production-quarantine-owner";
+import { productionQuarantineConfigured, type QuarantineEnv } from "./production-quarantine-owner";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
 
 /** One request-owned native read batch, followed by the existing durable
  * owner's fresh source/evidence/withdrawal authorization. No rights cache. */
 export async function productionRecoveryFirstPaint(
   request: Request,
-  env: any,
+  env: QuarantineEnv,
   includeUiMessages = true,
 ) {
   if (!productionQuarantineConfigured(env)) throw Error("recovery_first_paint_not_enrolled");
   const country = recoveryTerritory(request);
   if (!country) throw Error("recovery_first_paint_country_required");
   const began = performance.now();
+  const primary = env.PRIMARY_DB;
+  if (!primary || !("withSession" in primary) || typeof primary.withSession !== "function")
+    throw Error("recovery_first_paint_primary_unavailable");
   await enforceFirstPaintRateLimit(
-    env,
+    { ...env, DB: primary },
     "search:catalog:ip:" +
       (request.headers.get("cf-connecting-ip") ||
         request.headers.get("x-cove-client-ip") ||
@@ -26,7 +29,7 @@ export async function productionRecoveryFirstPaint(
     180,
   );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  const db = ownerFirstPaintReadDb(env.PRIMARY_DB, metrics);
+  const db = ownerFirstPaintReadDb(primary as Parameters<typeof ownerFirstPaintReadDb>[0], metrics);
   let homepageRows: Record<string, unknown>[] | null = null;
   const catalogRequest = new Request(
     new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url),
