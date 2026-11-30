@@ -1,3 +1,4 @@
+import type { CatalogBook } from "../features/fore/client";
 import {
   recoveryFreePath,
   recoveryFilePath,
@@ -401,7 +402,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           if (route === recoveryFreePath) {
             const rows = await recoveryFreeRows(env, storage.sql, input);
             return recoveryJson({
-              rows: rows.map(({ objectKey, assetHash, sourceUrl, ...row }: any) => row),
+              rows: rows.map(({ objectKey, assetHash, sourceUrl, ...row }) => row),
             });
           }
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
@@ -736,11 +737,11 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
             return Response.json(
               { error: "Please wait before trying again." },
               { status: 429, headers: noStore },
-            ) as any;
+            );
           return Response.json(
             { error: "Catalog metadata is temporarily unavailable." },
             { status: 503, headers: noStore },
-          ) as any;
+          );
         }
       }
 
@@ -757,7 +758,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         if (
           u.pathname === "/api/fore/storefront/page" &&
           u.searchParams.get("path") === "/" &&
-          [...u.searchParams.keys()].every((k: any) => k === "path")
+          [...u.searchParams.keys()].every((k) => k === "path")
         )
           return recoveryJson(homePage);
         if (u.pathname === "/api/fore/storefront/bootstrap" && !u.search) {
@@ -786,7 +787,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           this.ctx,
         );
         if (!response.ok) return response;
-        const data = (await response.json()) as any;
+        const data = (await response.json());
         const id = await recoveryProduct(env, String(data.publicProductId || data.productId || ""));
         if (!id) return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
         const alternatives = Array.isArray(data.otherEditions) ? data.otherEditions : [];
@@ -794,9 +795,9 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           ...new Set([
             id,
             ...alternatives
-              .map((e: any) => e.productId)
+              .map((e) => e.productId)
               .filter(
-                (x: any) =>
+                (x) =>
                   typeof x === "string" &&
                   /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(x),
               )
@@ -804,12 +805,12 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           ]),
         ];
         const authorized = new Set(
-          (await recoveryOwnerRows(env, territory, ids)).map((r: any) => r.productId),
+          (await recoveryOwnerRows(env, territory, ids)).map((r) => r.productId),
         );
         if (!authorized.has(id))
           return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
         if (Array.isArray(data.otherEditions))
-          data.otherEditions = alternatives.filter((e: any) => authorized.has(e.productId));
+          data.otherEditions = alternatives.filter((e) => authorized.has(e.productId));
         return recoveryJson(data);
       }
       const bookMatch =
@@ -842,7 +843,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           this.ctx,
         );
         if (!response.ok) return response;
-        const data = (await response.json()) as any;
+        const data = (await response.json());
         if (!(await recoveryOwnerRows(env, territory, [id])).length)
           return recoveryJson({ error: "Edition unavailable." }, 451);
         if (data.book) {
@@ -853,7 +854,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
             data.commerce.canReadFull = true;
           }
           if (Array.isArray(data.editions))
-            data.editions = data.editions.filter((e: any) => e.productId === id);
+            data.editions = data.editions.filter((e) => e.productId === id);
           return recoveryJson(data);
         }
         return recoveryJson(recoveryAvailableBook(data, allowed));
