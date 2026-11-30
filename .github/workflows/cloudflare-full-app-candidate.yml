@@ -1,0 +1,40 @@
+name: Cloudflare full application candidate
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/build-native-app-ingress.mjs"
+      - "scripts/test-native-app-migration.mjs"
+      - "wrangler.frontend.production.toml"
+      - ".github/workflows/cloudflare-full-app-candidate.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COVE_CLOUDFLARE_SSR_PILOT: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/test-native-app-migration.mjs
+      - run: npm run build
+      - run: node scripts/build-native-app-ingress.mjs
+      - run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-full-application
+          path: |
+            .output/server
+            .output/public
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

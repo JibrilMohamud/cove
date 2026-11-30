@@ -61,11 +61,16 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
       signal: request.signal,
     });
     const { proxyPersistenceApi } = await import("@/lib/persistence-backend");
-    const env: Record<string, string | undefined> =
-      typeof process === "undefined" ? {} : process.env;
-    const remoteRequired =
-      Boolean(env.FORE_BACKEND_URL && env.FORE_BACKEND_TOKEN) || env.VERCEL_ENV === "production";
     const localEnvironment = currentCoveRequestEnvironment();
+    const env =
+      localEnvironment?.COVE_NATIVE_FRONTEND === "1"
+        ? (localEnvironment as Parameters<typeof proxyPersistenceApi>[1])
+        : typeof process === "undefined"
+          ? {}
+          : process.env;
+    const remoteRequired =
+      env.COVE_NATIVE_FRONTEND === "1" ||
+      Boolean(env.FORE_BACKEND_URL && env.FORE_BACKEND_TOKEN) || env.VERCEL_ENV === "production";
     const localDatabase = localEnvironment?.DB as { prepare?: unknown } | undefined;
     const localRightsAuthority = typeof localDatabase?.prepare === "function";
     const localReadFailure = { phase: "", kind: "" };
@@ -132,7 +137,9 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
       return fetch(forwarded);
     };
     const alternate = (forwarded: Request) =>
-      fetch(new Request(forwarded, { redirect: "manual", cache: "no-store" }));
+      env.COVE_NATIVE_FRONTEND === "1"
+        ? primary(forwarded)
+        : fetch(new Request(forwarded, { redirect: "manual", cache: "no-store" }));
 
     const started = performance.now();
     const phase: {
@@ -167,9 +174,12 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
       // when the trusted platform-country assertion is available. The hedge
       // implementation still denies mismatched/unauthorized responses.
       hedgeAfterMs: 325,
-      verifiedLocalCountry: localRightsAuthority
-        ? source.headers.get("x-cove-client-country") || undefined
-        : undefined,
+      verifiedLocalCountry:
+        env.COVE_NATIVE_FRONTEND === "1"
+          ? env.COVE_NATIVE_CLIENT?.country
+          : localRightsAuthority
+            ? source.headers.get("x-cove-client-country") || undefined
+            : undefined,
       timeoutMs: 8_000,
       onDeadline: (state) => {
         deadline.expired = state;

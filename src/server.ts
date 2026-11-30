@@ -6,6 +6,7 @@ import {
   type CoveRequestExecution,
 } from "./lib/cove-request-env.server";
 import { isolateWorkerCountry } from "./lib/cloudflare-country.server";
+import { nativeAppClient, nativeAppConfigured, type NativeAppEnv } from "./lib/native-app-api";
 import { resolveNativeWorkerBindings } from "./lib/cloudflare-native-bindings.server";
 import {
   isStagingStaticAsset,
@@ -69,7 +70,12 @@ export default {
     try {
       const suppliedEnv =
         env && typeof env === "object" ? env : typeof process !== "undefined" ? process.env : {};
-      const nativeEnv = await resolveNativeWorkerBindings(request, suppliedEnv);
+      const resolved = await resolveNativeWorkerBindings(request, suppliedEnv);
+      const native = resolved.COVE_NATIVE_FRONTEND === "1";
+      const client = native ? nativeAppClient(request) : null;
+      if (native && (!nativeAppConfigured(resolved) || !client))
+        return new Response("Application unavailable", { status: 503 });
+      const nativeEnv = native ? { ...resolved, COVE_NATIVE_CLIENT: client } : resolved;
       // Opt-in D1 legal mutation denial is deliberately staging-only.
       // A production attempt to turn this on without verified owner-first
       // writers fails closed rather than silently changing legal authority.
@@ -89,7 +95,7 @@ export default {
               await import("./storefront-strangler/publication-owner-routing.server")
             ).scopePublicationOwnerEnv(fencedEnv as Parameters<typeof PublicationScope>[0])
           : fencedEnv;
-      const foreEnv = runtimeEnv as {
+      const foreEnv = runtimeEnv as NativeAppEnv & {
         DB?: any;
         BUCKET?: any;
         ASSETS?: { fetch: (request: Request) => Promise<Response> };
@@ -141,7 +147,7 @@ export default {
       // Production Cloudflare pilot requests have direct D1 bindings and must
       // never use HTTP-forgeable country headers to select licensed books.
       // Vercel's existing authenticated gateway remains unchanged.
-      if (foreEnv.DB && typeof foreEnv.DB.prepare === "function") {
+      if (native || (foreEnv.DB && typeof foreEnv.DB.prepare === "function")) {
         const safe = isolateWorkerCountry(request);
         if (!safe)
           return stageNoStore(
@@ -164,7 +170,7 @@ export default {
         headers.delete("authorization");
         request = new Request(request, { headers });
       }
-      if (runtimeEnv.COVE_NATIVE_THIN_FIRST_PAINT === "1") {
+      if (!native && runtimeEnv.COVE_NATIVE_THIN_FIRST_PAINT === "1") {
         const { maybeNativeThinFirstPaint } = await import("./lib/native-thin-first-paint.server");
         const thin = await maybeNativeThinFirstPaint(request, runtimeEnv);
         if (thin) return stageNoStore(applySecurityHeaders(request, thin, foreEnv), staging);
@@ -186,7 +192,7 @@ export default {
         });
         if (fast) return applySecurityHeaders(request, fast, foreEnv);
       }
-      const ingestionControl = await handleVercelIngestionControl(request, foreEnv);
+      const ingestionControl = native ? null : await handleVercelIngestionControl(request, foreEnv);
       if (ingestionControl)
         return stageNoStore(applySecurityHeaders(request, ingestionControl, foreEnv), staging);
       const persistenceResponse = await proxyPersistenceApi(request, foreEnv);
@@ -248,6 +254,7 @@ export default {
         staging ||
         foreEnv.FORE_ENVIRONMENT === "production" ||
         foreEnv.VERCEL_ENV === "production" ||
+        native ||
         Boolean(foreEnv.FORE_BACKEND_URL && foreEnv.FORE_BACKEND_TOKEN);
       const guarded = liveHomeNeedsUnavailableStatus(request, normalized, requireVerifiedBootstrap)
         ? new Response(renderErrorPage(), {
