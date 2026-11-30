@@ -4,8 +4,7 @@ const issuer = "https://token.actions.githubusercontent.com";
 const decode = (value) =>
   Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const json = (value) => JSON.parse(new TextDecoder().decode(decode(value)));
-const deny = () =>
-  new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
+const deny = () => new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
 async function allowed(request, env) {
   if (
     request.method !== "POST" ||

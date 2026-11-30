@@ -9,8 +9,7 @@ assert.equal(process.env.GITHUB_REF, "refs/pull/984/merge");
 const audience = "cove-native-app-deploy";
 const requestUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
 requestUrl.searchParams.set("audience", audience);
-const broker =
-  "https://cove-app-deploy-handoff.cove-jibrilmohamud.workers.dev/deployment-token";
+const broker = "https://cove-app-deploy-handoff.cove-jibrilmohamud.workers.dev/deployment-token";
 let token;
 for (let attempt = 0; attempt < 60; attempt++) {
   try {
