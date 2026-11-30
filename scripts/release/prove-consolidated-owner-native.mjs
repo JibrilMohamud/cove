@@ -444,7 +444,7 @@ try {
       const metadata = await catalog.json();
       assert.equal(metadata.search.backend, "d1-free-rights");
       assert.ok(metadata.results.length > 0);
-      const approved = metadata.results.find(book => book.offer);
+      const approved = metadata.results.find((book) => book.offer);
       assert.ok(approved, "Existing fixture has source-backed approved public-domain evidence");
       assert.equal(approved.offer.type, "public-domain");
       assert.equal(approved.offer.amountMinor, 0);
@@ -453,7 +453,7 @@ try {
       // current evidence instead of treating its earlier response as a grant.
       await revokeLocalRecoveryRights(db, approved.editionId);
       const latest = await (await request("/api/fore/catalog?limit=2")).json();
-      const withdrawn = latest.results.find(book => book.id === approved.id);
+      const withdrawn = latest.results.find((book) => book.id === approved.id);
       assert.ok(withdrawn && !withdrawn.offer && !withdrawn.downloadable);
       const denied = await request("/api/fore/books/" + approved.id + "/epub");
       assert.equal(denied.status, 451);
