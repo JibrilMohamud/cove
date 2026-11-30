@@ -46,13 +46,13 @@ test("filtered catalog navigation reuses cache and suppresses obsolete updater w
     );
     await page.goto("/?sort=popular");
     await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
-    await page.getByRole("button", { name: "Load catalog filters and totals" }).click();
+    await page.getByRole("button", { name: "Filter and discover books" }).click();
     await fullCatalog;
-    await page.getByRole("button", { name: "Load browse categories" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
     // The first-paint shelf may be replaced by the full catalog while a
     // pointer is moving. Assert the settled full catalog before sampling
     // the cache and exercising the real cover link (no click retry).
-    await expect(page.locator(".catalog-count")).toHaveText(/^\d[\d,]* books/);
+    await expect(page.locator(".catalog-summary")).toHaveText(/^\d[\d,]* books/);
     await expect(page.locator(".book-grid:not(.merch-grid) .book-card").first()).toBeVisible();
     await expect(
       page.getByText(
@@ -151,7 +151,7 @@ test("initial bookstore serves books without JavaScript and refreshes full catal
     // prove the actual visible control still requests the full catalog.
     await page.waitForTimeout(5_000);
     expect(calls.filter((url) => /\/api\/fore\/(catalog|taxonomy)\b/.test(url))).toHaveLength(0);
-    await page.getByRole("button", { name: "Load catalog filters and totals" }).click();
+    await page.getByRole("button", { name: "Filter and discover books" }).click();
     await expect
       .poll(
         () =>
@@ -203,7 +203,7 @@ test("cold first Bookstore page shows verified books before slow facet search, e
   const book = page.locator(".book-grid:not(.merch-grid) .book-card").first();
   await expect(book).toBeVisible({ timeout: 12_000 });
   expect(firstPageBootstrap).toBeGreaterThanOrEqual(1);
-  await page.getByRole("button", { name: "Load catalog filters and totals" }).click();
+  await page.getByRole("button", { name: "Filter and discover books" }).click();
   await expect.poll(() => fullCatalogRequests, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await expect.poll(() => catalogAborted, { timeout: 15_000 }).toBe(true);
   // Never erase primary-authorized preview books because optional counts failed.

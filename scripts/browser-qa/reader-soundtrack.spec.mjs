@@ -55,7 +55,7 @@ test("reader music is opt-in, attributed, and chapter-aware", async ({ page, req
   await expect(player).toHaveAttribute("preload", "none");
   expect(await player.evaluate((node) => node.paused)).toBe(true);
   expect(await player.getAttribute("autoplay")).toBeNull();
-  await pane.getByText("Recording attribution and license", { exact: true }).click();
+  await pane.getByText("Mood & details", { exact: true }).click();
   await expect(pane.getByRole("link", { name: "CC BY 4.0" })).toHaveAttribute(
     "href",
     "https://creativecommons.org/licenses/by/4.0/",
@@ -70,16 +70,14 @@ test("reader music is opt-in, attributed, and chapter-aware", async ({ page, req
     };
     node.dispatchEvent(new Event("play"));
   });
-  await pane.getByLabel("Listening style").selectOption("focus");
+  await pane.getByLabel("Style", { exact: true }).selectOption("focus");
   await expect.poll(() => requested.some((q) => q.mode === "focus")).toBeTruthy();
-  await expect(pane.getByText("New chapter music queued for the next recording.")).toBeVisible();
+  await expect(pane.getByText("New music starts after this track.")).toBeVisible();
   await player.evaluate((node) => node.dispatchEvent(new Event("ended")));
   await expect.poll(() => player.evaluate((node) => node.__qaPlayCalls)).toBe(1);
-  await pane.getByRole("button", { name: "Minimize soundtrack" }).click();
-  await expect(pane.getByRole("button", { name: "Expand soundtrack" })).toBeVisible();
-  await expect(pane.getByLabel("Listening style")).toHaveCount(0);
-  // Playing music retains its compact controls. A paused, collapsed player hides.
-  await player.evaluate((node) => node.dispatchEvent(new Event("pause")));
+  await pane.getByRole("button", { name: "Close soundtrack" }).click();
+  // Closing removes every visible control while keeping the audio alive.
   await expect(pane).toBeHidden();
   expect(await page.locator(".reader-soundtrack audio").count()).toBe(1);
+  expect(await page.locator(".reader-soundtrack audio").evaluate(node => node.__qaPlayCalls)).toBe(1);
 });

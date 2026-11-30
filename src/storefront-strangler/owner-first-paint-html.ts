@@ -30,7 +30,7 @@ export function ownerFirstPaintHtml(
       currency: value.context.currency,
     }).toString(),
   });
-  const html = renderStranglerStorefront(value, "https://cove-puce-theta.vercel.app", true);
+  const html = renderStranglerStorefront(value, "https://www.covereads.com", true);
   const bytes = new TextEncoder().encode(html);
   if (bytes.length > 1_048_576) throw Error("owner_first_paint_html_oversized");
   return new Response(bytes, {

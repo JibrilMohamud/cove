@@ -1,3 +1,4 @@
+import {hasProductionQuarantineBusinessDb} from "../../storefront-strangler/production-quarantine-owner";
 import { dispatchQaOperationalWrite } from "../../storefront-strangler/qa-owner-operational-protocol";
 import type { CatalogDB } from "./catalog-model.server";
 import { writeCatalogCache } from "./catalog-cache.server";
@@ -178,6 +179,7 @@ export async function presentationTaxonomyCounts(
 
     // Legacy/local adapters without waitUntil retain exact synchronous
     // semantics and fail-closed legal book checks.
+    if (hasProductionQuarantineBusinessDb(db)) { if(state) state.pending=true; return []; }
     if (counts && expiresAt > now) return counts;
   } catch {
     // A failed cache read must NOT trigger an expensive foreground
@@ -190,6 +192,7 @@ export async function presentationTaxonomyCounts(
     }
   }
 
+  if (hasProductionQuarantineBusinessDb(db)) { if(state) state.pending=true; return []; }
   const live = await queryLive();
   try {
     await writeCatalogCache(db, key, JSON.stringify(live), nowMs() + TTL_MS, PREFIX, MAX_ENTRIES);

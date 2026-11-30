@@ -1,8 +1,10 @@
+import {recoveryFreePath,recoveryFilePath,recoveryGrantPath,recoveryFreeRows,recoveryFile,recoveryGrant,recoveryJson,recoveryTerritory,recoveryCatalog,recoveryProduct,recoveryOwnerRows,recoveryAvailableBook} from './production-existing-free-recovery';
 /* eslint-disable prettier/prettier -- private production persistence candidate */
 import {createCurrentLegalOwnerServiceSchema,handleCurrentLegalOwnerService,CURRENT_LEGAL_BASELINE_PREFIX} from "./current-legal-owner-service";
 import {invalidateCurrentLegalBaseline,hashLegalBaseline,currentLegalBaselineReady} from "./current-legal-owner-baseline";
 import {bindProductionQuarantineBusinessDb,productionOwnerConfigured,productionQuarantineConfigured,productionQuarantineReady,quarantineNegativeCommand,quarantineBusinessRoute,QUARANTINE_STATUS,type QuarantineEnv} from "./production-quarantine-owner";
 import {WorkerEntrypoint} from "cloudflare:workers";
+import {productionRecoveryFirstPaint} from "./production-recovery-first-paint";
 import {quarantineAccountResponse,quarantineCatalogResponse,quarantineUnavailable} from "./production-quarantine-metadata";
 import {enforceFirstPaintRateLimit} from "../features/fore/storefront-read-rate-limit.server";
 import {inspectExistingLiveCommerce} from "./production-live-commerce-readiness";
@@ -153,6 +155,14 @@ export class CoveLegalAuthority extends ExistingLegalAuthority{
       createCurrentLegalOwnerServiceSchema(storage);
       if(route===QUARANTINE_STATUS)return reply({ready:!!productionQuarantineReady(env,storage.sql)});
       if(!route.startsWith(CURRENT_LEGAL_BASELINE_PREFIX)&&!productionQuarantineReady(env,storage.sql))return refuse();
+      if ([recoveryFreePath,recoveryFilePath,recoveryGrantPath].includes(route)&&new URL(request.url).origin==="https://legal-authority.internal"){
+        try{
+          const input=await body(request,16000);
+          if(route===recoveryFreePath){const rows=await recoveryFreeRows(env,storage.sql,input);return recoveryJson({rows:rows.map(({objectKey,assetHash,sourceUrl,...row}: any)=>row)});}
+          if(route===recoveryFilePath)return await recoveryFile(env,storage.sql,input);
+          return await recoveryGrant(env,storage.sql,input);
+        }catch(error){console.warn("Existing public domain recovery failed",error instanceof Error?error.message:"unknown");return recoveryJson({error:"Public-domain service temporarily unavailable."},503);}
+      }
       if(quarantineNegativeCommand(request))return super.fetch(request);
     }
     if(route==="/account/private-action"){
@@ -294,19 +304,87 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env>{
         try{
           const business=nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT));
           await enforceFirstPaintRateLimit(business,"quarantine-catalog:"+(request.headers.get("x-cove-client-ip")||"anonymous").slice(0,128),180);
-          return await quarantineCatalogResponse(request,business.DB);
+          return await recoveryCatalog(env,request,await quarantineCatalogResponse(request,business.DB));
         }catch(error){
-          if(error instanceof Error&&"status" in error&&error.status===429)return Response.json({error:"Please wait before trying again."},{status:429,headers:noStore});
-          return Response.json({error:"Catalog metadata is temporarily unavailable."},{status:503,headers:noStore});
+          if(error instanceof Error&&"status" in error&&error.status===429)return Response.json({error:"Please wait before trying again."},{status:429,headers:noStore}) as any;
+          return Response.json({error:"Catalog metadata is temporarily unavailable."},{status:503,headers:noStore}) as any;
         }
       }
-      if(!quarantineBusinessRoute(request))return quarantineUnavailable();
+
+      if(request.method==="GET"){
+        const u=new URL(request.url);
+        const homePage={path:"/",pageType:"home",title:"Bookstore",heading:"Bookstore",canonical:"/",query:{}};
+        if(u.pathname==="/api/fore/storefront/page"&&u.searchParams.get("path")==="/"&&[...u.searchParams.keys()].every((k: any)=>k==="path"))return recoveryJson(homePage);
+        if(u.pathname==="/api/fore/storefront/bootstrap"&&!u.search){
+          try{
+            const result=await productionRecoveryFirstPaint(request,env);
+            const response=recoveryJson(result.bootstrap);
+            response.headers.set("server-timing",result.timing);
+            return response;
+          }catch(error){
+            if(error instanceof Error&&"status" in error&&error.status===429)return recoveryJson({error:"Please wait before trying again."},429);
+            return recoveryJson({error:"Storefront temporarily unavailable."},503);
+          }
+        }
+      }
+      const path=new URL(request.url).pathname;
+      const editionMatch=request.method==="GET"&&path.match(/^\/api\/fore\/editions\/([A-Za-z0-9_-]{1,160})\/resolve$/);
+      if(editionMatch){
+        const territory=recoveryTerritory(request);
+        if(!territory)return recoveryJson({error:"Storefront territory unavailable."},451);
+        const response=await backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
+        if(!response.ok)return response;
+        const data=await response.json() as any;
+        const id=await recoveryProduct(env,String(data.publicProductId||data.productId||""));
+        if(!id)return recoveryJson({error:"Edition unavailable in this storefront."},451);
+        const alternatives=Array.isArray(data.otherEditions)?data.otherEditions:[];
+        const ids=[...new Set([id,...alternatives.map((e: any)=>e.productId).filter((x: any)=>typeof x==="string"&&/^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(x)).slice(0,50)])];
+        const authorized=new Set((await recoveryOwnerRows(env,territory,ids)).map((r: any)=>r.productId));
+        if(!authorized.has(id))return recoveryJson({error:"Edition unavailable in this storefront."},451);
+        if(Array.isArray(data.otherEditions))data.otherEditions=alternatives.filter((e: any)=>authorized.has(e.productId));
+        return recoveryJson(data);
+      }
+      const bookMatch=request.method==="GET"&&path.replace(/^\/api\/fore\/products\/([A-Za-z0-9_-]{1,160})\/detail$/,"/api/fore/books/$1/detail").match(/^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})(?:\/(detail|epub|download\/epub|preview\/epub))?$/);
+      if(bookMatch){
+        const territory=recoveryTerritory(request);
+        if(!territory)return recoveryJson({error:"Storefront territory unavailable."},451);
+        const id=await recoveryProduct(env,bookMatch[1]);
+        if(!id)return recoveryJson({error:"Edition unavailable."},451);
+        if(bookMatch[2]&&bookMatch[2].endsWith("epub"))return await ownerCall(env,recoveryFilePath,{territory,productId:id,download:bookMatch[2]==="download/epub"});
+        const allowed=(await recoveryOwnerRows(env,territory,[id]))[0];
+        if(!allowed)return recoveryJson({error:"Edition unavailable in this storefront."},451);
+        const response=await backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
+        if(!response.ok)return response;
+        const data=await response.json() as any;
+        if(!(await recoveryOwnerRows(env,territory,[id])).length)return recoveryJson({error:"Edition unavailable."},451);
+        if(data.book){
+          data.book=recoveryAvailableBook(data.book,allowed);
+          if(data.commerce){data.commerce.offer=data.book.offer;data.commerce.available=true;data.commerce.canReadFull=true;}
+          if(Array.isArray(data.editions))data.editions=data.editions.filter((e: any)=>e.productId===id);
+          return recoveryJson(data);
+        }
+        return recoveryJson(recoveryAvailableBook(data,allowed));
+      }
+      // A text-profile request must pass the same fresh source/evidence and
+      // durable withdrawal checks as opening its book. Recording delivery has
+      // its own existing file-specific source, review and territory checks.
+      const profileMatch=request.method==="GET"&&path.match(/^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})\/literary-profile(?:\/(?:playlist|chapters))?$/);
+      const recordingAudio=["GET","HEAD"].includes(request.method)&&/^\/api\/fore\/soundtracks\/recordings\/(?:cm_[0-9]{1,15}|ex_[a-f0-9-]{36})\/audio$/.test(path);
+      if(profileMatch){
+        const territory=recoveryTerritory(request),id=await recoveryProduct(env,profileMatch[1]);
+        if(!territory||!id||!(await recoveryOwnerRows(env,territory,[id])).length)return recoveryJson({error:"This edition is unavailable in your storefront."},451);
+        const response=await backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
+        if(!(await recoveryOwnerRows(env,territory,[id])).length)return recoveryJson({error:"This edition is no longer available."},451);
+        return response;
+      }
+      const customer = ["GET /api/fore/taxonomy","GET /api/fore/search/suggest","POST /api/fore/library","GET /api/fore/bookmarks","POST /api/fore/bookmarks","POST /api/fore/annotations","POST /api/fore/definitions","POST /api/fore/sync/push","POST /api/fore/sync/pull"].includes(request.method+" "+path);
+      if(!customer&&!recordingAudio&&!quarantineBusinessRoute(request))return quarantineUnavailable();
     }else if(!maintenanceBusinessRoute(request))return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
     // no remotely supplied SQL, no second primary binding.
     const response=await backend.fetch(request,nativeBusinessEnv(env,env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),this.ctx);
     if(productionQuarantineConfigured(env)&&request.method==="GET"&&new URL(request.url).pathname==="/api/fore/account"){
-      try{return await quarantineAccountResponse(response);}catch{return reply({error:"Account information is temporarily unavailable."},503);}
+      try{return await quarantineAccountResponse(response,env,request);}catch{return reply({error:"Account information is temporarily unavailable."},503);}
     }
     return response;
   }

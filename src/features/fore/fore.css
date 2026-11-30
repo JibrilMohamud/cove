@@ -2881,3 +2881,41 @@ a svg {
 .audio-loading-lines i:first-child { height: 23px; width: 72%; }
 .audio-loading-lines i:last-child { width: 60%; }
 @media (max-width: 650px) { .audio-loading .audio-card { min-height: 154px; } }
+
+/* One calm entry point for catalog controls and literary discovery. */
+.catalog-filter-toggle{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border:1px solid #475569;border-radius:50%;color:#e6c88e;background:transparent;cursor:pointer}
+.catalog-filter-toggle:hover,.catalog-filter-toggle[aria-expanded=true]{background:#e6c88e18;border-color:#e6c88e}
+.catalog-summary{color:#9aa9bb;font-size:12px;margin:20px 0 18px}
+.bookstore-filter-dialog{width:min(940px,calc(100vw - 28px))!important;max-width:940px!important;max-height:88dvh;overflow:hidden;display:flex!important;flex-direction:column;background:#111c2c!important;color:#eee9dd;border:1px solid #334155!important;border-radius:18px!important;padding:28px!important;gap:18px}
+.bookstore-filter-dialog h2{font:30px/1.2 Georgia,serif;color:#f2eddf}
+.bookstore-filter-dialog [data-slot=dialog-description],.bookstore-filter-dialog p{color:#a5b1c2}
+.bookstore-filter-content{overflow-y:auto;overscroll-behavior:contain;padding:2px 4px 12px;min-height:0}
+.bookstore-filter-content .catalog-controls{border:0;margin:0;padding:8px 0}
+.bookstore-filter-content .filter-row{align-items:start;gap:15px;flex-wrap:wrap}
+.bookstore-filter-content .search-facets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0 24px}
+.bookstore-filter-content .filter-selects{flex-wrap:wrap;max-width:100%;gap:12px}
+.bookstore-filter-content input{min-width:0;max-width:100%}
+.bookstore-filter-content .literary-discovery{margin:20px 0 0;padding-top:24px;border-top:1px solid #334155}
+.reader-stage{padding:36px clamp(24px,5vw,80px)}
+.reader-stage>.epub-container{width:min(100%,1400px)}
+.reader-soundtrack{position:fixed;z-index:80;right:20px;bottom:24px;width:min(340px,calc(100vw - 32px));max-height:62dvh;overflow:auto;padding:16px;border:1px solid #d4cbbc;border-radius:16px;background:#faf7ef;color:#2a2926;box-shadow:0 12px 42px #0002;font:13px/1.5 system-ui,sans-serif}
+.soundtrack-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.soundtrack-heading>span{display:flex;align-items:center;gap:8px;font-weight:600;color:#6b6457;letter-spacing:.02em}
+.reader-soundtrack button{display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;padding:7px;border-radius:50%;cursor:pointer}
+.reader-soundtrack button:hover{background:#b7aa8926}
+.soundtrack-track{display:flex;flex-direction:column;gap:4px}
+.soundtrack-track strong{font-size:14px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.soundtrack-track>span{font-size:11px;color:#777064;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.soundtrack-playback{display:flex;align-items:center;gap:9px;margin:12px 0}
+.soundtrack-playback .soundtrack-play{background:#2d3930;color:#faf7ef;width:36px;height:36px;flex-shrink:0}
+.soundtrack-playback input{min-width:0;flex:1;accent-color:#58684e;cursor:pointer}
+.soundtrack-playback>span{font-size:10px;font-variant-numeric:tabular-nums;color:#746c60}
+.soundtrack-options{border-top:1px solid #ddd6c9;padding-top:9px}
+.soundtrack-options>summary{font-size:11px;color:#766d5f;cursor:pointer}
+.soundtrack-preferences{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.soundtrack-preferences label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#766d5f}
+.soundtrack-preferences select{padding:6px 8px;border:1px solid #d4cbbc;border-radius:6px;background:transparent;color:#282822;min-width:0}
+.soundtrack-attribution,.soundtrack-status{font-size:11px;line-height:1.55;color:#777064;margin:8px 0}
+.soundtrack-feedback{display:flex;gap:8px}
+.soundtrack-feedback button{border:1px solid #d4cbbc;border-radius:6px;font-size:11px}
+@media(max-width:600px){.bookstore-filter-dialog{padding:22px 18px!important;max-height:92dvh;border-radius:16px!important}.bookstore-filter-content .search-facets{grid-template-columns:repeat(2,minmax(0,1fr))}.reader-stage{padding:30px 24px 28px}.reader-soundtrack{right:16px;bottom:18px}}

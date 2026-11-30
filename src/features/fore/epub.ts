@@ -10,6 +10,7 @@ import {
 import JSZip from "jszip";
 import { licensedEpubBytes, licensedEpubRecord, saveLicensedEpub } from "./licensed-epub-client";
 import { api, downloadBlob, authorOf, type CatalogBook } from "./client";
+import { prepareReadingEdition } from "./reading-edition";
 export async function inspectEpub(bytes: ArrayBuffer | Uint8Array) {
   const zip = await JSZip.loadAsync(bytes);
   const files = Object.values(zip.files);
@@ -58,6 +59,8 @@ export async function inspectEpub(bytes: ArrayBuffer | Uint8Array) {
   const rtl = pageProgressionDirection === "rtl" || /direction\s*:\s*rtl/i.test(cssText);
   return {
     zip,
+    opf,
+    opfPath: path,
     title: field("title") || "Untitled book",
     author: field("creator") || "Unknown author",
     language: field("language") || "en",
@@ -76,8 +79,9 @@ export async function inspectEpub(bytes: ArrayBuffer | Uint8Array) {
     navigationType: hasNav && hasNcx ? "both" : hasNav ? "epub3_nav" : hasNcx ? "ncx" : "unknown",
   };
 }
-export async function prepareEpub(bytes: ArrayBuffer) {
+export async function prepareEpub(bytes: ArrayBuffer, book?: CatalogBook) {
   const info = await inspectEpub(bytes);
+  const readingEdition = await prepareReadingEdition(info.zip, info.opf, info.opfPath, book);
   const sanitizeCss = (value: string) =>
     value
       .replace(
@@ -149,7 +153,7 @@ export async function prepareEpub(bytes: ArrayBuffer) {
   }
   return {
     bytes: await info.zip.generateAsync({ type: "arraybuffer", compression: "STORE" }),
-    metadata: info,
+    metadata: { ...info, ...readingEdition },
   };
 }
 export async function epubBytes(bookId: string, preview = false, signal?: AbortSignal) {
@@ -227,7 +231,9 @@ async function sha256Hex(bytes: ArrayBuffer) {
 
 /** Licensed/public-domain content export. Deliberately contains no account or reading data. */
 export async function downloadBook(book: CatalogBook) {
-  const bytes = await downloadableEpubBytes(String(book.id));
+  const original = await downloadableEpubBytes(String(book.id));
+  const bytes = book.sourceName === "gutenberg" && book.copyright === false
+    ? (await prepareEpub(original, book)).bytes : original;
   downloadBlob(
     new Blob([bytes], { type: "application/epub+zip" }),
     safeDownloadName(book.title) + ".epub",

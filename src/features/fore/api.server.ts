@@ -689,7 +689,7 @@ async function body(request: Request, max = 60000) {
     throw new ApiError(400, "Please send valid JSON.");
   }
 }
-async function bounded(response: Request | Response, max: number) {
+export async function bounded(response: Request | Response, max: number) {
   const size = Number(response.headers.get("content-length") || 0);
   if (size > max) throw new ApiError(413, "This file is too large. The EPUB limit is 25 MB.");
   if (!response.body) throw new ApiError(400, "The file was empty.");
@@ -1294,7 +1294,7 @@ async function fetchGutenbergAsset(
   }
   throw new Error("Gutenberg asset exceeded the redirect limit.");
 }
-async function fetchGutenbergEpub(
+export async function fetchGutenbergEpub(
   source: string,
   env: CoveEnv,
   sourceId: "pg_us" | RegionalSourceId = "pg_us",

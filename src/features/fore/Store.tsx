@@ -40,6 +40,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StorefrontBootstrap } from "./storefront-bootstrap";
 import { verifiedFirstPageShelf } from "./bookstore-first-paint";
@@ -1202,6 +1209,7 @@ export function StorePage({
     storefront.locale,
     data.user?.id || "guest",
   ]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [catalogDemand, setCatalogDemand] = useState<string | null>(null);
   const [taxonomyDemand, setTaxonomyDemand] = useState<string | null>(null);
   const fullCatalogRequested = catalogDemand === metadataScope;
@@ -1661,6 +1669,19 @@ export function StorePage({
             Clear
           </button>
         )}
+        <button
+          className="catalog-filter-toggle"
+          aria-label="Filter and discover books"
+          title="Filters & discovery"
+          aria-expanded={filtersOpen}
+          onClick={() => {
+            setFiltersOpen(true);
+            requestCatalogDetails();
+            requestTaxonomy();
+          }}
+        >
+          <SlidersHorizontal size={20} />
+        </button>
         <kbd>/</kbd>
         {searchFocused && query.trim().length >= 2 && !!suggestions.data?.suggestions?.length && (
           <div className="search-suggestions" role="listbox" aria-label="Search suggestions">
@@ -1684,272 +1705,282 @@ export function StorePage({
         <a href="/preorders">Coming soon</a>
         <a href="/deals">Deals</a>
       </div>
-      {fastAnonymousHome && !taxonomy.data?.nodes?.length && (
-        <button className="button outline" onClick={requestTaxonomy} disabled={taxonomy.isFetching}>
-          {taxonomy.isFetching ? "Loading categories…" : "Load browse categories"}
-        </button>
-      )}
-      <TaxonomyBrowse taxonomy={taxonomy.data} activePath={taxonomyPath} />
+      <div className="catalog-summary" aria-live="polite">
+        {catalogDisplay?.countPending || catalogDisplay?.preview
+          ? "Explore the collection"
+          : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
+      </div>
+      <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <DialogContent className="bookstore-filter-dialog">
+          <DialogHeader>
+            <DialogTitle>Find your next book</DialogTitle>
+            <DialogDescription>
+              Refine the catalog, or explore by theme, mood and reading time.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="bookstore-filter-content">
+            <TaxonomyBrowse taxonomy={taxonomy.data} activePath={taxonomyPath} />
 
-      <div className="catalog-controls">
-        <div className="topic-tabs" role="group" aria-label="Featured book categories">
-          <a className={!taxonomyPath ? "active" : ""} href="/store">
-            All books
-          </a>
-          {(taxonomy.data?.countsPending
-            ? flattenTaxonomy(taxonomy.data.nodes).filter((node) => node.featured)
-            : taxonomy.data?.featured || []
-          )
-            .slice(0, 9)
-            .map((node) => (
-              <a
-                key={node.id}
-                href={node.href}
-                className={taxonomyPath === node.path ? "active" : ""}
+            <div className="catalog-controls">
+              <div className="topic-tabs" role="group" aria-label="Featured book categories">
+                <a className={!taxonomyPath ? "active" : ""} href="/store">
+                  All books
+                </a>
+                {(taxonomy.data?.countsPending
+                  ? flattenTaxonomy(taxonomy.data.nodes).filter((node) => node.featured)
+                  : taxonomy.data?.featured || []
+                )
+                  .slice(0, 9)
+                  .map((node) => (
+                    <a
+                      key={node.id}
+                      href={node.href}
+                      className={taxonomyPath === node.path ? "active" : ""}
+                    >
+                      {node.name}
+                    </a>
+                  ))}
+              </div>
+              <div className="filter-row">
+                <span className="catalog-count">
+                  {result.isFetching && !result.data
+                    ? "Finding books…"
+                    : catalogDisplay?.preview && catalogDisplay.results.length > 0
+                      ? "Books available to read"
+                      : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
+                  {catalogDisplay?.ingestion?.status === "running" && (
+                    <small> · Catalog updating</small>
+                  )}
+                </span>
+                <div className="filter-selects">
+                  <Select
+                    value={language}
+                    onOpenChange={(open) => {
+                      if (open && fastAnonymousHome && catalogDisplay?.preview)
+                        requestCatalogDetails();
+                    }}
+                    onValueChange={(v) => setFilter("language", v === "all" ? null : v)}
+                  >
+                    <SelectTrigger aria-label="Book language">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All languages</SelectItem>
+                      {(catalogDisplay?.facets?.languages || []).slice(0, 40).map((x) => (
+                        <SelectItem key={x.value} value={x.value}>
+                          {x.value.toUpperCase()} ({x.count})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={format}
+                    onOpenChange={(open) => {
+                      if (open && fastAnonymousHome && catalogDisplay?.preview)
+                        requestCatalogDetails();
+                    }}
+                    onValueChange={(v) => setFilter("format", v === "all" ? null : v)}
+                  >
+                    <SelectTrigger aria-label="Book format">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All formats</SelectItem>
+                      {(catalogDisplay?.facets?.formats || []).map((x) => (
+                        <SelectItem key={x.value} value={x.value}>
+                          {x.value} ({x.count})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={sort}
+                    onValueChange={(v) => update({ sort: v, page: null }, "push")}
+                  >
+                    <SelectTrigger aria-label="Sort books">
+                      <SlidersHorizontal size={15} />
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {q && <SelectItem value="relevance">Best match</SelectItem>}
+                      <SelectItem value="bestselling">Bestselling on Cove</SelectItem>
+                      <SelectItem value="trending">Trending on Cove</SelectItem>
+                      <SelectItem value="most_read">Most read</SelectItem>
+                      <SelectItem value="most_wishlisted">Most wishlisted</SelectItem>
+                      <SelectItem value="noteworthy">New & noteworthy</SelectItem>
+                      <SelectItem value="top_rated">Top rated</SelectItem>
+                      <SelectItem value="released">Recently released</SelectItem>
+                      <SelectItem value="published">Recently published</SelectItem>
+                      <SelectItem value="added">Recently added to Cove</SelectItem>
+                      <SelectItem value="updated">Recently updated</SelectItem>
+                      <SelectItem value="coming_soon">Coming soon</SelectItem>
+                      <SelectItem value="price_asc">Price: low to high</SelectItem>
+                      <SelectItem value="price_desc">Price: high to low</SelectItem>
+                      <SelectItem value="title">Title A–Z</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            <div className="search-facets" aria-label="Search filters">
+              <Select
+                value={taxonomyPath || "all"}
+                onOpenChange={(open) => {
+                  if (open && fastAnonymousHome && !taxonomy.data) requestTaxonomy();
+                }}
+                onValueChange={chooseTaxonomy}
               >
-                {node.name}
-              </a>
-            ))}
-        </div>
-        <div className="filter-row">
-          <span className="catalog-count">
-            {result.isFetching && !result.data
-              ? "Finding books…"
-              : catalogDisplay?.preview && catalogDisplay.results.length > 0
-                ? "Books available to read"
-                : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
-            {catalogDisplay?.ingestion?.status === "running" && <small> · Catalog updating</small>}
-          </span>
-          {fastAnonymousHome && catalogDisplay?.preview && (
-            <button
-              className="button outline"
-              onClick={requestCatalogDetails}
-              disabled={result.isFetching}
-            >
-              {result.isFetching
-                ? "Loading filters and totals…"
-                : "Load catalog filters and totals"}
-            </button>
-          )}
-          <div className="filter-selects">
-            <Select
-              value={language}
-              onOpenChange={(open) => {
-                if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
-              }}
-              onValueChange={(v) => setFilter("language", v === "all" ? null : v)}
-            >
-              <SelectTrigger aria-label="Book language">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All languages</SelectItem>
-                {(catalogDisplay?.facets?.languages || []).slice(0, 40).map((x) => (
-                  <SelectItem key={x.value} value={x.value}>
-                    {x.value.toUpperCase()} ({x.count})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={format}
-              onOpenChange={(open) => {
-                if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
-              }}
-              onValueChange={(v) => setFilter("format", v === "all" ? null : v)}
-            >
-              <SelectTrigger aria-label="Book format">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All formats</SelectItem>
-                {(catalogDisplay?.facets?.formats || []).map((x) => (
-                  <SelectItem key={x.value} value={x.value}>
-                    {x.value} ({x.count})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={sort} onValueChange={(v) => update({ sort: v, page: null }, "push")}>
-              <SelectTrigger aria-label="Sort books">
-                <SlidersHorizontal size={15} />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {q && <SelectItem value="relevance">Best match</SelectItem>}
-                <SelectItem value="bestselling">Bestselling on Cove</SelectItem>
-                <SelectItem value="trending">Trending on Cove</SelectItem>
-                <SelectItem value="most_read">Most read</SelectItem>
-                <SelectItem value="most_wishlisted">Most wishlisted</SelectItem>
-                <SelectItem value="noteworthy">New & noteworthy</SelectItem>
-                <SelectItem value="top_rated">Top rated</SelectItem>
-                <SelectItem value="released">Recently released</SelectItem>
-                <SelectItem value="published">Recently published</SelectItem>
-                <SelectItem value="added">Recently added to Cove</SelectItem>
-                <SelectItem value="updated">Recently updated</SelectItem>
-                <SelectItem value="coming_soon">Coming soon</SelectItem>
-                <SelectItem value="price_asc">Price: low to high</SelectItem>
-                <SelectItem value="price_desc">Price: high to low</SelectItem>
-                <SelectItem value="title">Title A–Z</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
+                <SelectTrigger aria-label="Retail category">
+                  <SelectValue placeholder="Category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {flattenTaxonomy(taxonomy.data?.nodes || [])
+                    .filter((x) => x.count > 0)
+                    .map((x) => (
+                      <SelectItem key={x.id} value={x.path}>
+                        {x.depth ? `${"—".repeat(Math.min(x.depth, 3))} ` : ""}
+                        {x.name} ({x.count})
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={publisher}
+                onOpenChange={(open) => {
+                  if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+                }}
+                onValueChange={(v) => setFilter("publisher", v === "all" ? null : v)}
+              >
+                <SelectTrigger aria-label="Publisher">
+                  <SelectValue placeholder="Publisher" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All publishers</SelectItem>
+                  {(catalogDisplay?.facets?.publishers || []).slice(0, 30).map((x) => (
+                    <SelectItem key={x.value} value={x.value}>
+                      {x.value} ({x.count})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={series}
+                onOpenChange={(open) => {
+                  if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
+                }}
+                onValueChange={(v) => setFilter("series", v === "all" ? null : v)}
+              >
+                <SelectTrigger aria-label="Series">
+                  <SelectValue placeholder="Series" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All series</SelectItem>
+                  {(catalogDisplay?.facets?.series || []).slice(0, 30).map((x) => (
+                    <SelectItem key={x.value} value={x.value}>
+                      {x.value} ({x.count})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <button
+                className={deals ? "facet-toggle active" : "facet-toggle"}
+                onClick={() => toggleLandingFilter("deals", deals, "/deals")}
+              >
+                Deals
+              </button>
+              <button
+                className={newReleases ? "facet-toggle active" : "facet-toggle"}
+                onClick={() => toggleLandingFilter("newRelease", newReleases, "/new-releases")}
+              >
+                New releases
+              </button>
+              <button
+                className={preorders ? "facet-toggle active" : "facet-toggle"}
+                onClick={() => toggleLandingFilter("preorder", preorders, "/preorders")}
+              >
+                Preorders
+              </button>
+              <button
+                className={subscriptionOnly ? "facet-toggle active" : "facet-toggle"}
+                onClick={() => setFilter("subscription", subscriptionOnly ? null : true)}
+              >
+                Subscription
+              </button>
+              <button
+                className={libraryOnly ? "facet-toggle active" : "facet-toggle"}
+                onClick={() => setFilter("library", libraryOnly ? null : true)}
+              >
+                Library eligible
+              </button>
+              <Select
+                value={minRating}
+                onValueChange={(v) => setFilter("minRating", v === "all" ? null : v)}
+              >
+                <SelectTrigger aria-label="Minimum rating">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Any rating</SelectItem>
+                  <SelectItem value="4">4★ & up</SelectItem>
+                  <SelectItem value="3">3★ & up</SelectItem>
+                  <SelectItem value="2">2★ & up</SelectItem>
+                </SelectContent>
+              </Select>
+              <label className="facet-field">
+                <span>Min $</span>
+                <input
+                  inputMode="decimal"
+                  aria-label="Minimum price"
+                  value={minPrice}
+                  onChange={(e) =>
+                    setFilter("minPrice", e.target.value.replace(/[^0-9.]/g, ""), "replace")
+                  }
+                  placeholder="0"
+                />
+              </label>
+              <label className="facet-field">
+                <span>Max $</span>
+                <input
+                  inputMode="decimal"
+                  aria-label="Maximum price"
+                  value={maxPrice}
+                  onChange={(e) =>
+                    setFilter("maxPrice", e.target.value.replace(/[^0-9.]/g, ""), "replace")
+                  }
+                  placeholder="Any"
+                />
+              </label>
+              <label className="facet-field date">
+                <span>Published after</span>
+                <input
+                  type="date"
+                  aria-label="Published after"
+                  value={publishedAfter}
+                  onChange={(e) => setFilter("publishedAfter", e.target.value)}
+                />
+              </label>
+              <label className="facet-field date">
+                <span>Before</span>
+                <input
+                  type="date"
+                  aria-label="Published before"
+                  value={publishedBefore}
+                  onChange={(e) => setFilter("publishedBefore", e.target.value)}
+                />
+              </label>
+              {filtered && (
+                <button className="text-link" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              )}
+            </div>
 
-      <div className="search-facets" aria-label="Search filters">
-        <Select
-          value={taxonomyPath || "all"}
-          onOpenChange={(open) => {
-            if (open && fastAnonymousHome && !taxonomy.data) requestTaxonomy();
-          }}
-          onValueChange={chooseTaxonomy}
-        >
-          <SelectTrigger aria-label="Retail category">
-            <SelectValue placeholder="Category" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
-            {flattenTaxonomy(taxonomy.data?.nodes || [])
-              .filter((x) => x.count > 0)
-              .map((x) => (
-                <SelectItem key={x.id} value={x.path}>
-                  {x.depth ? `${"—".repeat(Math.min(x.depth, 3))} ` : ""}
-                  {x.name} ({x.count})
-                </SelectItem>
-              ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={publisher}
-          onOpenChange={(open) => {
-            if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
-          }}
-          onValueChange={(v) => setFilter("publisher", v === "all" ? null : v)}
-        >
-          <SelectTrigger aria-label="Publisher">
-            <SelectValue placeholder="Publisher" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All publishers</SelectItem>
-            {(catalogDisplay?.facets?.publishers || []).slice(0, 30).map((x) => (
-              <SelectItem key={x.value} value={x.value}>
-                {x.value} ({x.count})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={series}
-          onOpenChange={(open) => {
-            if (open && fastAnonymousHome && catalogDisplay?.preview) requestCatalogDetails();
-          }}
-          onValueChange={(v) => setFilter("series", v === "all" ? null : v)}
-        >
-          <SelectTrigger aria-label="Series">
-            <SelectValue placeholder="Series" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All series</SelectItem>
-            {(catalogDisplay?.facets?.series || []).slice(0, 30).map((x) => (
-              <SelectItem key={x.value} value={x.value}>
-                {x.value} ({x.count})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <button
-          className={deals ? "facet-toggle active" : "facet-toggle"}
-          onClick={() => toggleLandingFilter("deals", deals, "/deals")}
-        >
-          Deals
-        </button>
-        <button
-          className={newReleases ? "facet-toggle active" : "facet-toggle"}
-          onClick={() => toggleLandingFilter("newRelease", newReleases, "/new-releases")}
-        >
-          New releases
-        </button>
-        <button
-          className={preorders ? "facet-toggle active" : "facet-toggle"}
-          onClick={() => toggleLandingFilter("preorder", preorders, "/preorders")}
-        >
-          Preorders
-        </button>
-        <button
-          className={subscriptionOnly ? "facet-toggle active" : "facet-toggle"}
-          onClick={() => setFilter("subscription", subscriptionOnly ? null : true)}
-        >
-          Subscription
-        </button>
-        <button
-          className={libraryOnly ? "facet-toggle active" : "facet-toggle"}
-          onClick={() => setFilter("library", libraryOnly ? null : true)}
-        >
-          Library eligible
-        </button>
-        <Select
-          value={minRating}
-          onValueChange={(v) => setFilter("minRating", v === "all" ? null : v)}
-        >
-          <SelectTrigger aria-label="Minimum rating">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Any rating</SelectItem>
-            <SelectItem value="4">4★ & up</SelectItem>
-            <SelectItem value="3">3★ & up</SelectItem>
-            <SelectItem value="2">2★ & up</SelectItem>
-          </SelectContent>
-        </Select>
-        <label className="facet-field">
-          <span>Min $</span>
-          <input
-            inputMode="decimal"
-            aria-label="Minimum price"
-            value={minPrice}
-            onChange={(e) =>
-              setFilter("minPrice", e.target.value.replace(/[^0-9.]/g, ""), "replace")
-            }
-            placeholder="0"
-          />
-        </label>
-        <label className="facet-field">
-          <span>Max $</span>
-          <input
-            inputMode="decimal"
-            aria-label="Maximum price"
-            value={maxPrice}
-            onChange={(e) =>
-              setFilter("maxPrice", e.target.value.replace(/[^0-9.]/g, ""), "replace")
-            }
-            placeholder="Any"
-          />
-        </label>
-        <label className="facet-field date">
-          <span>Published after</span>
-          <input
-            type="date"
-            aria-label="Published after"
-            value={publishedAfter}
-            onChange={(e) => setFilter("publishedAfter", e.target.value)}
-          />
-        </label>
-        <label className="facet-field date">
-          <span>Before</span>
-          <input
-            type="date"
-            aria-label="Published before"
-            value={publishedBefore}
-            onChange={(e) => setFilter("publishedBefore", e.target.value)}
-          />
-        </label>
-        {filtered && (
-          <button className="text-link" onClick={clearFilters}>
-            Clear filters
-          </button>
-        )}
-      </div>
+            <LiteraryDiscoveryPanel visitor={visitor} />
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {catalogDisplay?.search?.correctedQuery && (
         <p className="search-correction">
@@ -2144,7 +2175,6 @@ export function StorePage({
             pageViewId={pageViewId}
           />
         ))}
-      {home && <LiteraryDiscoveryPanel visitor={visitor} />}
       {home &&
         (recommendations.data?.rails || []).map((rail) => (
           <RecommendationRailView
