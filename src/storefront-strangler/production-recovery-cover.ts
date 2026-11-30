@@ -40,6 +40,13 @@ export async function recoveryCover(env: RecoveryEnv, sql: AuthoritySql, raw: un
     } catch {
       return recoveryJson({ error: "Cover unavailable." }, 404);
     }
+    if (
+      metadata?.territory !== input.territory ||
+      !metadata?.["approval-reference"]?.startsWith(
+        "https://www.gutenberg.org/policy/collection_development.html; ",
+      )
+    )
+      return recoveryJson({ error: "Cover unavailable." }, 404);
   }
   if (
     !object ||

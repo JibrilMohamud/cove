@@ -140,23 +140,6 @@ export async function maybeProxyFastHomepage(
       reportPreviewRelay(env, "gateway_rejected", response.status, onPreviewDiagnostic);
       return null;
     }
-    // The native owner has already checked the DTO and rendered the complete
-    // document before returning the nonce-bound stream. Do not parse it again.
-    if (native) {
-      const forwarded = new Headers(response.headers);
-      forwarded.set("cache-control", "private, no-store");
-      forwarded.set("x-cove-renderer", "native-production");
-      for (const name of [
-        "set-cookie",
-        "content-encoding",
-        "content-length",
-        "transfer-encoding",
-        "etag",
-        "x-cove-native-relay",
-      ])
-        forwarded.delete(name);
-      return new Response(response.body, { status: response.status, headers: forwarded });
-    }
     // Fetch transparently decodes compressed Worker bytes while leaving the
     // upstream Content-Encoding/Content-Length headers intact. Reusing those
     // headers with decoded bytes can produce a blank/broken browser document.
@@ -179,6 +162,8 @@ export async function maybeProxyFastHomepage(
     reportPreviewRelay(env, "signed_gateway_success", response.status, onPreviewDiagnostic);
     const forwarded = new Headers(response.headers);
     forwarded.set("cache-control", "private, no-store");
+    if (native) forwarded.set("x-cove-renderer", "native-production");
+    forwarded.delete("x-cove-native-relay");
     for (const name of [
       "set-cookie",
       "content-encoding",

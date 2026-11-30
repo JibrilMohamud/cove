@@ -113,7 +113,7 @@ export const loadBookSeo = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
-    const presentation: any = await publicFetch(
+    const presentation = await publicFetch(
       `/api/fore/books/${encodeURIComponent(data.id)}/presentation`,
     );
     const detail: any = presentation?.book
