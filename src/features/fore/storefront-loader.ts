@@ -62,7 +62,7 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
     });
     const { proxyPersistenceApi } = await import("@/lib/persistence-backend");
     const localEnvironment = currentCoveRequestEnvironment();
-    const env =
+    const env: Parameters<typeof proxyPersistenceApi>[1] =
       localEnvironment?.COVE_NATIVE_FRONTEND === "1"
         ? (localEnvironment as Parameters<typeof proxyPersistenceApi>[1])
         : typeof process === "undefined"
