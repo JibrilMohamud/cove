@@ -32,7 +32,11 @@ export function quarantineBookMetadata(book: CatalogBook): CatalogBook {
     readingAvailability: { state: "unavailable" },
   };
 }
-export async function quarantineAccountResponse(response: Response, env: RecoveryEnv, request: Request) {
+export async function quarantineAccountResponse(
+  response: Response,
+  env: RecoveryEnv,
+  request: Request,
+) {
   if (!response.ok) return response;
   const account = (await response.json()) as AccountData;
   if (!Array.isArray(account.library) || account.library.some((row) => !row || !row.book))
@@ -45,7 +49,7 @@ export async function quarantineAccountResponse(response: Response, env: Recover
   const ids = [
     ...new Set(
       account.library
-        .map((row: any) => row.book.productId)
+        .map((row) => row.book.productId)
         .filter(
           (id): id is string =>
             typeof id === "string" &&
@@ -67,7 +71,7 @@ export async function quarantineAccountResponse(response: Response, env: Recover
   return Response.json(
     {
       ...account,
-      library: account.library.map((row: any) => {
+      library: account.library.map((row) => {
         const allowed = byId.get(row.book.productId || "");
         if (allowed) return { ...row, book: recoveryAvailableBook(row.book, allowed) };
         return { ...row, book: quarantineBookMetadata(row.book) };
