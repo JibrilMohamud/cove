@@ -868,5 +868,19 @@
   "Account": "Account",
   "Manage your reading preferences, account, and network.": "Manage your reading preferences, account, and network.",
   "Settings sections": "Settings sections",
-  "Loading settings…": "Loading settings…"
+  "Loading settings…": "Loading settings…",
+  "Soundtrack": "Soundtrack",
+  "Close soundtrack": "Close soundtrack",
+  "Finding music for this chapter…": "Finding music for this chapter…",
+  "Music is temporarily unavailable.": "Music is temporarily unavailable.",
+  "No matching music for this passage yet.": "No matching music for this passage yet.",
+  "This recording is unavailable. Choose another track.": "This recording is unavailable. Choose another track.",
+  "Use play to resume music.": "Use play to resume music.",
+  "Seek soundtrack": "Seek soundtrack",
+  "Mood & details": "Mood & details",
+  "Style": "Style",
+  "Recording source": "Recording source",
+  "New music starts after this track.": "New music starts after this track.",
+  "Pause soundtrack": "Pause soundtrack",
+  "Play soundtrack": "Play soundtrack"
 }

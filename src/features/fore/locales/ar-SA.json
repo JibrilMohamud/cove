@@ -868,5 +868,19 @@
   "Account": "الحساب",
   "Manage your reading preferences, account, and network.": "أدِر تفضيلات القراءة وحسابك وشبكتك.",
   "Settings sections": "أقسام الإعدادات",
-  "Loading settings…": "جارٍ تحميل الإعدادات…"
+  "Loading settings…": "جارٍ تحميل الإعدادات…",
+  "Soundtrack": "الموسيقى المصاحبة",
+  "Close soundtrack": "إغلاق الموسيقى المصاحبة",
+  "Finding music for this chapter…": "جارٍ البحث عن موسيقى لهذا الفصل…",
+  "Music is temporarily unavailable.": "الموسيقى غير متاحة مؤقتًا.",
+  "No matching music for this passage yet.": "لا توجد موسيقى مناسبة لهذا المقطع بعد.",
+  "This recording is unavailable. Choose another track.": "هذا التسجيل غير متاح. اختر مقطوعة أخرى.",
+  "Use play to resume music.": "اضغط على زر التشغيل لاستئناف الموسيقى.",
+  "Seek soundtrack": "تغيير موضع تشغيل الموسيقى",
+  "Mood & details": "الأجواء والتفاصيل",
+  "Style": "النمط",
+  "Recording source": "مصدر التسجيل",
+  "New music starts after this track.": "تبدأ الموسيقى الجديدة بعد هذه المقطوعة.",
+  "Pause soundtrack": "إيقاف الموسيقى المصاحبة مؤقتًا",
+  "Play soundtrack": "تشغيل الموسيقى المصاحبة"
 }

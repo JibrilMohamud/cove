@@ -868,5 +868,19 @@
   "Account": "Compte",
   "Manage your reading preferences, account, and network.": "Gérez vos préférences de lecture, votre compte et votre réseau.",
   "Settings sections": "Sections des paramètres",
-  "Loading settings…": "Chargement des paramètres…"
+  "Loading settings…": "Chargement des paramètres…",
+  "Soundtrack": "Bande sonore",
+  "Close soundtrack": "Fermer la bande sonore",
+  "Finding music for this chapter…": "Recherche de musique pour ce chapitre…",
+  "Music is temporarily unavailable.": "La musique est temporairement indisponible.",
+  "No matching music for this passage yet.": "Aucune musique adaptée à ce passage pour le moment.",
+  "This recording is unavailable. Choose another track.": "Cet enregistrement est indisponible. Choisissez une autre piste.",
+  "Use play to resume music.": "Appuyez sur lecture pour reprendre la musique.",
+  "Seek soundtrack": "Changer la position de lecture",
+  "Mood & details": "Ambiance et détails",
+  "Style": "Style",
+  "Recording source": "Source de l’enregistrement",
+  "New music starts after this track.": "La nouvelle musique commence après cette piste.",
+  "Pause soundtrack": "Mettre la bande sonore en pause",
+  "Play soundtrack": "Lire la bande sonore"
 }
