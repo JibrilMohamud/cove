@@ -7,6 +7,8 @@ export type FastStorefrontVercelEnv = {
   COVE_FAST_STOREFRONT_ORIGIN?: string;
   COVE_FAST_STOREFRONT_PERCENT?: string;
   COVE_FAST_RELAY_KEY?: string;
+  COVE_NATIVE_PRODUCTION_RELAY?: string;
+  COVE_NATIVE_PRODUCTION_RELAY_KEY?: string;
 };
 
 /**
@@ -38,6 +40,8 @@ export function eligibleFastHomepage(request: Request, env: FastStorefrontVercel
     request.headers.has("x-fore-authenticated-user-id")
   )
     return false;
+  if (env.VERCEL_ENV === "production" && env.COVE_NATIVE_PRODUCTION_RELAY === "1")
+    return !!verifiedVercelClient(request);
   if (env.COVE_FAST_STOREFRONT_RELEASE_CERTIFIED !== "1") return false;
   if (env.VERCEL_ENV === "preview" && env.COVE_FAST_STOREFRONT_MODE === "preview") return true;
   if (env.VERCEL_ENV !== "production" || env.COVE_FAST_STOREFRONT_MODE !== "canary") return false;
@@ -84,8 +88,11 @@ export async function maybeProxyFastHomepage(
     reportPreviewRelay(env, "missing_verified_ingress", undefined, onPreviewDiagnostic);
     return null;
   }
-  const secret = env.COVE_FAST_RELAY_KEY;
-  const origin = env.COVE_FAST_STOREFRONT_ORIGIN;
+  const native = env.VERCEL_ENV === "production" && env.COVE_NATIVE_PRODUCTION_RELAY === "1";
+  const secret = native ? env.COVE_NATIVE_PRODUCTION_RELAY_KEY : env.COVE_FAST_RELAY_KEY;
+  const origin = native
+    ? "https://cove-storefront-production.cove-jibrilmohamud.workers.dev/"
+    : env.COVE_FAST_STOREFRONT_ORIGIN;
   if (!secret || !/^[a-f0-9]{64}$/.test(secret) || !origin) {
     reportPreviewRelay(env, "invalid_preview_configuration", undefined, onPreviewDiagnostic);
     return null;
@@ -100,7 +107,9 @@ export async function maybeProxyFastHomepage(
   // Never make a user-supplied URL into a privileged signed fetch target.
   if (
     target.protocol !== "https:" ||
-    !target.hostname.startsWith("cove-fast-") ||
+    (native
+      ? target.hostname !== "cove-storefront-production.cove-jibrilmohamud.workers.dev"
+      : !target.hostname.startsWith("cove-fast-")) ||
     !target.hostname.endsWith(".cove-jibrilmohamud.workers.dev") ||
     target.pathname !== "/" ||
     target.search ||
@@ -123,7 +132,9 @@ export async function maybeProxyFastHomepage(
     // Fail back to the unchanged SSR app if the new Worker is not healthy.
     if (
       !response.ok ||
-      response.headers.get("x-cove-renderer") !== "strangler-live" ||
+      (native
+        ? response.headers.get("x-cove-native-relay") !== nonce
+        : response.headers.get("x-cove-renderer") !== "strangler-live") ||
       !response.headers.get("content-type")?.includes("text/html")
     ) {
       reportPreviewRelay(env, "gateway_rejected", response.status, onPreviewDiagnostic);
@@ -151,6 +162,8 @@ export async function maybeProxyFastHomepage(
     reportPreviewRelay(env, "signed_gateway_success", response.status, onPreviewDiagnostic);
     const forwarded = new Headers(response.headers);
     forwarded.set("cache-control", "private, no-store");
+    if (native) forwarded.set("x-cove-renderer", "native-production");
+    forwarded.delete("x-cove-native-relay");
     for (const name of [
       "set-cookie",
       "content-encoding",

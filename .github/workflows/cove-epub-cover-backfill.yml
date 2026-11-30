@@ -1,0 +1,28 @@
+name: Cove EPUB cover backfill
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cove-epub-cover-backfill.yml"
+      - "scripts/release/run-cover-backfill.py"
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: cove-epub-cover-backfill
+  cancel-in-progress: false
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/release/run-cover-backfill.py ${{ matrix.shard }}

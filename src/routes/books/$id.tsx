@@ -10,9 +10,10 @@ export const Route = createFileRoute("/books/$id")({
 });
 function Page() {
   const { id } = Route.useParams();
+  const initialSeo = Route.useLoaderData();
   return (
     <SiteShell title="Book details">
-      <BookPage id={id} />
+      <BookPage id={id} initialSeo={initialSeo} />
     </SiteShell>
   );
 }

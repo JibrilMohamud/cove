@@ -82,8 +82,10 @@ jobs:
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.consolidated-gateway.production-candidate.jsonc
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.biosync-bridge-owner.production-candidate.jsonc
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.biosync-bridge-ingress.production-candidate.jsonc
+      - name: Build native production ingress
+        run: npx esbuild src/lib/native-production-ingress.worker.ts --bundle --format=esm --platform=browser --target=es2022 --minify --outfile=.output/production-consolidation/ingress.mjs
       - name: Export exact tested owner bundle for zero-traffic deployment
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 982 && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/production-latency-and-media' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           COVE_HANDOFF_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -96,6 +98,8 @@ jobs:
           import {execFileSync} from "node:child_process";
           const sha=execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim();
           const source=readFileSync(".output/production-consolidation/owner.mjs");
+          const ingress=readFileSync(".output/production-consolidation/ingress.mjs");
+          console.log("COVE_INGRESS_HANDOFF_V1 "+JSON.stringify({sha256:createHash("sha256").update(ingress).digest("hex"),base64:ingress.toString("base64")}));
           const gzip=gzipSync(source,{level:9});
           const digest=value=>createHash("sha256").update(value).digest("hex");
           const encoded=gzip.toString("base64"),width=12000;
@@ -104,7 +108,7 @@ jobs:
           for(let i=0;i<parts;i++)console.log("COVE_OWNER_HANDOFF_PART "+i+" "+encoded.slice(i*width,(i+1)*width));
           NODE
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 982 && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/production-latency-and-media' && github.event.pull_request.head.repo.full_name == github.repository
         with:
           name: reviewed-recovery-owner-module
           path: .output/production-consolidation/owner.mjs

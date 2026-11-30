@@ -2,6 +2,7 @@ import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
 import { recoveryReadBatch } from "./production-recovery-read-batch";
 import { recoveryCover, recoveryCoverPath } from "./production-recovery-cover";
+import { getCanonicalBook } from "../features/fore/catalog-model.server";
 import {
   recoveryFreePath,
   recoveryFilePath,
@@ -821,6 +822,28 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         if (Array.isArray(data.otherEditions))
           data.otherEditions = alternatives.filter((e) => authorized.has(e.productId));
         return recoveryJson(data);
+      }
+      // Anonymous SEO requires only current bibliographic metadata, not the
+      // full commerce/account/alternate-edition graph. The fresh owner check
+      // immediately before projection remains the authority.
+      const presentationMatch = request.method === "GET" &&
+        path.match(/^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})\/presentation$/);
+      if (presentationMatch) {
+        const territory = recoveryTerritory(request);
+        if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
+        try {
+          const db = nativeFencedBusinessDb(env.PRIMARY_DB);
+          const book = await getCanonicalBook(db, presentationMatch[1]);
+          if (!book || book.sourceName !== "gutenberg" || !book.productId)
+            return recoveryJson({ error: "Edition unavailable." }, 404);
+          const allowed = (await recoveryOwnerRows(env, territory, [book.productId]))[0];
+          if (!allowed || allowed.editionId !== book.editionId)
+            return recoveryJson({ error: "Edition unavailable." }, 451);
+          const projected = recoveryAvailableBook(book, allowed);
+          return recoveryJson({ book: projected, commerce: { offer: projected.offer, available: true } });
+        } catch {
+          return recoveryJson({ error: "Edition presentation unavailable." }, 503);
+        }
       }
       const bookMatch =
         request.method === "GET" &&
