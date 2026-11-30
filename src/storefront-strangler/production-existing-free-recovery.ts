@@ -201,6 +201,12 @@ export function recoveryAvailableBook(
     readingAvailability: { state: row.readingState },
     formats: {
       ...book.formats,
+      ...(row.readingState === "stored" && !book.formats?.["image/webp"]
+        ? {
+            "image/webp":
+              "/api/fore/books/" + encodeURIComponent(row.publicId || row.productId) + "/cover",
+          }
+        : {}),
       "application/epub+zip":
         "/api/fore/books/" + encodeURIComponent(row.publicId || row.productId) + "/epub",
     },

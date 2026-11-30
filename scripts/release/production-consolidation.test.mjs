@@ -122,3 +122,35 @@ test("maintenance publication recovery proves absence and cannot claim pending p
   assert.match(source,/if\s*\(\s*x\.cron\s*!==\s*"41 4 \* \* \*"/);
   assert.match(source,/new URL\(request\.url\)\.origin\s*!==\s*"https:\/\/legal-authority\.internal"/);
 });
+
+test("recovery detail reads use one fenced native batch with no cross-request reuse",async()=>{
+  await build({entryPoints:["src/storefront-strangler/production-recovery-read-batch.ts"],outfile:join(dir,"read-batch.mjs"),bundle:true,format:"esm",platform:"node"});
+  const {recoveryReadBatch}=await import(pathToFileURL(join(dir,"read-batch.mjs")).href);
+  const calls=[];
+  const make=(sql,values=[])=>({
+    sql,values,bind:(...next)=>make(sql,next),
+    first:async()=>{throw Error("unexpected singleton read")},
+    all:async()=>{throw Error("unexpected singleton read")},
+    run:async()=>{calls.push("run");return {success:true}}
+  });
+  const db={prepare:sql=>make(sql),batch:async statements=>{calls.push(statements.map(s=>s.values[0]));return statements.map(s=>({success:true,results:[{value:s.values[0]}]}))}};
+  const left=recoveryReadBatch(db),right=recoveryReadBatch(db);
+  const values=await Promise.all([left.prepare("SELECT ?").bind(1).first(),left.prepare("SELECT ?").bind(2).all(),right.prepare("SELECT ?").bind(3).first()]);
+  assert.deepEqual(values,[{value:1},{success:true,results:[{value:2}]},{value:3}]);
+  assert.deepEqual(calls,[[1,2],[3]]);
+  await left.prepare("UPDATE fixture SET value=?").bind(4).run();
+  assert.deepEqual(calls.at(-1),"run");
+  const broken=recoveryReadBatch({...db,batch:async()=>[]});
+  const failures=await Promise.allSettled([broken.prepare("SELECT ?").bind(1).first(),broken.prepare("SELECT ?").bind(2).all()]);
+  assert.ok(failures.every(f=>f.status==="rejected"));
+});
+
+test("recovery literary access cannot be forged or reused across books or markets",async()=>{
+  await build({entryPoints:["src/storefront-strangler/production-recovery-literary-access.ts"],outfile:join(dir,"literary-read.mjs"),bundle:true,format:"esm",platform:"node"});
+  const {mintRecoveryLiteraryRead,hasRecoveryLiteraryRead}=await import(pathToFileURL(join(dir,"literary-read.mjs")).href);
+  const receipt=mintRecoveryLiteraryRead("prd_gutenberg_84","US");
+  assert.equal(hasRecoveryLiteraryRead(receipt,"prd_gutenberg_84","US"),true);
+  for(const [token,id,territory] of [[{},"prd_gutenberg_84","US"],[receipt,"prd_gutenberg_85","US"],[receipt,"prd_gutenberg_84","AU"]])
+    assert.equal(hasRecoveryLiteraryRead(token,id,territory),false);
+  assert.throws(()=>mintRecoveryLiteraryRead("prd_paid","US"));
+});

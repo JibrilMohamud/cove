@@ -1,5 +1,7 @@
 import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
+import { recoveryReadBatch } from "./production-recovery-read-batch";
+import { recoveryCover, recoveryCoverPath } from "./production-recovery-cover";
 import {
   recoveryFreePath,
   recoveryFilePath,
@@ -171,7 +173,7 @@ const body = async (request: Request, max: number) => {
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 };
-function nativeBusinessEnv(env: Env, owner: Port): BackendEnv {
+function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEnv {
   if (!productionOwnerConfigured(env)) throw Error("production_persistence_not_enrolled");
   // Remove raw primary, separate literary storage and owner-only secrets.
   // Backend receives only the native business facade and closed command port.
@@ -189,7 +191,8 @@ function nativeBusinessEnv(env: Env, owner: Port): BackendEnv {
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
-  const db = bindPublicationOwner(nativeFencedBusinessDb(env.PRIMARY_DB), {
+  const fenced = nativeFencedBusinessDb(env.PRIMARY_DB);
+  const db = bindPublicationOwner(batchReads ? recoveryReadBatch(fenced) : fenced, {
     owner,
     secret: env.COVE_RIGHTS_OWNER_SECRET!,
     territory: "US",
@@ -395,7 +398,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       )
         return refuse();
       if (
-        [recoveryFreePath, recoveryFilePath, recoveryGrantPath].includes(route) &&
+        [recoveryFreePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath].includes(route) &&
         new URL(request.url).origin === "https://legal-authority.internal"
       ) {
         try {
@@ -407,6 +410,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
             });
           }
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
+          if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);
         } catch (error) {
           console.warn(
@@ -826,13 +830,15 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
             "/api/fore/books/$1/detail",
           )
           .match(
-            /^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})(?:\/(detail|epub|download\/epub|preview\/epub))?$/,
+            /^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})(?:\/(detail|epub|download\/epub|preview\/epub|cover))?$/,
           );
       if (bookMatch) {
         const territory = recoveryTerritory(request);
         if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
         const id = await recoveryProduct(env, bookMatch[1]);
         if (!id) return recoveryJson({ error: "Edition unavailable." }, 451);
+        if (bookMatch[2] === "cover")
+          return await ownerCall(env, recoveryCoverPath, { territory, productId: id });
         if (bookMatch[2] && bookMatch[2].endsWith("epub"))
           return await ownerCall(env, recoveryFilePath, {
             territory,
@@ -844,10 +850,16 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
         const response = await backend.fetch(
           request,
-          nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+          nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true),
           this.ctx,
         );
         if (!response.ok) return response;
+        const project = (data: unknown) => {
+          const result = recoveryJson(data);
+          const timing = response.headers.get("server-timing");
+          if (timing) result.headers.set("server-timing", timing);
+          return result;
+        };
         const data = (await response.json()) as CatalogBook & {
           book?: CatalogBook;
           commerce?: { offer?: CatalogBook["offer"]; available?: boolean; canReadFull?: boolean };
@@ -864,9 +876,9 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           }
           if (Array.isArray(data.editions))
             data.editions = data.editions.filter((e) => e.productId === id);
-          return recoveryJson(data);
+          return project(data);
         }
-        return recoveryJson(recoveryAvailableBook(data, allowed));
+        return project(recoveryAvailableBook(data, allowed));
       }
       // A text-profile request must pass the same fresh source/evidence and
       // durable withdrawal checks as opening its book. Recording delivery has
@@ -889,7 +901,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         const response = await backend.fetch(
           request,
           {
-            ...nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+            ...nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true),
             RECOVERY_LITERARY_READ: mintRecoveryLiteraryRead(id, territory),
           } as BackendEnv,
           this.ctx,

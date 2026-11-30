@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - "scripts/release/update-quarantined-owner*"
+      - "src/storefront-strangler/production-recovery-*.ts"
+      - "scripts/*epub-covers.py"
       - "src/storefront-strangler/production-consolidated-*.worker.ts"
       - "src/storefront-strangler/production-quarantine-owner.ts"
       - "src/storefront-strangler/production-quarantine-metadata.ts"
@@ -52,6 +54,11 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Verify offline cover extraction and private publication
+        run: |
+          python3 -m pip install Pillow==11.3.0
+          python3 scripts/test-extract-epub-covers.py
+          python3 scripts/test-backfill-private-epub-covers.py
       - run: node --test scripts/release/production-consolidation.test.mjs scripts/release/archive-production-biosync-bridge.test.mjs
       - run: node --test scripts/release/production-owner-cutover.test.mjs scripts/release/update-quarantined-owner.test.mjs
       - run: python3 -m unittest scripts.audio_pipeline.test_biosync_production_owner_transport
