@@ -1,17 +1,20 @@
-import type { CatalogBook } from "../features/fore/client";
+import type { AccountData, CatalogBook } from "../features/fore/client";
+import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { parseSearchInput, buildSqlFilters, d1Sort } from "../features/fore/search.server";
 import {
   recoveryTerritory,
   recoveryOwnerRows,
   recoveryAvailableBook,
+  type RecoveryEnv,
+  type RecoveryPresentationRow,
 } from "./production-existing-free-recovery";
 export function quarantineUnavailable() {
   return Response.json(
     { error: "This service is temporarily unavailable while Cove verifies distribution rights." },
     { status: 451, headers: { "cache-control": "private, no-store" } },
-  ) as any;
+  );
 }
-export function quarantineBookMetadata(book: any) {
+export function quarantineBookMetadata(book: CatalogBook): CatalogBook {
   return {
     id: book.id,
     productId: book.productId,
@@ -19,7 +22,7 @@ export function quarantineBookMetadata(book: any) {
     publicProductId: book.publicProductId,
     publicEditionId: book.publicEditionId,
     title: book.title,
-    authors: (book.authors || []).map((a: any) => ({ name: a.name })),
+    authors: (book.authors || []).map((a) => ({ name: a.name })),
     languages: book.languages || [],
     subjects: [],
     bookshelves: [],
@@ -29,10 +32,10 @@ export function quarantineBookMetadata(book: any) {
     readingAvailability: { state: "unavailable" },
   };
 }
-export async function quarantineAccountResponse(response: any, env: any, request: any) {
+export async function quarantineAccountResponse(response: Response, env: RecoveryEnv, request: Request) {
   if (!response.ok) return response;
-  const account = (await response.json()) as any;
-  if (!Array.isArray(account.library) || account.library.some((row: any) => !row || !row.book))
+  const account = (await response.json()) as AccountData;
+  if (!Array.isArray(account.library) || account.library.some((row) => !row || !row.book))
     throw Error("quarantine_account_projection_invalid");
   const headers = new Headers(response.headers);
   headers.delete("content-length");
@@ -44,14 +47,14 @@ export async function quarantineAccountResponse(response: any, env: any, request
       account.library
         .map((row: any) => row.book.productId)
         .filter(
-          (id: any) =>
+          (id): id is string =>
             typeof id === "string" &&
             /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id),
         ),
     ),
   ];
   const territory = recoveryTerritory(request),
-    byId = new Map();
+    byId = new Map<string, RecoveryPresentationRow>();
   // Bound recovery work; unavailable batches do not erase the private library.
   for (let i = 0; i < Math.min(ids.length, 600); i += 60) {
     try {
@@ -65,15 +68,25 @@ export async function quarantineAccountResponse(response: any, env: any, request
     {
       ...account,
       library: account.library.map((row: any) => {
-        const allowed = byId.get(row.book.productId);
+        const allowed = byId.get(row.book.productId || "");
         if (allowed) return { ...row, book: recoveryAvailableBook(row.book, allowed) };
         return { ...row, book: quarantineBookMetadata(row.book) };
       }),
     },
     { status: response.status, headers },
-  ) as any;
+  );
 }
-function sourceCover(row: any) {
+type CatalogRow = {
+  public_id: string;
+  edition_public_id: string | null;
+  edition_id: string;
+  source_external_id: string;
+  title: string;
+  language: string;
+  cover_url: string | null;
+  authors_json: string | null;
+};
+function sourceCover(row: CatalogRow): Record<string, string> {
   const id = row.source_external_id;
   if (!/^[1-9][0-9]{0,8}$/.test(id) || row.edition_id !== "ed_gutenberg_" + id) return {};
   const cover = row.cover_url;
@@ -86,22 +99,22 @@ function sourceCover(row: any) {
     return {};
   return { "image/jpeg": cover };
 }
-export async function quarantineCatalogResponse(request: any, db: any) {
+export async function quarantineCatalogResponse(request: Request, db: CatalogDB) {
   const p = new URL(request.url).searchParams;
-  const reply = (body: any, status: any = 200) =>
-    Response.json(body, { status, headers: { "cache-control": "private, no-store" } }) as any;
+  const reply = (body: unknown, status = 200) =>
+    Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
   const page = Number(p.get("page") || 1),
     limit = Number(p.get("limit") || 24);
   const q = (p.get("q") || p.get("search") || "").trim().toLowerCase();
   const sort = p.get("sort") || (q ? "relevance" : "popular");
   const languages = p
     .getAll("language")
-    .flatMap((v: any) => v.split(","))
-    .filter((v: any) => v && v !== "all");
+    .flatMap((v) => v.split(","))
+    .filter((v) => v && v !== "all");
   const formats = p
     .getAll("format")
-    .flatMap((v: any) => v.split(","))
-    .filter((v: any) => v && v !== "all");
+    .flatMap((v) => v.split(","))
+    .filter((v) => v && v !== "all");
   if (
     !Number.isInteger(page) ||
     page < 1 ||
@@ -111,7 +124,7 @@ export async function quarantineCatalogResponse(request: any, db: any) {
     limit > 60 ||
     q.length > 160 ||
     languages.length > 12 ||
-    languages.some((v: any) => !/^[a-zA-Z0-9-]{2,16}$/.test(v)) ||
+    languages.some((v) => !/^[a-zA-Z0-9-]{2,16}$/.test(v)) ||
     formats.length > 6
   )
     return reply({ error: "Invalid catalog search." }, 400);
@@ -131,7 +144,7 @@ export async function quarantineCatalogResponse(request: any, db: any) {
       cached: false,
       search: { queryId: null, backend: "d1-free-rights", processingTimeMs: 0, pageSize: limit },
     });
-  if (!["US", "AU"].includes(territory)) return empty();
+  if (territory !== "US" && territory !== "AU") return empty();
   if (
     input.deals ||
     input.preorder ||
@@ -165,7 +178,7 @@ export async function quarantineCatalogResponse(request: any, db: any) {
     where.push("catalog_search_fts MATCH ?");
     values.push(
       "{title contributors_text isbn13} : (" +
-        words.map((word: any) => '"' + word + '"').join(" AND ") +
+        words.map((word) => '"' + word + '"').join(" AND ") +
         ")",
     );
   }
@@ -206,10 +219,10 @@ export async function quarantineCatalogResponse(request: any, db: any) {
         " LIMIT ? OFFSET ?",
     )
     .bind(...values, limit + 1, (page - 1) * limit)
-    .all();
+    .all<CatalogRow>();
   const hasNext = result.results.length > limit;
   const count = (page - 1) * limit + Math.min(result.results.length, limit) + (hasNext ? 1 : 0);
-  const results = result.results.slice(0, limit).map((r: any) => ({
+  const results: CatalogBook[] = result.results.slice(0, limit).map((r) => ({
     id: r.public_id,
     publicProductId: r.public_id,
     publicEditionId: r.edition_public_id || undefined,
@@ -217,7 +230,7 @@ export async function quarantineCatalogResponse(request: any, db: any) {
     sourceExternalId: r.source_external_id,
     sourceName: "gutenberg",
     title: r.title,
-    authors: JSON.parse(r.authors_json || "[]").map((name: any) => ({ name })),
+    authors: (JSON.parse(r.authors_json || "[]") as string[]).map((name) => ({ name })),
     languages: [r.language],
     subjects: [],
     bookshelves: [],
