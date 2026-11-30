@@ -142,7 +142,12 @@ export function BookCard({
   }
   return (
     <article className="book-card">
-      <Link className="cover-link" to={book.publicProductId ? productPath(book) : editionPath(book)} onClick={onOpen} preload={false}>
+      <Link
+        className="cover-link"
+        to={book.publicProductId ? productPath(book) : editionPath(book)}
+        onClick={onOpen}
+        preload={false}
+      >
         <BookArt key={book.editionId || book.id} book={book} priority={priority} />
         <span className="cover-open">
           Explore book <ArrowUpRight size={17} />
@@ -165,7 +170,12 @@ export function BookCard({
               .split(" -- ")[0]
           )}
         </p>
-        <Link to={book.publicProductId ? productPath(book) : editionPath(book)} className="book-title" onClick={onOpen} preload={false}>
+        <Link
+          to={book.publicProductId ? productPath(book) : editionPath(book)}
+          className="book-title"
+          onClick={onOpen}
+          preload={false}
+        >
           {book.title}
         </Link>
         <p className="book-author">
