@@ -421,6 +421,10 @@ export function ReaderPage({ id }: { id: string }) {
   const formatRef = useRef(formatInfo);
   formatRef.current = formatInfo;
   chromeVisibleRef.current = chromeVisible;
+  // The selection toolbar is ephemeral, but an active composer owns its
+  // passage. A portaled group/member menu can live outside the dialog DOM.
+  const composerActive = useRef(false);
+  composerActive.current = !!socialCompose || noteOpen;
   const selectionTouched = useRef(false);
   const selectionVisible = useRef(false);
   selectionVisible.current = !!selection;
@@ -429,7 +433,7 @@ export function ReaderPage({ id }: { id: string }) {
   }, [selection?.cfi]);
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
-      if (!selectionVisible.current || selectionTouched.current) return;
+      if (composerActive.current || !selectionVisible.current || selectionTouched.current) return;
       const target = event.target as Element | null;
       if (target?.closest(".selection-toolbar, .annotation-popover, [role='dialog']")) return;
       setSelection(null);
@@ -1144,7 +1148,7 @@ export function ReaderPage({ id }: { id: string }) {
           if (anchor) return;
           const selectedText = contents.window.getSelection()?.toString().trim();
           if (!selectedText) {
-            if (!selectionTouched.current) setSelection(null);
+            if (!composerActive.current && !selectionTouched.current) setSelection(null);
             hideChrome();
           }
         });
@@ -1225,7 +1229,7 @@ export function ReaderPage({ id }: { id: string }) {
       });
       r.on("markClicked", (cfi: string, mark: any) => {
         const a = annotationRef.current.find((x) => x.cfi === cfi && matchesReadingBook(x.bookId));
-        if (a) {
+        if (a && !composerActive.current) {
           setActiveAnnotation(a);
           setSelection(null);
         }
