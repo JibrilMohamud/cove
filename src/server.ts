@@ -246,18 +246,21 @@ export default {
         foreEnv.FORE_ENVIRONMENT === "production" ||
         foreEnv.VERCEL_ENV === "production" ||
         Boolean(foreEnv.FORE_BACKEND_URL && foreEnv.FORE_BACKEND_TOKEN);
-      const guarded = liveHomeNeedsUnavailableStatus(request, normalized, requireVerifiedBootstrap)
-        ? new Response(renderErrorPage(), {
-            status: 503,
-            headers: {
-              "content-type": "text/html; charset=utf-8",
-              "cache-control": "no-store",
-              "server-timing": sanitizedStagingCatalogFailureTiming(
-                normalized.headers.get("server-timing"),
-              ),
-            },
-          })
-        : normalized;
+      let guarded = normalized;
+      if (liveHomeNeedsUnavailableStatus(request, normalized, requireVerifiedBootstrap)) {
+        // Preserve the real storefront shell and its independently authorized client
+        // recovery instead of replacing navigation with a generic error document.
+        // The response remains a non-cacheable 503: failed live rights bootstrap
+        // must never count as a successful first paint or authorize any content.
+        const headers = new Headers(normalized.headers);
+        headers.set("cache-control", "no-store");
+        headers.set(
+          "server-timing",
+          sanitizedStagingCatalogFailureTiming(normalized.headers.get("server-timing")),
+        );
+        headers.delete("content-length");
+        guarded = new Response(normalized.body, { status: 503, headers });
+      }
       const secured = applySecurityHeaders(request, cachePublicDocument(request, guarded), foreEnv);
       // Server Timing exposes aggregate durations only, never cookies, paths,
       // visitor data, catalog contents or backend credentials. These timings
