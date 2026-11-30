@@ -107,6 +107,8 @@ try {
   assert.equal(await page.getByText("Original CORE experience").count(), 1);
 
   await page.goto(origin + "/");
+  await page.getByRole("button", { name: "Filter and discover books" }).click();
+  await page.locator("#thin-filter-dialog[open]").waitFor();
   await page.locator("#thin-discovery-query").fill("hope and adventure");
   await page.locator('#thin-discovery-form button[type="submit"]').click();
   await page.getByText("Example title").waitFor();
@@ -127,9 +129,12 @@ try {
   assert.match(await page.locator("#thin-discovery-status").innerText(), /suggestions/);
   assert.equal(calls.discovery, 3, "Post-load API recovery must work without reloading the page");
 
+  await page.getByRole("button", { name: "Close filters" }).click();
+  await page.locator("#thin-filter-dialog[open]").waitFor({ state: "detached" });
   await page.locator("#thin-merchandising").scrollIntoViewIfNeeded();
   await page.getByText("Featured collection").waitFor();
   assert.equal(calls.merchandising, 1);
+  await page.getByRole("button", { name: "Filter and discover books" }).click();
   await page.locator('[data-thin-filter="sort"]').selectOption("released");
   await page.waitForURL("**/store?sort=released");
   assert.equal(await page.getByText("Original CORE experience").count(), 1);

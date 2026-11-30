@@ -29,7 +29,18 @@ export async function recoveryCover(env: RecoveryEnv, sql: AuthoritySql, raw: un
     return recoveryJson({ error: "Cover unavailable." }, 404);
   const key = "derived/epub-covers/" + row.sourceId + "/" + row.assetHash + ".webp";
   const object = (await env.BUCKET.get(key)) as CoverObject | null;
-  const metadata = object?.customMetadata;
+  let metadata = object?.customMetadata;
+  if (object && !metadata?.["source-sha256"]) {
+    const receipt = await env.BUCKET.get(key + ".json");
+    if (!receipt || receipt.size > 4096) return recoveryJson({ error: "Cover unavailable." }, 404);
+    try {
+      metadata = JSON.parse(
+        new TextDecoder().decode(await bounded(new Response(receipt.body), 4096)),
+      ) as Record<string, string>;
+    } catch {
+      return recoveryJson({ error: "Cover unavailable." }, 404);
+    }
+  }
   if (
     !object ||
     object.size < 12 ||

@@ -100,6 +100,8 @@ export default {
         COVE_FAST_STOREFRONT_ORIGIN?: string;
         COVE_FAST_STOREFRONT_PERCENT?: string;
         COVE_FAST_RELAY_KEY?: string;
+        COVE_NATIVE_PRODUCTION_RELAY?: string;
+        COVE_NATIVE_PRODUCTION_RELAY_KEY?: string;
         VERCEL_ENV?: string;
         FORE_PUBLIC_URL?: string;
         FORE_ENVIRONMENT?: string;
@@ -175,7 +177,8 @@ export default {
         !staging &&
         request.method === "GET" &&
         new URL(request.url).pathname === "/" &&
-        foreEnv.COVE_FAST_STOREFRONT_RELEASE_CERTIFIED === "1"
+        (foreEnv.COVE_FAST_STOREFRONT_RELEASE_CERTIFIED === "1" ||
+          foreEnv.COVE_NATIVE_PRODUCTION_RELAY === "1")
       ) {
         const { maybeProxyFastHomepage } = await import("./lib/fast-storefront-proxy.server");
         const fast = await maybeProxyFastHomepage(request, foreEnv, (reason) => {
