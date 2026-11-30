@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 MAX_EPUB = 25 * 1024 * 1024
 MAX_EXPANDED = 60 * 1024 * 1024
@@ -41,6 +41,70 @@ def target(base, href):
     if result.startswith("../") or result in (".", ".."):
         raise ValueError("EPUB path escapes archive")
     return result
+
+
+def render_text_page(document):
+    """Reflow the first readable page into a bounded, script-free thumbnail."""
+    body = next((n for n in document.iter() if local_name(n) == "body"), None)
+    if body is None:
+        raise ValueError("no first-page body")
+    pieces = []
+    ignored = {"script", "style", "nav", "iframe", "object", "embed", "svg", "form",
+               "template", "noscript", "audio", "video"}
+
+    def visit(node):
+        tag = local_name(node)
+        if (tag in ignored or "hidden" in node.attrib or
+                node.get("aria-hidden") == "true"):
+            return
+        if tag in {"p", "div", "h1", "h2", "h3", "h4", "br", "li", "section"}:
+            pieces.append("\n")
+        if node.text:
+            pieces.append(node.text)
+        for child in node:
+            visit(child)
+            if child.tail:
+                pieces.append(child.tail)
+        if tag in {"p", "div", "h1", "h2", "h3", "h4", "li", "section"}:
+            pieces.append("\n")
+
+    visit(body)
+    content = "".join(pieces)[:6000]
+    paragraphs = [" ".join(p.split()) for p in content.splitlines() if p.strip()]
+    if not paragraphs:
+        raise ValueError("no first-page text")
+    image = Image.new("RGB", (480, 720), "#fffdf8")
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype("DejaVuSerif.ttf", 19)
+    except OSError:
+        font = ImageFont.load_default(size=19)
+    x, y, width = 36, 40, 408
+    for paragraph in paragraphs:
+        line = ""
+        for word in paragraph.split():
+            for part in [word[i:i + 24] for i in range(0, len(word), 24)]:
+                candidate = (line + " " + part).strip()
+                if line and draw.textlength(candidate, font=font) > width:
+                    draw.text((x, y), line, font=font, fill="#242424")
+                    y += 27
+                    line = part
+                else:
+                    line = candidate
+                if y > 650:
+                    break
+            if y > 650:
+                break
+        if y <= 650 and line:
+            draw.text((x, y), line, font=font, fill="#242424")
+            y += 35
+        if y > 650:
+            break
+    draw.line((36, 680, 444, 680), fill="#d6d0c4", width=1)
+    draw.text((36, 687), "FIRST PAGE", font=ImageFont.load_default(), fill="#77716a")
+    output = io.BytesIO()
+    image.save(output, "WEBP", quality=82, method=4)
+    return output.getvalue()
 
 
 def extract(data):
@@ -68,7 +132,7 @@ def extract(data):
 
         def xml(name):
             value = read(name, MAX_XML)
-            if re.search(br"<!\\s*(DOCTYPE|ENTITY)", value, re.I):
+            if b"\x00" in value or re.search(br"<!\s*(DOCTYPE|ENTITY)", value, re.I):
                 raise ValueError("unsupported XML declaration")
             return ET.fromstring(value)
 
@@ -107,7 +171,8 @@ def extract(data):
                       if local_name(n) == "itemref" and n.get("linear") != "no"), None)
         if first is not None:
             page = target(opf, items[first.attrib["idref"]].attrib["href"])
-            for node in xml(page).iter():
+            document = xml(page)
+            for node in document.iter():
                 if local_name(node) not in ("img", "image"):
                     continue
                 href = node.get("src") or node.get("href") or node.get(
@@ -116,7 +181,8 @@ def extract(data):
                     name = target(page, href)
                     if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
                         return raster(name), "first-page-image", name
-        raise ValueError("no extractable raster cover; needs separate page rendering")
+            return render_text_page(document), "first-page-text", page
+        raise ValueError("no readable first page")
 
 
 def run(manifest, source_dir, output_dir):
