@@ -5,7 +5,10 @@ import { ownerUserIdPattern } from "./owner-user-id";
 import { validateStoredEpub } from "../features/fore/stored-epub.server";
 import { bounded, fetchGutenbergEpub } from "../features/fore/api.server";
 import { sha256Hex } from "../features/fore/gutenberg-federation.server";
-import { PRODUCTION_OWNER_OBJECT, type ProductionPersistenceEnv } from "./production-persistence-enrollment";
+import {
+  PRODUCTION_OWNER_OBJECT,
+  type ProductionPersistenceEnv,
+} from "./production-persistence-enrollment";
 import type { AuthoritySql } from "./legal-authority-core";
 import type { CatalogBook } from "../features/fore/client";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
@@ -146,9 +149,7 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
       continue;
     allowed.push({ ...row, readingState: stored ? "stored" : "on-demand" });
   }
-  return allowed.filter(
-    (row, i) => allowed.findIndex((x) => x.productId === row.productId) === i,
-  );
+  return allowed.filter((row, i) => allowed.findIndex((x) => x.productId === row.productId) === i);
 }
 export async function recoveryOwnerRows(env: RecoveryEnv, territory: string | null, ids: string[]) {
   if (!territory || !ids.length) return [];
@@ -177,9 +178,7 @@ export function recoveryProductLookup(ref: string): [string, string[]] {
 export async function recoveryProduct(env: RecoveryEnv, ref: string) {
   if (!/^(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90}|prd_[A-Za-z0-9_-]{1,150})$/.test(ref)) return null;
   const [sql, binds] = recoveryProductLookup(ref);
-  const row = await recoveryDb(env).prepare(sql)
-    .bind(...binds)
-    .first<{ id: string }>();
+  const row = await recoveryDb(env).prepare(sql).bind(...binds).first<{ id: string }>();
   return row && /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(row.id)
     ? row.id
     : null;
@@ -245,7 +244,11 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
   } else {
     // Existing vetted US public-domain source only. No regional or paid fallback.
     if (!row.sourceUrl) throw Error("existing_free_source_unavailable");
-    const upstream = await fetchGutenbergEpub(row.sourceUrl, { ...env, DB: recoveryDb(env) }, "pg_us");
+    const upstream = await fetchGutenbergEpub(
+      row.sourceUrl,
+      { ...env, DB: recoveryDb(env) },
+      "pg_us",
+    );
     if (!upstream.ok) {
       await upstream.body?.cancel();
       return recoveryJson(
