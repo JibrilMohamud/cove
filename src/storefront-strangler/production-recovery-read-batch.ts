@@ -15,7 +15,7 @@ type SessionDb = CatalogDB & {
  * No cache, no cross-request state, no change to mutations or their admission.
  * Only the recovery detail/profile handlers create this request-owned facade. */
 export function recoveryReadBatch(db: SessionDb): CatalogDB {
-  let pending: Pending[] = [];
+  const pending: Pending[] = [];
   let scheduled = false;
   const issued = new WeakMap<Statement, Statement>();
 

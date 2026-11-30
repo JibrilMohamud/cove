@@ -1,7 +1,11 @@
 import { bounded } from "../features/fore/api.server";
 import { sha256Hex } from "../features/fore/gutenberg-federation.server";
 import type { AuthoritySql } from "./legal-authority-core";
-import { recoveryFreeRows, recoveryJson, type RecoveryEnv } from "./production-existing-free-recovery";
+import {
+  recoveryFreeRows,
+  recoveryJson,
+  type RecoveryEnv,
+} from "./production-existing-free-recovery";
 
 export const recoveryCoverPath = "/production/existing-free-cover";
 const maxCoverBytes = 512 * 1024;
