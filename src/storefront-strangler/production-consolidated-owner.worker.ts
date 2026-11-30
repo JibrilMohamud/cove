@@ -787,10 +787,14 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           this.ctx,
         );
         if (!response.ok) return response;
-        const data = (await response.json());
+        const data = (await response.json()) as {
+          publicProductId?: string;
+          productId?: string;
+          otherEditions?: { productId: string }[];
+        };
         const id = await recoveryProduct(env, String(data.publicProductId || data.productId || ""));
         if (!id) return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
-        const alternatives = Array.isArray(data.otherEditions) ? data.otherEditions : [];
+        const alternatives: { productId: string }[] = Array.isArray(data.otherEditions) ? data.otherEditions : [];
         const ids = [
           ...new Set([
             id,
@@ -843,7 +847,11 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           this.ctx,
         );
         if (!response.ok) return response;
-        const data = (await response.json());
+        const data = (await response.json()) as CatalogBook & {
+          book?: CatalogBook;
+          commerce?: { offer?: CatalogBook["offer"]; available?: boolean; canReadFull?: boolean };
+          editions?: { productId: string }[];
+        };
         if (!(await recoveryOwnerRows(env, territory, [id])).length)
           return recoveryJson({ error: "Edition unavailable." }, 451);
         if (data.book) {
