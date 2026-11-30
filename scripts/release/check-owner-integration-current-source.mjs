@@ -39,10 +39,10 @@ const current=currentWriterSites();
 const reconciled=reconcileWriterSites(current,review);
 assert.deepEqual(reconciled.unknown,[],"Unreviewed current SQL cannot pass");
 assert.deepEqual(reconciled.stale,[],"Stale current SQL cannot pass");
-assert.equal(current.length,46,"The reviewed 46-site post-October boundary changed");
-const counts=Object.fromEntries(["isolated-test-fixture","non-authorizing-write","private-owner-qa-executor","owner-command-required"]
+assert.equal(current.length,47,"The reviewed 46 historical sites plus recovered owner-only free-library site changed");
+const counts=Object.fromEntries(["isolated-test-fixture","non-authorizing-write","private-owner-qa-executor","private-production-owner-executor","owner-command-required"]
   .map(d=>[d,review.sites.filter(s=>s.disposition===d).length]));
-assert.deepEqual(counts,{"isolated-test-fixture":1,"non-authorizing-write":22,"private-owner-qa-executor":23,"owner-command-required":0});
+assert.deepEqual(counts,{"isolated-test-fixture":1,"non-authorizing-write":22,"private-owner-qa-executor":23,"private-production-owner-executor":1,"owner-command-required":0});
 assert.ok(review.sites.every(s=>s.productionOwnerGuarded===false),
   "Current source audit cannot certify deployed ownership");
 // PR #916: validate the exact new imported identity helper, and restore
@@ -58,6 +58,19 @@ for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
     const fixed="expires = new Date(Date.parse(issued) + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),",original="expires = new Date(Date.now() + Number(policy.token_ttl_seconds || 300) * 1000).toISOString(),";
     assert.equal(reviewed.split(fixed).length,2,"Expected exact EPUB grant clock correction");
     reviewed=reviewed.replace(fixed,original);
+  }
+  // PR982 exposes existing pure read helpers to the recovered owner adapter.
+  // Reverse exactly the two exports in each file; every other byte and SQL
+  // literal must still reproduce the historical integration review.
+  if(path==="src/features/fore/api.server.ts") for(const name of ["bounded","fetchGutenbergEpub"]) {
+    const needle="export async function "+name+"(";
+    assert.equal(reviewed.split(needle).length,2);
+    reviewed=reviewed.replace(needle,"async function "+name+"(");
+  }
+  if(path==="src/features/fore/search.server.ts") for(const name of ["buildSqlFilters","d1Sort"]) {
+    const needle="export function "+name+"(";
+    assert.equal(reviewed.split(needle).length,2);
+    reviewed=reviewed.replace(needle,"function "+name+"(");
   }
   const actual=createHash("sha256").update(reviewed).digest("hex");
   assert.equal(actual,pin,"New current source change requires independent legal/caller review: "+path);
@@ -168,14 +181,15 @@ assert.equal(createHash("sha256").update(priorOwner,"utf8").digest("hex"),
   "BioSync owner changes must be ONLY reviewed QA enroll/deny additions");
 assert.equal(current.filter(s=>s.file==="src/features/fore/api.server.ts").length,0,
   "Shared API regained a direct protected SQL site");
-console.log("PASS: 12 historical integrated source pins, exact detached commerce owner/identity delta, and prior reversible owner edits; 46 literal SQL sites reconciled (0 owner-required); historical attestation claims remain historical, not recertified.");
+console.log("PASS: 12 historical integrated source pins, exact detached commerce owner/identity delta, and prior reversible owner edits; 47 literal SQL sites reconciled (0 owner-required); historical attestation claims remain historical, not recertified.");
 console.log("NO-GO: source closure is not active D1 binding/token exclusivity or current rightsholder authority.");
 
 // 2026-11-24: the explicitly primary-only QA facade cannot initialize state.
 // All native/writable environments retain their original initialization and
 // diagnostic semantics. Remove ONLY this guard to restore every prior API byte.
 const guardedStateInit = "  if (\n    (db as typeof db & { covePrimaryOnlyReadTransport?: boolean }).covePrimaryOnlyReadTransport !==\n    true\n  )\n    await ensureCatalogState(env);";
-const currentApi=readFileSync("src/features/fore/api.server.ts","utf8");
+let currentApi=readFileSync("src/features/fore/api.server.ts","utf8");
+for(const name of ["bounded","fetchGutenbergEpub"])currentApi=currentApi.replace("export async function "+name+"(","async function "+name+"(");
 assert.equal(currentApi.split(guardedStateInit).length,2);
 assert.equal(createHash("sha256").update(currentApi.replace(guardedStateInit,"  await ensureCatalogState(env);")).digest("hex"),
   "ba30108f629d7e8c6c488ac34f831ce1f36814f96c4c4f9c0763418db78ed262",
