@@ -24,6 +24,7 @@ import {
   api,
   authorOf,
   coverOf,
+  coverCandidates,
   bookPath,
   productPath,
   editionPath,
@@ -53,14 +54,16 @@ export function BookArt({
   className?: string;
   priority?: boolean;
 }) {
-  const [broken, setBroken] = useState(false);
-  const url = coverOf(book);
+  const candidates = coverCandidates(book);
+  const [failed, setFailed] = useState<string[]>([]);
+  const url = candidates.find((candidate) => !failed.includes(candidate));
+  useEffect(() => setFailed([]), [book.id, book.editionId]);
   return (
     <div className={"book-art " + className}>
-      {url && !broken ? (
+      {url ? (
         <img
           src={url}
-          onError={() => setBroken(true)}
+          onError={() => setFailed((previous) => [...previous, url])}
           alt={"Cover of " + book.title}
           loading={priority ? "eager" : "lazy"}
           fetchPriority={priority ? "high" : "auto"}
@@ -141,7 +144,7 @@ export function BookCard({
   }
   return (
     <article className="book-card">
-      <Link className="cover-link" to={editionPath(book)} onClick={onOpen} preload={false}>
+      <Link className="cover-link" to={book.publicProductId ? productPath(book) : editionPath(book)} onClick={onOpen} preload={false}>
         <BookArt book={book} priority={priority} />
         <span className="cover-open">
           Explore book <ArrowUpRight size={17} />
@@ -164,7 +167,7 @@ export function BookCard({
               .split(" -- ")[0]
           )}
         </p>
-        <Link to={editionPath(book)} className="book-title" onClick={onOpen} preload={false}>
+        <Link to={book.publicProductId ? productPath(book) : editionPath(book)} className="book-title" onClick={onOpen} preload={false}>
           {book.title}
         </Link>
         <p className="book-author">

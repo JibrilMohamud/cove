@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Offline extraction from explicitly approved local EPUBs; never fetches network resources.
+
+Input JSON: [{"id":"84","epub":"84.epub","sha256":"...","approved_public_cover":true}].
+Output: epub/<id>.webp and an extraction receipt. No automatic public publication.
+Requires Pillow. Supply a rights-approved manifest, not an unreviewed bucket listing.
+"""
+import argparse
+import hashlib
+import io
+import json
+import posixpath
+import re
+import warnings
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree as ET
+
+from PIL import Image, ImageOps
+
+MAX_EPUB = 25 * 1024 * 1024
+MAX_EXPANDED = 60 * 1024 * 1024
+MAX_XML = 1024 * 1024
+MAX_IMAGE = 8 * 1024 * 1024
+Image.MAX_IMAGE_PIXELS = 20_000_000
+
+
+def local_name(node):
+    return node.tag.rsplit("}", 1)[-1]
+
+
+def target(base, href):
+    ref = urlsplit(href)
+    if ref.scheme or ref.netloc or ref.query or not ref.path:
+        raise ValueError("remote or invalid EPUB reference")
+    value = unquote(ref.path)
+    if value.startswith("/") or "\\" in value:
+        raise ValueError("absolute EPUB path")
+    result = posixpath.normpath(posixpath.join(posixpath.dirname(base), value))
+    if result.startswith("../") or result in (".", ".."):
+        raise ValueError("EPUB path escapes archive")
+    return result
+
+
+def extract(data):
+    if len(data) > MAX_EPUB:
+        raise ValueError("EPUB too large")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        names = {entry.filename for entry in entries}
+        if (len(entries) > 3000 or len(names) != len(entries)
+                or sum(entry.file_size for entry in entries) > MAX_EXPANDED
+                or any(entry.flag_bits & 1 or entry.filename.startswith("/")
+                       or ".." in entry.filename.split("/") for entry in entries)
+                or "META-INF/encryption.xml" in names):
+            raise ValueError("unsafe or encrypted EPUB")
+
+        def read(name, limit):
+            info = archive.getinfo(name)
+            if info.file_size > limit:
+                raise ValueError("EPUB entry too large")
+            with archive.open(info) as stream:
+                value = stream.read(limit + 1)
+            if len(value) > limit:
+                raise ValueError("EPUB entry exceeds bound")
+            return value
+
+        def xml(name):
+            value = read(name, MAX_XML)
+            if re.search(br"<!\\s*(DOCTYPE|ENTITY)", value, re.I):
+                raise ValueError("unsupported XML declaration")
+            return ET.fromstring(value)
+
+        if read("mimetype", 100) != b"application/epub+zip":
+            raise ValueError("invalid EPUB mimetype")
+        container = xml("META-INF/container.xml")
+        root = next(n for n in container.iter() if local_name(n) == "rootfile")
+        opf = target("", root.attrib["full-path"])
+        package = xml(opf)
+        items = {n.get("id"): n for n in package.iter() if local_name(n) == "item"}
+        declared = next((n for n in items.values()
+                         if "cover-image" in n.get("properties", "").split()), None)
+        if declared is None:
+            cover_id = next((n.get("content") for n in package.iter()
+                             if local_name(n) == "meta" and n.get("name") == "cover"), None)
+            declared = items.get(cover_id)
+
+        def raster(name):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(io.BytesIO(read(name, MAX_IMAGE))) as image:
+                    if image.format not in ("JPEG", "PNG", "WEBP", "GIF"):
+                        raise ValueError("unsupported cover image")
+                    image.load()
+                    picture = ImageOps.exif_transpose(image).convert("RGB")
+                    picture.thumbnail((480, 720), Image.Resampling.LANCZOS)
+                    output = io.BytesIO()
+                    picture.save(output, "WEBP", quality=82, method=4)
+                    return output.getvalue()
+
+        if declared is not None and declared.get("media-type") in (
+                "image/jpeg", "image/png", "image/webp", "image/gif"):
+            name = target(opf, declared.attrib["href"])
+            return raster(name), "declared-cover", name
+        first = next((n for n in package.iter()
+                      if local_name(n) == "itemref" and n.get("linear") != "no"), None)
+        if first is not None:
+            page = target(opf, items[first.attrib["idref"]].attrib["href"])
+            for node in xml(page).iter():
+                if local_name(node) not in ("img", "image"):
+                    continue
+                href = node.get("src") or node.get("href") or node.get(
+                    "{http://www.w3.org/1999/xlink}href")
+                if href:
+                    name = target(page, href)
+                    if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+                        return raster(name), "first-page-image", name
+        raise ValueError("no extractable raster cover; needs separate page rendering")
+
+
+def run(manifest, source_dir, output_dir):
+    source_dir = source_dir.resolve()
+    destination = output_dir / "epub"
+    destination.mkdir(parents=True, exist_ok=True)
+    receipt = []
+    seen = set()
+    for row in manifest:
+        identifier = str(row.get("id", ""))
+        try:
+            if (not re.fullmatch(r"[1-9][0-9]{0,8}", identifier)
+                    or identifier in seen or row.get("approved_public_cover") is not True):
+                raise ValueError("missing approval or invalid/duplicate source ID")
+            seen.add(identifier)
+            path = (source_dir / row["epub"]).resolve()
+            if not path.is_relative_to(source_dir) or path.stat().st_size > MAX_EPUB:
+                raise ValueError("invalid source path or size")
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != row.get("sha256"):
+                raise ValueError("EPUB SHA-256 mismatch")
+            image, method, name = extract(data)
+            key = identifier + ".webp"
+            temporary = destination / (key + ".tmp")
+            temporary.write_bytes(image)
+            temporary.replace(destination / key)
+            receipt.append({"id": identifier, "status": "extracted",
+                            "key": "epub/" + key, "source_sha256": digest,
+                            "cover_sha256": hashlib.sha256(image).hexdigest(),
+                            "method": method, "entry": name, "bytes": len(image)})
+        except (OSError, ValueError, KeyError, StopIteration, RuntimeError,
+                ET.ParseError, zipfile.BadZipFile, Image.DecompressionBombError,
+                Image.DecompressionBombWarning) as error:
+            receipt.append({"id": identifier, "status": "skipped", "reason": str(error)})
+    (output_dir / "cover-receipt.json").write_text(
+        json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return receipt
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("source_dir", type=Path)
+    parser.add_argument("output_dir", type=Path)
+    args = parser.parse_args()
+    rows = run(json.loads(args.manifest.read_text()), args.source_dir, args.output_dir)
+    print(json.dumps({"extracted": sum(r["status"] == "extracted" for r in rows),
+                      "skipped": sum(r["status"] == "skipped" for r in rows)}))
