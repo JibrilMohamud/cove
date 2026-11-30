@@ -85,9 +85,8 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
   if (!ids.length || marketIsWithdrawn(sql, input.territory)) return [];
   const clock = baselineClock(sql);
   const at = new Date().toISOString();
-  const result = await recoveryDb(env).prepare(
-    recoveryFreeSql.replace("__IDS__", ids.map(() => "?").join(",")),
-  )
+  const result = await recoveryDb(env)
+    .prepare(recoveryFreeSql.replace("__IDS__", ids.map(() => "?").join(",")))
     .bind(...ids, input.territory, at, at, at, at, at, at, at, at)
     .all<RecoveryDbRow>();
   const now = baselineClock(sql);
@@ -178,12 +177,18 @@ export function recoveryProductLookup(ref: string): [string, string[]] {
 export async function recoveryProduct(env: RecoveryEnv, ref: string) {
   if (!/^(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90}|prd_[A-Za-z0-9_-]{1,150})$/.test(ref)) return null;
   const [sql, binds] = recoveryProductLookup(ref);
-  const row = await recoveryDb(env).prepare(sql).bind(...binds).first<{ id: string }>();
+  const row = await recoveryDb(env)
+    .prepare(sql)
+    .bind(...binds)
+    .first<{ id: string }>();
   return row && /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(row.id)
     ? row.id
     : null;
 }
-export function recoveryAvailableBook(book: CatalogBook, row: RecoveryPresentationRow): CatalogBook {
+export function recoveryAvailableBook(
+  book: CatalogBook,
+  row: RecoveryPresentationRow,
+): CatalogBook {
   return {
     ...book,
     productId: row.productId,
@@ -292,9 +297,10 @@ export async function recoveryGrant(env: RecoveryEnv, sql: AuthoritySql, raw: un
   const row = (await recoveryFreeRows(env, sql, scope))[0];
   if (!row) return recoveryJson({ error: "Public-domain access unavailable." }, 451);
   const at = new Date().toISOString();
-  const result = await recoveryDb(env).prepare(
-    "INSERT INTO entitlements(id,user_id,product_id,entitlement_type,status,source,granted_at,updated_at) SELECT ?,?,p.id,'public-domain','active','gutenberg',?,? FROM products p JOIN gutenberg_source_cache c ON c.id=? WHERE p.id=? AND p.source_name='gutenberg' AND c.id=p.source_external_id AND c.rights_status='public-domain' AND c.commercial_use_status='approved' AND c.ingest_status='active' AND c.rights_evidence_id IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(c.rights_territories_json) j WHERE upper(j.value)=?) AND NOT EXISTS(SELECT 1 FROM entitlements prior WHERE prior.user_id=? AND prior.product_id=p.id AND prior.entitlement_type='public-domain' AND prior.status='revoked') ON CONFLICT(user_id,product_id,entitlement_type) WHERE status='active' DO NOTHING",
-  )
+  const result = await recoveryDb(env)
+    .prepare(
+      "INSERT INTO entitlements(id,user_id,product_id,entitlement_type,status,source,granted_at,updated_at) SELECT ?,?,p.id,'public-domain','active','gutenberg',?,? FROM products p JOIN gutenberg_source_cache c ON c.id=? WHERE p.id=? AND p.source_name='gutenberg' AND c.id=p.source_external_id AND c.rights_status='public-domain' AND c.commercial_use_status='approved' AND c.ingest_status='active' AND c.rights_evidence_id IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(c.rights_territories_json) j WHERE upper(j.value)=?) AND NOT EXISTS(SELECT 1 FROM entitlements prior WHERE prior.user_id=? AND prior.product_id=p.id AND prior.entitlement_type='public-domain' AND prior.status='revoked') ON CONFLICT(user_id,product_id,entitlement_type) WHERE status='active' DO NOTHING",
+    )
     .bind(
       crypto.randomUUID(),
       input.userId,
@@ -306,9 +312,10 @@ export async function recoveryGrant(env: RecoveryEnv, sql: AuthoritySql, raw: un
       input.userId,
     )
     .run();
-  const live = await recoveryDb(env).prepare(
-    "SELECT 1 ok FROM entitlements WHERE user_id=? AND product_id=? AND entitlement_type='public-domain' AND status='active' LIMIT 1",
-  )
+  const live = await recoveryDb(env)
+    .prepare(
+      "SELECT 1 ok FROM entitlements WHERE user_id=? AND product_id=? AND entitlement_type='public-domain' AND status='active' LIMIT 1",
+    )
     .bind(input.userId, row.productId)
     .first();
   if (!live || !(await recoveryFreeRows(env, sql, scope)).length)

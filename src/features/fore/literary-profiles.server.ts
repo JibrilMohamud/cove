@@ -1201,8 +1201,10 @@ export async function handleLiteraryProfiles(
     throw new ApiError(404, "Book unavailable");
   if (
     product.source_name !== "upload" &&
-    !(product.source_name === "gutenberg" &&
-      hasRecoveryLiteraryRead(env.RECOVERY_LITERARY_READ, product.id, territory)) &&
+    !(
+      product.source_name === "gutenberg" &&
+      hasRecoveryLiteraryRead(env.RECOVERY_LITERARY_READ, product.id, territory)
+    ) &&
     !(await resolveProductRights(env.DB, product.id, territory, { persist: false })).allowed
   )
     throw new ApiError(404, "This edition is unavailable in your storefront");
