@@ -118,7 +118,7 @@ test("maintenance publication recovery proves absence and cannot claim pending p
   assert.equal(checks,1);
   const source=readFileSync("src/storefront-strangler/production-consolidated-owner.worker.ts","utf8");
   assert.ok(source.includes("WHERE state='pending' OR published_epoch IS NULL LIMIT 1"));
-  assert.ok(source.includes('if(route===OWNER_PUBLICATION_RECOVERY_PATH)'));
-  assert.ok(source.includes('if(x.cron!=="41 4 * * *"'));
-  assert.ok(source.includes('new URL(request.url).origin!=="https://legal-authority.internal"'));
+  assert.match(source,/if\s*\(\s*route\s*===\s*OWNER_PUBLICATION_RECOVERY_PATH\s*\)/);
+  assert.match(source,/if\s*\(\s*x\.cron\s*!==\s*"41 4 \* \* \*"/);
+  assert.match(source,/new URL\(request\.url\)\.origin\s*!==\s*"https:\/\/legal-authority\.internal"/);
 });
