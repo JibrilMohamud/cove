@@ -1,4 +1,5 @@
 import type { CatalogBook } from "../features/fore/client";
+import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
 import {
   recoveryFreePath,
   recoveryFilePath,
@@ -887,7 +888,10 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return recoveryJson({ error: "This edition is unavailable in your storefront." }, 451);
         const response = await backend.fetch(
           request,
-          nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+          {
+            ...nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+            RECOVERY_LITERARY_READ: mintRecoveryLiteraryRead(id, territory),
+          } as BackendEnv,
           this.ctx,
         );
         if (!(await recoveryOwnerRows(env, territory, [id])).length)
