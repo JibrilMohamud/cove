@@ -23,7 +23,6 @@ import { toast } from "sonner";
 import {
   api,
   authorOf,
-  coverOf,
   coverCandidates,
   bookPath,
   productPath,
@@ -57,7 +56,6 @@ export function BookArt({
   const candidates = coverCandidates(book);
   const [failed, setFailed] = useState<string[]>([]);
   const url = candidates.find((candidate) => !failed.includes(candidate));
-  useEffect(() => setFailed([]), [book.id, book.editionId]);
   return (
     <div className={"book-art " + className}>
       {url ? (
@@ -145,7 +143,7 @@ export function BookCard({
   return (
     <article className="book-card">
       <Link className="cover-link" to={book.publicProductId ? productPath(book) : editionPath(book)} onClick={onOpen} preload={false}>
-        <BookArt book={book} priority={priority} />
+        <BookArt key={book.editionId || book.id} book={book} priority={priority} />
         <span className="cover-open">
           Explore book <ArrowUpRight size={17} />
         </span>

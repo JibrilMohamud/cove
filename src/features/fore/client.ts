@@ -233,9 +233,7 @@ export const coverCandidates = (b: CatalogBook): string[] => {
   const supplied = [b.formats?.["image/jpeg"], b.formats?.["image/png"], b.formats?.["image/webp"]];
   // A server-projected thumbnail must match the exact canonical edition.
   const extracted = canonical
-    ? supplied.find((url) =>
-        url === "https://covers.covereads.com/epub/" + sourceRef + ".webp",
-      )
+    ? supplied.find((url) => url === "https://covers.covereads.com/epub/" + sourceRef + ".webp")
     : undefined;
   return [
     ...new Set(
