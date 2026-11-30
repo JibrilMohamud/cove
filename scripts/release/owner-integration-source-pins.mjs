@@ -38,6 +38,17 @@ export function reverseColdHtmlLocalizationDelta(source) {
  }
  return source;
 }
+// Reconcile only the visibility of existing helpers used by the recovery path.
+// Removing these exact export keywords must reproduce the reviewed bytes.
+export function reverseProductionRecoveryExports(path,source) {
+ const names=path==="src/features/fore/api.server.ts"?["async function bounded(","async function fetchGutenbergEpub("]:["function buildSqlFilters(","function d1Sort("];
+ for(const name of names){
+   const introduced="export "+name;
+   assert.equal(source.split(introduced).length,2,"Exact recovery helper export required");
+   source=source.replace(introduced,name);
+ }
+ return source;
+}
 export function expectedCurrentOwnerIntegrationHash(path,historicalSha256) {
  assert.match(path,/^(?:src|scripts)\/[a-zA-Z0-9_./-]+\.[a-z]+$/);
  assert.match(historicalSha256,/^[a-f0-9]{64}$/,"Historical SHA receipt must remain valid");
@@ -45,7 +56,8 @@ export function expectedCurrentOwnerIntegrationHash(path,historicalSha256) {
  // before accepting their current hash. This is not a new source attestation.
  const reverse=path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta:
    path==="src/storefront-strangler/legal-authority.worker.ts"?reverseProductionQuarantineDelta:
-   path==="src/features/fore/localization.server.ts"?reverseColdHtmlLocalizationDelta:null;
+   path==="src/features/fore/localization.server.ts"?reverseColdHtmlLocalizationDelta:
+   ["src/features/fore/api.server.ts","src/features/fore/search.server.ts"].includes(path)?source=>reverseProductionRecoveryExports(path,source):null;
  if(reverse){
    const source=readFileSync(path,"utf8"),sha=s=>createHash("sha256").update(s).digest("hex");
    assert.equal(sha(reverse(source)),integrated[path],"Reversible delta must reconstruct the exact reviewed source");
