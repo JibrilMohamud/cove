@@ -14,7 +14,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def fixture(declared=True, legacy=False, href="cover.png"):
+def fixture(declared=True, legacy=False, href="cover.png", text_only=False):
     image = io.BytesIO()
     Image.new("RGB", (1600, 2400), "navy").save(image, "PNG")
     archive = io.BytesIO()
@@ -24,7 +24,10 @@ def fixture(declared=True, legacy=False, href="cover.png"):
         property_attr = ' properties="cover-image"' if declared and not legacy else ""
         metadata = '<meta name="cover" content="c"/>' if legacy else ""
         z.writestr("OEBPS/content.opf", f'<package><metadata>{metadata}</metadata><manifest><item id="c" href="{href}" media-type="image/png"{property_attr}/><item id="p" href="first.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="p"/></spine></package>')
-        z.writestr("OEBPS/first.xhtml", '<html><body><img src="cover.png"/></body></html>')
+        page = ('<html><body><h1>Chapter One</h1><p>First page text.</p>'
+                '<script>ignored()</script></body></html>' if text_only else
+                '<html><body><img src="cover.png"/></body></html>')
+        z.writestr("OEBPS/first.xhtml", page)
         z.writestr("OEBPS/cover.png", image.getvalue())
     return archive.getvalue()
 
@@ -40,6 +43,27 @@ class CoverTests(unittest.TestCase):
             with Image.open(io.BytesIO(image)) as decoded:
                 self.assertEqual(decoded.format, "WEBP")
                 self.assertEqual(decoded.size, (480, 720))
+
+    def test_text_page_rendered(self):
+        image, method, entry = module.extract(fixture(False, text_only=True))
+        self.assertEqual(method, "first-page-text")
+        self.assertEqual(entry, "OEBPS/first.xhtml")
+        with Image.open(io.BytesIO(image)) as decoded:
+            self.assertEqual(decoded.format, "WEBP")
+            self.assertEqual(decoded.size, (480, 720))
+            self.assertGreater(len(decoded.getcolors(480 * 720)), 2)
+
+    def test_xml_declarations_denied(self):
+        original = fixture()
+        archive = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(original)) as src, zipfile.ZipFile(archive, "w") as dst:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == "META-INF/container.xml":
+                    data = b'<!DOCTYPE container [<!ENTITY injected "x">]>' + data
+                dst.writestr(name, data)
+        with self.assertRaisesRegex(ValueError, "XML declaration"):
+            module.extract(archive.getvalue())
 
     def test_remote_cover_rejected(self):
         with self.assertRaises(ValueError):
