@@ -53,8 +53,12 @@ export function cleanNativeHeaders(headers: Headers) {
   const result = new Headers(headers);
   for (const name of Array.from(result.keys())) {
     if (
-      /^(?:x-cove-|x-vercel-|cf-|oai-authenticated-|oai-authentication-|cloudflare-workers-)/i.test(name) ||
-      /^(?:host|content-length|connection|transfer-encoding|forwarded|x-forwarded-for|x-forwarded-host|x-forwarded-proto|x-real-ip|x-fore-authenticated-user-id|x-fore-public-origin)$/i.test(name)
+      /^(?:x-cove-|x-vercel-|cf-|oai-authenticated-|oai-authentication-|cloudflare-workers-)/i.test(
+        name,
+      ) ||
+      /^(?:host|content-length|connection|transfer-encoding|forwarded|x-forwarded-for|x-forwarded-host|x-forwarded-proto|x-real-ip|x-fore-authenticated-user-id|x-fore-public-origin)$/i.test(
+        name,
+      )
     )
       result.delete(name);
   }
@@ -72,6 +76,8 @@ export async function nativeAppApi(request: Request, env: NativeAppEnv): Promise
   const headers = cleanNativeHeaders(request.headers);
   headers.set("x-cove-client-country", client.country);
   headers.set("x-cove-client-ip", client.ip);
+  headers.set("cf-connecting-ip", client.ip);
+  headers.set("cf-ipcountry", client.country);
   headers.set("x-cove-public-url", canonicalAppOrigin + path + url.search);
   try {
     const response = await env.COVE_FRONTEND_OWNER!.fetch(

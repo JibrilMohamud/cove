@@ -81,7 +81,12 @@ export async function resolveNativeWorkerBindings(
   // load Worker bindings. The staging flag can also identify our own Worker
   // when a framework wrapper has reconstructed the original Request.
   const cloudflareRequest = trustedWorkerCountry(request) !== null;
-  if (!cloudflareRequest && current.COVE_SSR_STAGING !== "1") return current;
+  if (
+    !cloudflareRequest &&
+    current.COVE_SSR_STAGING !== "1" &&
+    current.COVE_NATIVE_FRONTEND !== "1"
+  )
+    return current;
 
   try {
     const bindings = await loadBindings();

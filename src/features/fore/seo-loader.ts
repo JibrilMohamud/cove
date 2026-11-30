@@ -80,7 +80,9 @@ async function publicFetch(path: string) {
           : process.env;
     const response =
       (await proxyPersistenceApi(target, env)) ??
-      (env.COVE_NATIVE_FRONTEND === "1" ? new Response(null, { status: 503 }) : await fetch(target));
+      (env.COVE_NATIVE_FRONTEND === "1"
+        ? new Response(null, { status: 503 })
+        : await fetch(target));
     return response.ok ? await response.json() : null;
   } catch {
     return null;

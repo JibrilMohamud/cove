@@ -70,7 +70,8 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
           : process.env;
     const remoteRequired =
       env.COVE_NATIVE_FRONTEND === "1" ||
-      Boolean(env.FORE_BACKEND_URL && env.FORE_BACKEND_TOKEN) || env.VERCEL_ENV === "production";
+      Boolean(env.FORE_BACKEND_URL && env.FORE_BACKEND_TOKEN) ||
+      env.VERCEL_ENV === "production";
     const localDatabase = localEnvironment?.DB as { prepare?: unknown } | undefined;
     const localRightsAuthority = typeof localDatabase?.prepare === "function";
     const localReadFailure = { phase: "", kind: "" };

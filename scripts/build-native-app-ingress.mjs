@@ -29,5 +29,8 @@ const result = await build({
 });
 assert.ok(statSync(output).size < 48 * 1024, "Cold ingress must remain below 48 KiB");
 for (const input of Object.keys(result.metafile.inputs))
-  assert.doesNotMatch(input, /(?:node_modules|api\.server|catalog-model|persistence-backend|\/routes\/)/);
+  assert.doesNotMatch(
+    input,
+    /(?:node_modules|api\.server|catalog-model|persistence-backend|\/routes\/)/,
+  );
 console.log("Native full-app ingress bytes:", statSync(output).size);
