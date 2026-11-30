@@ -222,24 +222,28 @@ const localCovers = new Set([
   "1080",
   "46",
 ]);
-export const coverOf = (b: CatalogBook) => {
+export const coverCandidates = (b: CatalogBook): string[] => {
   const sourceRef = String(b.sourceExternalId ?? b.id);
-  // Only the matching canonical Gutenberg edition can use a bundled cover.
-  // External source IDs alone are not globally unique across aggregators.
   const canonical = !b.uploaded && b.editionId === "ed_gutenberg_" + sourceRef;
   const bundled = canonical
     ? (staticCoverPaths as Record<string, string>)[sourceRef] ||
       (localCovers.has(sourceRef) ? "/covers/" + sourceRef + ".jpg" : "")
     : "";
   const legacy = !b.editionId && !b.uploaded && !b.sourceName && localCovers.has(sourceRef);
-  return (
-    bundled ||
-    (legacy ? "/covers/" + sourceRef + ".jpg" : "") ||
-    b.formats?.["image/jpeg"] ||
-    b.formats?.["image/png"] ||
-    ""
-  );
+  const supplied = [b.formats?.["image/jpeg"], b.formats?.["image/png"], b.formats?.["image/webp"]];
+  // A server-projected thumbnail must match the exact canonical edition.
+  const extracted = canonical
+    ? supplied.find((url) => url === "https://covers.covereads.com/epub/" + sourceRef + ".webp")
+    : undefined;
+  return [
+    ...new Set(
+      [extracted, bundled, legacy ? "/covers/" + sourceRef + ".jpg" : "", ...supplied].filter(
+        (url): url is string => !!url,
+      ),
+    ),
+  ];
 };
+export const coverOf = (b: CatalogBook) => coverCandidates(b)[0] || "";
 export const bookPath = (id: string | number) => {
   const ref = String(id);
   return (ref.startsWith("prd_") ? "/books/" : "/book/") + encodeURIComponent(ref);
