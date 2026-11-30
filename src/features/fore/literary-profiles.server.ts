@@ -1,6 +1,7 @@
 import { z } from "zod/v3";
 import { countReadingUnits, estimateReadingTime } from "./reading-time";
 import { resolveProductRights } from "./rights.server";
+import { hasRecoveryLiteraryRead } from "../../storefront-strangler/production-recovery-literary-access";
 import type { CoveEnv } from "./api.server";
 import type { CoveIdentity } from "./auth.server";
 import { ApiError, json, readBody } from "./service";
@@ -32,6 +33,7 @@ import {
 } from "./literary-profile";
 
 export type LiteraryEnv = CoveEnv & {
+  RECOVERY_LITERARY_READ?: object;
   AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
   FORE_LITERARY_ACTUAL_UNIT_SETTLEMENT?: string;
   CONTENT_DB?: CoveEnv["DB"];
@@ -1199,6 +1201,8 @@ export async function handleLiteraryProfiles(
     throw new ApiError(404, "Book unavailable");
   if (
     product.source_name !== "upload" &&
+    !(product.source_name === "gutenberg" &&
+      hasRecoveryLiteraryRead(env.RECOVERY_LITERARY_READ, product.id, territory)) &&
     !(await resolveProductRights(env.DB, product.id, territory, { persist: false })).allowed
   )
     throw new ApiError(404, "This edition is unavailable in your storefront");
