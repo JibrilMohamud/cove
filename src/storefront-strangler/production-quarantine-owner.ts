@@ -77,11 +77,26 @@ const customerRecoveryRoutes = new Set([
   "GET /api/fore/health/ready",
   "GET /api/fore/service-status",
   ...[
-    "signup", "login", "verify", "resend", "reset", "email", "change-password",
-    "mfa/enroll", "mfa/verify", "mfa/unenroll", "passkey/registration/start",
-    "passkey/registration/verify", "passkey/authentication/start",
-    "passkey/authentication/verify", "passkey/update", "passkey/delete",
-    "sessions/signout-others", "logout", "password", "username",
+    "signup",
+    "login",
+    "verify",
+    "resend",
+    "reset",
+    "email",
+    "change-password",
+    "mfa/enroll",
+    "mfa/verify",
+    "mfa/unenroll",
+    "passkey/registration/start",
+    "passkey/registration/verify",
+    "passkey/authentication/start",
+    "passkey/authentication/verify",
+    "passkey/update",
+    "passkey/delete",
+    "sessions/signout-others",
+    "logout",
+    "password",
+    "username",
   ].map((route) => "POST /api/fore/auth/" + route),
 ]);
 export function quarantineCustomerRecoveryRoute(request: Request) {
@@ -95,29 +110,77 @@ export function quarantineCustomerRecoveryRoute(request: Request) {
  * its existing handler. It does not publish distribution grants or assets. */
 export function quarantineCustomerFeatureRoute(request: Request) {
   const path = new URL(request.url).pathname.replace(/^\/api\/fore/, "");
-  if (request.method === "GET") return [
-    "/wishlist", "/cart", "/orders", "/shelves", "/stats", "/notifications",
-    "/storefront/page", "/soundtracks/recordings", "/matching/preferences",
-    "/bookmarks", "/sync/clients", "/sync/bootstrap", "/sync/conflicts",
-    "/recommendations/taste", "/recommendations/account",
-  ].includes(path) || /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
-    /^\/sounds\/stations\/[a-z0-9-]+\/(?:recordings|books)$/.test(path) ||
-    /^\/(?:authors|series|publishers|imprints|works)\/[A-Za-z0-9_-]{1,160}$/.test(path) ||
-    /^\/social\/(?:sharing|members|network|discover|profile|journeys|reader|feed|me|arena|posts|lists|groups|polls|authors)(?:\/|$)/.test(path) ||
-    /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/books)?$/.test(path);
+  if (request.method === "GET")
+    return (
+      [
+        "/wishlist",
+        "/cart",
+        "/orders",
+        "/shelves",
+        "/stats",
+        "/notifications",
+        "/storefront/page",
+        "/soundtracks/recordings",
+        "/matching/preferences",
+        "/bookmarks",
+        "/sync/clients",
+        "/sync/bootstrap",
+        "/sync/conflicts",
+        "/recommendations/taste",
+        "/recommendations/account",
+      ].includes(path) ||
+      /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
+      /^\/sounds\/stations\/[a-z0-9-]+\/(?:recordings|books)$/.test(path) ||
+      /^\/(?:authors|series|publishers|imprints|works)\/[A-Za-z0-9_-]{1,160}$/.test(path) ||
+      /^\/social\/(?:sharing|members|network|discover|profile|journeys|reader|feed|me|arena|posts|lists|groups|polls|authors)(?:\/|$)/.test(
+        path,
+      ) ||
+      /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/books)?$/.test(path)
+    );
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false;
-  return ["/profile", "/wishlist/item", "/wishlist/sharing", "/cart/item", "/shelves", "/sessions", "/metrics", "/goals",
-    "/notifications/preferences", "/notifications/reader-presence", "/sync/register", "/sync/clients/revoke", "/sync/conflicts/resolve",
-    "/matching/preferences", "/matching/feedback", "/sounds/events",
-    "/recommendations/taste", "/recommendations/privacy", "/recommendations/reset", "/recommendations/feedback", "/recommendations/follow-author", "/recommendations/wishlist",
-  ].includes(path) || /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
+  return (
+    [
+      "/profile",
+      "/wishlist/item",
+      "/wishlist/sharing",
+      "/cart/item",
+      "/shelves",
+      "/sessions",
+      "/metrics",
+      "/goals",
+      "/notifications/preferences",
+      "/notifications/reader-presence",
+      "/sync/register",
+      "/sync/clients/revoke",
+      "/sync/conflicts/resolve",
+      "/matching/preferences",
+      "/matching/feedback",
+      "/sounds/events",
+      "/recommendations/taste",
+      "/recommendations/privacy",
+      "/recommendations/reset",
+      "/recommendations/feedback",
+      "/recommendations/follow-author",
+      "/recommendations/wishlist",
+    ].includes(path) ||
+    /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
     /^\/reviews\/[A-Za-z0-9_-]{1,160}\/(?:heart|report)$/.test(path) ||
     /^\/bookmarks\/[A-Za-z0-9_-]{1,160}$/.test(path) ||
-    /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/(?:books|order)(?:\/[A-Za-z0-9_-]{1,160})?)?$/.test(path) ||
-    /^\/social\/(?:profile|top-books|follow|follow-requests|block|mute|reader\/preferences|highlights|posts|lists|groups|polls|journeys|report)(?:\/|$)/.test(path);
+    /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/(?:books|order)(?:\/[A-Za-z0-9_-]{1,160})?)?$/.test(
+      path,
+    ) ||
+    /^\/social\/(?:profile|top-books|follow|follow-requests|block|mute|reader\/preferences|highlights|posts|lists|groups|polls|journeys|report)(?:\/|$)/.test(
+      path,
+    )
+  );
 }
 export function quarantineBusinessRoute(request: Request) {
-  if (maintenanceBusinessRoute(request) || quarantineCustomerRecoveryRoute(request) || quarantineCustomerFeatureRoute(request)) return true;
+  if (
+    maintenanceBusinessRoute(request) ||
+    quarantineCustomerRecoveryRoute(request) ||
+    quarantineCustomerFeatureRoute(request)
+  )
+    return true;
   const url = new URL(request.url);
   return (
     !url.search && request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund"

@@ -8,34 +8,89 @@ import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rat
 
 /** One request-owned native read batch, followed by the existing durable
  * owner's fresh source/evidence/withdrawal authorization. No rights cache. */
-export async function productionRecoveryFirstPaint(request: Request, env: any, includeUiMessages = true) {
+export async function productionRecoveryFirstPaint(
+  request: Request,
+  env: any,
+  includeUiMessages = true,
+) {
   if (!productionQuarantineConfigured(env)) throw Error("recovery_first_paint_not_enrolled");
   const country = recoveryTerritory(request);
   if (!country) throw Error("recovery_first_paint_country_required");
   const began = performance.now();
-  await enforceFirstPaintRateLimit(env, "search:catalog:ip:" + (request.headers.get("cf-connecting-ip") || request.headers.get("x-cove-client-ip") || "anonymous"), 180);
+  await enforceFirstPaintRateLimit(
+    env,
+    "search:catalog:ip:" +
+      (request.headers.get("cf-connecting-ip") ||
+        request.headers.get("x-cove-client-ip") ||
+        "anonymous"),
+    180,
+  );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
   const db = ownerFirstPaintReadDb(env.PRIMARY_DB, metrics);
   let homepageRows: Record<string, unknown>[] | null = null;
-  const catalogRequest = new Request(new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url), { headers: request.headers, signal: request.signal });
+  const catalogRequest = new Request(
+    new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url),
+    { headers: request.headers, signal: request.signal },
+  );
   const [context, metadata] = await Promise.all([
-    resolveStorefrontContext(db, request, null, "US", true, rows => { homepageRows = rows; }, undefined, includeUiMessages),
+    resolveStorefrontContext(
+      db,
+      request,
+      null,
+      "US",
+      true,
+      (rows) => {
+        homepageRows = rows;
+      },
+      undefined,
+      includeUiMessages,
+    ),
     quarantineCatalogResponse(catalogRequest, db),
   ]);
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;
   const authorized = await recoveryCatalog(env, catalogRequest, metadata);
   if (!authorized.ok) throw Error("recovery_first_paint_catalog_unavailable");
-  const data = await authorized.json() as StorefrontBootstrap["catalog"];
+  const data = (await authorized.json()) as StorefrontBootstrap["catalog"];
   // Metadata stays browseable; delivery capabilities only come from owner rows.
   // Empty territories receive a complete storefront, never a generic 451 page.
-  const results = data.results.filter(book => book.sourceName === "gutenberg" && book.offer?.type === "public-domain" && book.offer.amountMinor === 0 && book.offer.currency === context.currency && ["stored", "on-demand"].includes(book.readingAvailability?.state || ""));
+  const results = data.results.filter(
+    (book) =>
+      book.sourceName === "gutenberg" &&
+      book.offer?.type === "public-domain" &&
+      book.offer.amountMinor === 0 &&
+      book.offer.currency === context.currency &&
+      ["stored", "on-demand"].includes(book.readingAvailability?.state || ""),
+  );
   const bootstrap = {
     context,
-    page: { path: "/", pageType: "home", title: "Bookstore", heading: "Bookstore", canonical: "/", query: {} },
-    catalog: { ...data, results, count: results.length, countPending: !!data.countPending || data.count > results.length, next: results.length ? data.next : null, preview: true },
-    catalogQuery: new URLSearchParams({ search: "", sort: "popular", page: "1", currency: context.currency }).toString(),
+    page: {
+      path: "/",
+      pageType: "home",
+      title: "Bookstore",
+      heading: "Bookstore",
+      canonical: "/",
+      query: {},
+    },
+    catalog: {
+      ...data,
+      results,
+      count: results.length,
+      countPending: !!data.countPending || data.count > results.length,
+      next: results.length ? data.next : null,
+      preview: true,
+    },
+    catalogQuery: new URLSearchParams({
+      search: "",
+      sort: "popular",
+      page: "1",
+      currency: context.currency,
+    }).toString(),
     at: Date.now(),
   } as StorefrontBootstrap;
-  return { bootstrap, metrics, timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${(performance.now()-began-readMs).toFixed(1)}, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now()-began).toFixed(1)}` };
+  return {
+    bootstrap,
+    metrics,
+    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${(performance.now() - began - readMs).toFixed(1)}, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
+  };
 }

@@ -168,12 +168,21 @@ export async function readOwnerFirstPaint(
       "accept-language": input.language,
     },
   });
-  if ((env as OwnerFirstPaintEnv & { COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED?: string }).COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED === "1") {
+  if (
+    (env as OwnerFirstPaintEnv & { COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED?: string })
+      .COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED === "1"
+  ) {
     const { productionRecoveryFirstPaint } = await import("./production-recovery-first-paint");
     const result = await productionRecoveryFirstPaint(request, env, includeUiMessages);
-    return { schema: OWNER_FIRST_PAINT_SCHEMA, nonce: input.nonce, country: input.country,
-      primaryId: OWNER_FIRST_PAINT_PRIMARY, body: JSON.stringify(result.bootstrap),
-      timing: result.timing, metrics: result.metrics };
+    return {
+      schema: OWNER_FIRST_PAINT_SCHEMA,
+      nonce: input.nonce,
+      country: input.country,
+      primaryId: OWNER_FIRST_PAINT_PRIMARY,
+      body: JSON.stringify(result.bootstrap),
+      timing: result.timing,
+      metrics: result.metrics,
+    };
   }
   // Reuse the exact current market, taxonomy, source/contract/DRM rights,
   // offer and public DTO implementation. The owner independently admits the

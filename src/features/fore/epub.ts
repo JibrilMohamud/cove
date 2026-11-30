@@ -232,8 +232,10 @@ async function sha256Hex(bytes: ArrayBuffer) {
 /** Licensed/public-domain content export. Deliberately contains no account or reading data. */
 export async function downloadBook(book: CatalogBook) {
   const original = await downloadableEpubBytes(String(book.id));
-  const bytes = book.sourceName === "gutenberg" && book.copyright === false
-    ? (await prepareEpub(original, book)).bytes : original;
+  const bytes =
+    book.sourceName === "gutenberg" && book.copyright === false
+      ? (await prepareEpub(original, book)).bytes
+      : original;
   downloadBlob(
     new Blob([bytes], { type: "application/epub+zip" }),
     safeDownloadName(book.title) + ".epub",

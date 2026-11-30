@@ -21,11 +21,17 @@ export async function maybeNativeThinFirstPaint(
 ): Promise<Response | null> {
   if (env.COVE_NATIVE_THIN_FIRST_PAINT !== "1") return null;
   const url = new URL(request.url);
-  const stage = env.COVE_SSR_STAGING === "1" && url.origin === "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev";
-  const production = env.COVE_SSR_STAGING !== "1" && env.FORE_ENVIRONMENT === "production" &&
-    ["https://www.covereads.com", "https://cove-storefront-production.cove-jibrilmohamud.workers.dev"].includes(url.origin);
-  if (!stage && !production)
-    throw Error("native_thin_first_paint_not_enrolled");
+  const stage =
+    env.COVE_SSR_STAGING === "1" &&
+    url.origin === "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev";
+  const production =
+    env.COVE_SSR_STAGING !== "1" &&
+    env.FORE_ENVIRONMENT === "production" &&
+    [
+      "https://www.covereads.com",
+      "https://cove-storefront-production.cove-jibrilmohamud.workers.dev",
+    ].includes(url.origin);
+  if (!stage && !production) throw Error("native_thin_first_paint_not_enrolled");
   if (request.method !== "GET" || url.pathname !== "/" || url.search) return null;
   for (const name of [
     "authorization",

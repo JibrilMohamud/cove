@@ -38,9 +38,10 @@ const candidate=readFileSync(SOURCE,"utf8");
 // bytes, and require an exact zero-authorizing-site review plus all four
 // precontext diagnostics. Any further code edit requires a new source review;
 // neither path is production release approval.
+// Re-reviewed PR982: only export existing bounded and vetted EPUB fetch helpers; no API SQL or authorization changes.
 // Re-reviewed 2026-11-23: guest-only single-snapshot/R2 deferral; zero protected
 // API SQL writers, original four precontext denial markers unchanged.
-const INTEGRATED_API_SHA256="9082ea9d354c964ee4955c11fb26472b637092806d30f7b2ec9cbaba15749a85";
+const INTEGRATED_API_SHA256="5b5ed3c6a39a6fc742d1a1f4e356ccd42045f61aab31a8a093378533fb66a7ca";
 if(createHash("sha256").update(candidate).digest("hex")===INTEGRATED_API_SHA256){
   assert.ok(candidate.includes(HELPER),"Integrated API lost bounded diagnostic helper");
   for(const [added] of PATCHES)

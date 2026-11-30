@@ -397,18 +397,6 @@
       "reason": "Evaluation history is written after resolving rights. Authorization re-evaluates grants; the recorded decision is not a reusable positive grant."
     },
     {
-      "siteId": "6d167fd59fee32b74bf0f187a8ab43406db330a45c07f250ad10f4600486e971",
-      "file": "src/features/fore/search.server.ts",
-      "line": 2324,
-      "functionName": "refreshSearchQualitySignals",
-      "table": "catalog_search_documents",
-      "operation": "UPDATE",
-      "sqlSha256": "b44b6a38f0afbbebca207293beeb8f920a9ab2f4d9429e3735fd6df1735d4846",
-      "disposition": "non-authorizing-write",
-      "productionOwnerGuarded": false,
-      "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization. Re-reviewed 2026-11-13 after the same-file facet SELECT-only planner change. This SQL digest, table, write scope, and non-authorizing classification remain unchanged."
-    },
-    {
       "siteId": "dfac1bd5bf6b7d2a8c7847c4c345889af57dc800dbf2c1031b9a36baa10e670d",
       "file": "src/features/fore/sync.server.ts",
       "line": 786,
@@ -578,6 +566,35 @@
       "productionOwnerGuarded": false,
       "commandFamily": "publication.materialize",
       "reason": "New exact canonical presentation projection inside the private QA-only materialization executor; derived from canonical rows under the durable publication hold. Runtime import containment is checked. This does not close any historical production writer."
+    },
+    {
+      "siteId": "a3a9136d8d33b56de9aef38558ab09a719fbb17166bbd195b4a0e0914919cb2c",
+      "file": "src/features/fore/search.server.ts",
+      "line": 2324,
+      "functionName": "refreshSearchQualitySignals",
+      "table": "catalog_search_documents",
+      "operation": "UPDATE",
+      "sqlSha256": "b44b6a38f0afbbebca207293beeb8f920a9ab2f4d9429e3735fd6df1735d4846",
+      "disposition": "non-authorizing-write",
+      "productionOwnerGuarded": false,
+      "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization. Re-reviewed 2026-11-13 after the same-file facet SELECT-only planner change. This SQL digest, table, write scope, and non-authorizing classification remain unchanged.",
+      "domain": "source_catalog",
+      "literal": true
+    },
+    {
+      "file": "src/storefront-strangler/production-existing-free-recovery.ts",
+      "line": 258,
+      "table": "entitlements",
+      "operation": "INSERT INTO",
+      "domain": "customer_permission",
+      "functionName": "recoveryGrant",
+      "sqlSha256": "63dfe9469995696dc34a02b519cc8d9dd2c5527aca810ec74ae69ddbd1e4f167",
+      "literal": true,
+      "siteId": "66f997453466125816f98b59e777533a511de6d41bac08d795b3f41cdd609659",
+      "disposition": "private-production-owner-executor",
+      "productionOwnerGuarded": false,
+      "commandFamily": "existing-source-backed-free-library",
+      "reason": "Recovered unchanged free-library INSERT from serving owner version 43d5f2dd. Internal authenticated DO-only command after persisted quarantine readiness, current source-backed territorial evidence and two-sided withdrawal checks. Explicit prior revocations remain vetoes. No new physical writer; source review alone is not deployment evidence."
     }
   ]
 }

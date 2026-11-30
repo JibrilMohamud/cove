@@ -79,5 +79,7 @@ test("reader music is opt-in, attributed, and chapter-aware", async ({ page, req
   // Closing removes every visible control while keeping the audio alive.
   await expect(pane).toBeHidden();
   expect(await page.locator(".reader-soundtrack audio").count()).toBe(1);
-  expect(await page.locator(".reader-soundtrack audio").evaluate(node => node.__qaPlayCalls)).toBe(1);
+  expect(
+    await page.locator(".reader-soundtrack audio").evaluate((node) => node.__qaPlayCalls),
+  ).toBe(1);
 });

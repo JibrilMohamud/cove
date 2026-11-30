@@ -1,4 +1,4 @@
-import {hasProductionQuarantineBusinessDb} from '../../storefront-strangler/production-quarantine-owner';
+import { hasProductionQuarantineBusinessDb } from "../../storefront-strangler/production-quarantine-owner";
 import { z } from "zod/v3";
 import { ApiError } from "./service";
 import {
@@ -92,7 +92,8 @@ export async function activeEntitlement(db: CatalogDB, userId: string | null, pr
 }
 
 async function territorialChannelFlags(db: CatalogDB, productId: string, territory: string) {
-  if(hasProductionQuarantineBusinessDb(db))return {subscriptionEligible:false,libraryEligible:false};
+  if (hasProductionQuarantineBusinessDb(db))
+    return { subscriptionEligible: false, libraryEligible: false };
   const rows = await db
     .prepare(
       `SELECT sales_channel FROM product_channel_availability WHERE product_id=? AND territory_code=upper(?) AND sales_channel IN ('subscription','library')`,
@@ -107,59 +108,103 @@ async function territorialChannelFlags(db: CatalogDB, productId: string, territo
 }
 
 export async function productDetail(db: any, externalId: any, userId: any, territory3: any = "US") {
-  const [book, product] = await Promise.all([getCanonicalBook(db, externalId, userId || void 0),resolveProduct(db, externalId, userId || void 0)]);
+  const [book, product] = await Promise.all([
+    getCanonicalBook(db, externalId, userId || void 0),
+    resolveProduct(db, externalId, userId || void 0),
+  ]);
   if (!book || !book.productId || !book.editionId)
     throw new ApiError(404, "This edition is unavailable.");
   const at2 = now();
-  const source4 = String(product.source_name), publicDomain = source4 === "gutenberg";
-  const [[offer, entitled, ratings, rankingRows, taxonomyRows, policy, wishlist], [rights2, channelFlags, preorder], distribution, editionRows, disclosure] = await Promise.all([
-    Promise.all(
-    [
+  const source4 = String(product.source_name),
+    publicDomain = source4 === "gutenberg";
+  const [
+    [offer, entitled, ratings, rankingRows, taxonomyRows, policy, wishlist],
+    [rights2, channelFlags, preorder],
+    distribution,
+    editionRows,
+    disclosure,
+  ] = await Promise.all([
+    Promise.all([
       effectiveOffer(db, product.id, territory3),
       activeEntitlement(db, userId, product.id),
-      db.prepare(
-        `SELECT COUNT(*) review_count,AVG(rating_steps)/2.0 average_rating,SUM(CASE WHEN rating_steps=10 THEN 1 ELSE 0 END) five_star,SUM(CASE WHEN rating_steps=8 THEN 1 ELSE 0 END) four_star,SUM(CASE WHEN rating_steps=6 THEN 1 ELSE 0 END) three_star,SUM(CASE WHEN rating_steps=4 THEN 1 ELSE 0 END) two_star,SUM(CASE WHEN rating_steps=2 THEN 1 ELSE 0 END) one_star FROM reviews WHERE book_id=? AND visibility='public' AND moderation='visible' AND rating_steps IS NOT NULL`
-      ).bind(String(book.sourceExternalId || book.id)).first(),
-      db.prepare(
-        "SELECT ranking_scope,ranking_key,rank,window,updated_at FROM product_rankings WHERE product_id=? ORDER BY ranking_scope,rank LIMIT 12"
-      ).bind(product.id).all(),
-      db.prepare(
-        `SELECT n.id,n.name,n.path,n.depth,etn.is_primary FROM edition_taxonomy_nodes etn JOIN storefront_taxonomy_nodes n ON n.id=etn.taxonomy_node_id WHERE etn.edition_id=? AND n.visible=1 ORDER BY etn.is_primary DESC,n.depth DESC LIMIT 20`
-      ).bind(book.editionId).all(),
-      db.prepare(
-        `SELECT * FROM preview_policies WHERE edition_id=? AND enabled=1 AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?)`
-      ).bind(book.editionId, at2, at2).first(),
-      userId ? db.prepare("SELECT * FROM wishlist_items WHERE user_id=? AND product_id=?").bind(userId, product.id).first() : Promise.resolve(null)
-    ]
-  ),
+      db
+        .prepare(
+          `SELECT COUNT(*) review_count,AVG(rating_steps)/2.0 average_rating,SUM(CASE WHEN rating_steps=10 THEN 1 ELSE 0 END) five_star,SUM(CASE WHEN rating_steps=8 THEN 1 ELSE 0 END) four_star,SUM(CASE WHEN rating_steps=6 THEN 1 ELSE 0 END) three_star,SUM(CASE WHEN rating_steps=4 THEN 1 ELSE 0 END) two_star,SUM(CASE WHEN rating_steps=2 THEN 1 ELSE 0 END) one_star FROM reviews WHERE book_id=? AND visibility='public' AND moderation='visible' AND rating_steps IS NOT NULL`,
+        )
+        .bind(String(book.sourceExternalId || book.id))
+        .first(),
+      db
+        .prepare(
+          "SELECT ranking_scope,ranking_key,rank,window,updated_at FROM product_rankings WHERE product_id=? ORDER BY ranking_scope,rank LIMIT 12",
+        )
+        .bind(product.id)
+        .all(),
+      db
+        .prepare(
+          `SELECT n.id,n.name,n.path,n.depth,etn.is_primary FROM edition_taxonomy_nodes etn JOIN storefront_taxonomy_nodes n ON n.id=etn.taxonomy_node_id WHERE etn.edition_id=? AND n.visible=1 ORDER BY etn.is_primary DESC,n.depth DESC LIMIT 20`,
+        )
+        .bind(book.editionId)
+        .all(),
+      db
+        .prepare(
+          `SELECT * FROM preview_policies WHERE edition_id=? AND enabled=1 AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?)`,
+        )
+        .bind(book.editionId, at2, at2)
+        .first(),
+      userId
+        ? db
+            .prepare("SELECT * FROM wishlist_items WHERE user_id=? AND product_id=?")
+            .bind(userId, product.id)
+            .first()
+        : Promise.resolve(null),
+    ]),
     Promise.all([
-    source4 === "upload" ? Promise.resolve(null) : resolveProductRights(db, product.id, territory3, { salesChannel: "retail" }),
-    source4 === "upload" ? Promise.resolve({ subscriptionEligible: false, libraryEligible: false }) : territorialChannelFlags(db, product.id, territory3),
-    source4 === "upload" ? Promise.resolve({
-      isPreorder: false,
-      accepting: true,
-      reason: null,
-      plan: null,
-      existing: null
-    }) : preorderPurchaseState(db, userId, product.id)
-  ]),
-    db.prepare(
-    `SELECT da.drm_status,da.downloadable,av.size_bytes,av.epub_version,av.version_number FROM digital_assets da LEFT JOIN asset_versions av ON av.id=da.current_version_id WHERE da.edition_id=? AND da.kind='epub' LIMIT 1`
-  ).bind(book.editionId).first(),
-    db.prepare(
-    `SELECT p.id product_id,p.public_id product_public_id,p.source_external_id,e.id edition_id,e.public_id edition_public_id,e.language,e.edition_number,e.publication_date,e.release_date,p.format,pub.name publisher,imp.name imprint
+      source4 === "upload"
+        ? Promise.resolve(null)
+        : resolveProductRights(db, product.id, territory3, { salesChannel: "retail" }),
+      source4 === "upload"
+        ? Promise.resolve({ subscriptionEligible: false, libraryEligible: false })
+        : territorialChannelFlags(db, product.id, territory3),
+      source4 === "upload"
+        ? Promise.resolve({
+            isPreorder: false,
+            accepting: true,
+            reason: null,
+            plan: null,
+            existing: null,
+          })
+        : preorderPurchaseState(db, userId, product.id),
+    ]),
+    db
+      .prepare(
+        `SELECT da.drm_status,da.downloadable,av.size_bytes,av.epub_version,av.version_number FROM digital_assets da LEFT JOIN asset_versions av ON av.id=da.current_version_id WHERE da.edition_id=? AND da.kind='epub' LIMIT 1`,
+      )
+      .bind(book.editionId)
+      .first(),
+    db
+      .prepare(
+        `SELECT p.id product_id,p.public_id product_public_id,p.source_external_id,e.id edition_id,e.public_id edition_public_id,e.language,e.edition_number,e.publication_date,e.release_date,p.format,pub.name publisher,imp.name imprint
     FROM editions e JOIN products p ON p.edition_id=e.id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
-    WHERE e.work_id=? AND p.storefront_status='active' ORDER BY CASE WHEN e.id=? THEN 0 ELSE 1 END,COALESCE(e.release_date,e.publication_date,'9999') DESC LIMIT 25`
-  ).bind(book.workId, book.editionId).all(),
-    db.prepare(
-    `SELECT d.* FROM publishing_publications pp JOIN publishing_publication_versions pv ON pv.publication_id=pp.id JOIN publishing_release_lifecycles l ON l.id=pv.lifecycle_id AND l.current_publication_version_id=pv.id JOIN publishing_publication_disclosures d ON d.publication_version_id=pv.id WHERE pp.product_id=? ORDER BY d.created_at DESC LIMIT 1`
-  ).bind(product.id).first()
+    WHERE e.work_id=? AND p.storefront_status='active' ORDER BY CASE WHEN e.id=? THEN 0 ELSE 1 END,COALESCE(e.release_date,e.publication_date,'9999') DESC LIMIT 25`,
+      )
+      .bind(book.workId, book.editionId)
+      .all(),
+    db
+      .prepare(
+        `SELECT d.* FROM publishing_publications pp JOIN publishing_publication_versions pv ON pv.publication_id=pp.id JOIN publishing_release_lifecycles l ON l.id=pv.lifecycle_id AND l.current_publication_version_id=pv.id JOIN publishing_publication_disclosures d ON d.publication_version_id=pv.id WHERE pp.product_id=? ORDER BY d.created_at DESC LIMIT 1`,
+      )
+      .bind(product.id)
+      .first(),
   ]);
   book.subscriptionEligible = channelFlags.subscriptionEligible;
   book.libraryEligible = channelFlags.libraryEligible;
-  const canReadFull = source4 === "upload" || entitled || publicDomain && !!rights2?.allowed;
+  const canReadFull = source4 === "upload" || entitled || (publicDomain && !!rights2?.allowed);
   const editionOffers = await Promise.all(
-    editionRows.results.map((r: any) => String(r.product_id) === product.id ? Promise.resolve(offer) : effectiveOffer(db, String(r.product_id), territory3))
+    editionRows.results.map((r: any) =>
+      String(r.product_id) === product.id
+        ? Promise.resolve(offer)
+        : effectiveOffer(db, String(r.product_id), territory3),
+    ),
   );
   const editions = editionRows.results.map((r: any, i: any) => ({
     editionId: String(r.edition_public_id || r.edition_id),
@@ -175,7 +220,7 @@ export async function productDetail(db: any, externalId: any, userId: any, terri
     publisher: String(r.publisher || ""),
     imprint: String(r.imprint || ""),
     offer: editionOffers[i],
-    current: String(r.edition_id) === String(book.editionId)
+    current: String(r.edition_id) === String(book.editionId),
   }));
   let publicBadges = [];
   try {
@@ -193,31 +238,37 @@ export async function productDetail(db: any, externalId: any, userId: any, terri
       canReadFull,
       publicDomain,
       source: source4,
-      rights: rights2 ? {
-        allowed: rights2.allowed,
-        reasonCode: rights2.reasonCode,
-        grantId: rights2.grantId,
-        licenseType: rights2.licenseType,
-        drmRequirement: rights2.drmRequirement
-      } : null,
-      preorder: preorder.isPreorder ? {
-        accepting: preorder.accepting,
-        reason: preorder.reason,
-        opensAt: preorder.plan?.opens_at || book.preorderDate || null,
-        releaseAt: preorder.plan?.release_at || book.releaseDate || null,
-        manuscriptDeadlineAt: preorder.plan?.manuscript_deadline_at || null,
-        paymentTiming: preorder.plan?.payment_timing || "charge_now",
-        priceGuaranteePolicy: preorder.plan?.price_guarantee_policy || "none",
-        cancellationPolicy: preorder.plan?.cancellation_policy || "customer_until_release",
-        status: preorder.plan?.status || "unconfigured",
-        existing: preorder.existing ? {
-          id: preorder.existing.id,
-          status: preorder.existing.status,
-          guaranteedPriceMinor: Number(preorder.existing.guaranteed_price_minor || 0),
-          currency: String(preorder.existing.currency || offer?.currency || "USD"),
-          createdAt: preorder.existing.created_at
-        } : null
-      } : null
+      rights: rights2
+        ? {
+            allowed: rights2.allowed,
+            reasonCode: rights2.reasonCode,
+            grantId: rights2.grantId,
+            licenseType: rights2.licenseType,
+            drmRequirement: rights2.drmRequirement,
+          }
+        : null,
+      preorder: preorder.isPreorder
+        ? {
+            accepting: preorder.accepting,
+            reason: preorder.reason,
+            opensAt: preorder.plan?.opens_at || book.preorderDate || null,
+            releaseAt: preorder.plan?.release_at || book.releaseDate || null,
+            manuscriptDeadlineAt: preorder.plan?.manuscript_deadline_at || null,
+            paymentTiming: preorder.plan?.payment_timing || "charge_now",
+            priceGuaranteePolicy: preorder.plan?.price_guarantee_policy || "none",
+            cancellationPolicy: preorder.plan?.cancellation_policy || "customer_until_release",
+            status: preorder.plan?.status || "unconfigured",
+            existing: preorder.existing
+              ? {
+                  id: preorder.existing.id,
+                  status: preorder.existing.status,
+                  guaranteedPriceMinor: Number(preorder.existing.guaranteed_price_minor || 0),
+                  currency: String(preorder.existing.currency || offer?.currency || "USD"),
+                  createdAt: preorder.existing.created_at,
+                }
+              : null,
+          }
+        : null,
     },
     ratings: {
       average: Number(ratings?.average_rating || 0),
@@ -227,46 +278,54 @@ export async function productDetail(db: any, externalId: any, userId: any, terri
         4: Number(ratings?.four_star || 0),
         3: Number(ratings?.three_star || 0),
         2: Number(ratings?.two_star || 0),
-        1: Number(ratings?.one_star || 0)
-      }
+        1: Number(ratings?.one_star || 0),
+      },
     },
     rankings: rankingRows.results,
     taxonomy: taxonomyRows.results,
     preview: {
       available: !!rights2?.allowed && (publicDomain || !!policy),
-      policy: policy ? {
-        mode: policy.mode,
-        limitValue: Number(policy.limit_value),
-        maxPercentage: Number(policy.max_percentage),
-        version: Number(policy.version)
-      } : publicDomain ? { mode: "percent", limitValue: 15, maxPercentage: 20, version: 1 } : null
+      policy: policy
+        ? {
+            mode: policy.mode,
+            limitValue: Number(policy.limit_value),
+            maxPercentage: Number(policy.max_percentage),
+            version: Number(policy.version),
+          }
+        : publicDomain
+          ? { mode: "percent", limitValue: 15, maxPercentage: 20, version: 1 }
+          : null,
     },
-    wishlist: wishlist ? {
-      saved: true,
-      alerts: {
-        priceDrop: !!wishlist.alert_price_drop,
-        sale: !!wishlist.alert_sale,
-        release: !!wishlist.alert_release,
-        preorder: !!wishlist.alert_preorder
-      }
-    } : { saved: false, alerts: null },
+    wishlist: wishlist
+      ? {
+          saved: true,
+          alerts: {
+            priceDrop: !!wishlist.alert_price_drop,
+            sale: !!wishlist.alert_sale,
+            release: !!wishlist.alert_release,
+            preorder: !!wishlist.alert_preorder,
+          },
+        }
+      : { saved: false, alerts: null },
     distribution: {
       drmStatus: distribution?.drm_status || book.drmStatus || "none",
       downloadable: distribution ? !!distribution.downloadable : !!book.downloadable,
       fileSizeBytes: distribution?.size_bytes ?? book.fileSizeBytes ?? null,
       epubVersion: distribution?.epub_version || book.epubVersion || null,
-      assetVersion: distribution?.version_number ?? null
+      assetVersion: distribution?.version_number ?? null,
     },
-    contentDisclosure: disclosure ? {
-      policyVersion: String(disclosure.policy_version || ""),
-      textOrigin: String(disclosure.text_origin || "human"),
-      coverOrigin: String(disclosure.cover_origin || "human"),
-      narrationOrigin: String(disclosure.narration_origin || "human"),
-      translationOrigin: String(disclosure.translation_origin || "human"),
-      syntheticVoiceLabel: String(disclosure.synthetic_voice_label || ""),
-      publicBadges
-    } : null,
-    editions
+    contentDisclosure: disclosure
+      ? {
+          policyVersion: String(disclosure.policy_version || ""),
+          textOrigin: String(disclosure.text_origin || "human"),
+          coverOrigin: String(disclosure.cover_origin || "human"),
+          narrationOrigin: String(disclosure.narration_origin || "human"),
+          translationOrigin: String(disclosure.translation_origin || "human"),
+          syntheticVoiceLabel: String(disclosure.synthetic_voice_label || ""),
+          publicBadges,
+        }
+      : null,
+    editions,
   };
 }
 
