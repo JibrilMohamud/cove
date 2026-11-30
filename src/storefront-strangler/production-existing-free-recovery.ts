@@ -5,8 +5,38 @@ import { ownerUserIdPattern } from "./owner-user-id";
 import { validateStoredEpub } from "../features/fore/stored-epub.server";
 import { bounded, fetchGutenbergEpub } from "../features/fore/api.server";
 import { sha256Hex } from "../features/fore/gutenberg-federation.server";
-import { PRODUCTION_OWNER_OBJECT } from "./production-persistence-enrollment";
-async function ownerCall(env: any, path: string, value: unknown): Promise<Response> {
+import { PRODUCTION_OWNER_OBJECT, type ProductionPersistenceEnv } from "./production-persistence-enrollment";
+import type { AuthoritySql } from "./legal-authority-core";
+import type { CatalogBook } from "../features/fore/client";
+import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
+
+export type RecoveryEnv = ProductionPersistenceEnv;
+type ScopeInput = { territory: string; ids: string[] };
+type RecoveryFileInput = { territory: string; productId: string; download: boolean };
+type RecoveryGrantInput = { territory: string; productId: string; userId: string };
+type RecoveryDbRow = {
+  productId: string;
+  publicId: string | null;
+  sourceId: string;
+  editionId: string;
+  objectKey: string | null;
+  assetHash: string | null;
+  downloadable: number;
+  grantId: string;
+  currency: string;
+  versionNumber: number;
+  sourceUrl: string | null;
+};
+type RecoveryRow = RecoveryDbRow & { readingState: "stored" | "on-demand" };
+export type RecoveryPresentationRow = Omit<RecoveryRow, "objectKey" | "assetHash" | "sourceUrl">;
+
+function recoveryDb(env: RecoveryEnv) {
+  if (!env.PRIMARY_DB) throw Error("existing_free_primary_unavailable");
+  return env.PRIMARY_DB;
+}
+async function ownerCall(env: RecoveryEnv, path: string, value: unknown): Promise<Response> {
+  if (!env.LEGAL_AUTHORITY || !env.COVE_RIGHTS_OWNER_SECRET)
+    throw Error("existing_free_owner_unavailable");
   return env.LEGAL_AUTHORITY.getByName(PRODUCTION_OWNER_OBJECT).fetch(
     new Request("https://legal-authority.internal" + path, {
       method: "POST",
@@ -24,24 +54,25 @@ export const recoveryFilePath = "/production/existing-free-epub";
 export const recoveryGrantPath = "/catalog/private-grant-free-library";
 export const recoveryFreeSql =
   "SELECT p.id productId,p.public_id publicId,p.source_external_id sourceId,e.id editionId,av.object_key objectKey,av.sha256 assetHash,da.downloadable downloadable,g.id grantId,sm.default_currency currency,av.version_number versionNumber,av.source_url sourceUrl\nFROM products p INDEXED BY sqlite_autoindex_products_1 CROSS JOIN editions e ON e.id=p.edition_id CROSS JOIN gutenberg_source_cache c ON c.id=p.source_external_id\nCROSS JOIN rights_grants g ON g.edition_id=e.id JOIN rights_grant_territories gt ON gt.grant_id=g.id\nCROSS JOIN gutenberg_rights_evidence ge ON ge.id=g.source_evidence_id AND ge.cache_id=c.id AND ge.source_id=c.source_id AND ge.source_item_id=c.source_item_id\nCROSS JOIN digital_assets da ON da.edition_id=e.id AND da.kind='epub' JOIN asset_versions av ON av.id=da.current_version_id AND av.asset_id=da.id\nCROSS JOIN storefront_markets sm ON sm.country_code=gt.territory_code\nWHERE p.id IN (__IDS__) AND p.source_name='gutenberg' AND p.id='prd_gutenberg_'||c.id AND e.id='ed_gutenberg_'||c.id AND p.format='ebook' AND p.storefront_status='active' AND e.release_status='available'\nAND c.rights_status='public-domain' AND c.commercial_use_status='approved' AND c.ingest_status='active' AND c.copyright=0 AND ((c.source_id='pg_us' AND gt.territory_code='US') OR (c.source_id='pg_au' AND gt.territory_code='AU' AND c.canonicalization_version='regional-gutenberg-v2'))\nAND c.rights_evidence_id=ge.id AND ge.status='approved' AND ge.determination='public-domain' AND ge.territory_code=gt.territory_code AND EXISTS(SELECT 1 FROM json_each(c.rights_territories_json) jt WHERE upper(jt.value)=gt.territory_code)\nAND gt.territory_code=? AND sm.market_status='active' AND g.status='active' AND g.decision='allow' AND g.license_type='public-domain' AND g.source='gutenberg-'||c.source_id||'-public-domain' AND g.format='ebook' AND g.sales_channel='retail' AND g.contract_id IS NULL AND g.contract_version_id IS NULL AND g.drm_requirement='none' AND (g.starts_at IS NULL OR g.starts_at<=?) AND (g.ends_at IS NULL OR g.ends_at>?)\nAND NOT EXISTS(SELECT 1 FROM rights_grants other CROSS JOIN rights_grant_territories ot ON ot.grant_id=other.id WHERE other.edition_id=e.id AND other.format='ebook' AND other.sales_channel='retail' AND ot.territory_code=gt.territory_code AND other.status='active' AND (other.starts_at IS NULL OR other.starts_at<=?) AND (other.ends_at IS NULL OR other.ends_at>?) AND (other.decision='deny' OR other.contract_id IS NOT NULL OR other.license_type<>'public-domain'))\nAND EXISTS(SELECT 1 FROM offers o WHERE o.product_id=p.id AND o.active=1 AND o.sales_channel='retail' AND o.offer_type='public-domain' AND o.amount_minor=0 AND (o.starts_at IS NULL OR o.starts_at<=?) AND (o.ends_at IS NULL OR o.ends_at>?))\nAND NOT EXISTS(SELECT 1 FROM offers o WHERE o.product_id=p.id AND o.active=1 AND o.sales_channel='retail' AND o.amount_minor<>0 AND (o.starts_at IS NULL OR o.starts_at<=?) AND (o.ends_at IS NULL OR o.ends_at>?))\nAND ((av.object_key IS NOT NULL AND length(av.sha256)=64) OR (c.source_id='pg_us' AND gt.territory_code='US' AND av.object_key IS NULL AND av.sha256 IS NULL AND av.source_url='https://www.gutenberg.org/ebooks/'||c.id||'.epub3.images')) AND da.drm_status='none' AND e.drm_status='none'";
-export function recoveryTerritory(request: any) {
+export function recoveryTerritory(request: Request) {
   const territory = (request.headers.get("x-cove-client-country") || "").toUpperCase();
   return /^[A-Z]{2}$/.test(territory) && !["ZZ", "XX", "T1"].includes(territory) ? territory : null;
 }
-export function recoveryJson(body: any, status: any = 200) {
+export function recoveryJson(body: unknown, status = 200): Response {
   return Response.json(body, {
     status,
     headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
-  }) as any;
+  });
 }
-export async function recoveryFreeRows(env: any, sql: any, input: any) {
+export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+  const input = raw as ScopeInput;
   if (
     !input ||
     !/^[A-Z]{2}$/.test(input.territory || "") ||
     !Array.isArray(input.ids) ||
     input.ids.length > 60 ||
     input.ids.some(
-      (id: any) =>
+      (id) =>
         typeof id !== "string" ||
         !/^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id),
     )
@@ -51,11 +82,11 @@ export async function recoveryFreeRows(env: any, sql: any, input: any) {
   if (!ids.length || marketIsWithdrawn(sql, input.territory)) return [];
   const clock = baselineClock(sql);
   const at = new Date().toISOString();
-  const result = await env.PRIMARY_DB.prepare(
+  const result = await recoveryDb(env).prepare(
     recoveryFreeSql.replace("__IDS__", ids.map(() => "?").join(",")),
   )
     .bind(...ids, input.territory, at, at, at, at, at, at, at, at)
-    .all();
+    .all<RecoveryDbRow>();
   const now = baselineClock(sql);
   if (
     now.ownerEpoch !== clock.ownerEpoch ||
@@ -63,7 +94,7 @@ export async function recoveryFreeRows(env: any, sql: any, input: any) {
     marketIsWithdrawn(sql, input.territory)
   )
     return [];
-  const allowed: any[] = [];
+  const allowed: RecoveryRow[] = [];
   for (const row of result.results) {
     const stored =
       /^[a-f0-9]{64}$/.test(row.assetHash || "") &&
@@ -75,7 +106,7 @@ export async function recoveryFreeRows(env: any, sql: any, input: any) {
       row.assetHash === null &&
       row.sourceUrl === "https://www.gutenberg.org/ebooks/" + row.sourceId + ".epub3.images";
     if (!stored && !onDemand) continue;
-    row.readingState = stored ? "stored" : "on-demand";
+
     if (
       sql
         .exec(
@@ -113,21 +144,21 @@ export async function recoveryFreeRows(env: any, sql: any, input: any) {
         .toArray().length
     )
       continue;
-    allowed.push(row);
+    allowed.push({ ...row, readingState: stored ? "stored" : "on-demand" });
   }
   return allowed.filter(
-    (row: any, i: any) => allowed.findIndex((x: any) => x.productId === row.productId) === i,
+    (row, i) => allowed.findIndex((x) => x.productId === row.productId) === i,
   );
 }
-export async function recoveryOwnerRows(env: any, territory: any, ids: any) {
+export async function recoveryOwnerRows(env: RecoveryEnv, territory: string | null, ids: string[]) {
   if (!territory || !ids.length) return [];
   const response = await ownerCall(env, recoveryFreePath, { territory, ids });
   if (!response.ok) throw Error("existing_free_owner_unavailable");
-  const data = (await response.json()) as any;
+  const data = (await response.json()) as { rows?: RecoveryPresentationRow[] };
   if (!Array.isArray(data.rows)) throw Error("existing_free_owner_invalid");
   return data.rows;
 }
-export function recoveryProductLookup(ref: any) {
+export function recoveryProductLookup(ref: string): [string, string[]] {
   if (/^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(ref))
     return [
       "SELECT id FROM products INDEXED BY sqlite_autoindex_products_1 WHERE id=? AND source_name='gutenberg'",
@@ -143,17 +174,17 @@ export function recoveryProductLookup(ref: any) {
     [ref],
   ];
 }
-export async function recoveryProduct(env: any, ref: any) {
+export async function recoveryProduct(env: RecoveryEnv, ref: string) {
   if (!/^(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90}|prd_[A-Za-z0-9_-]{1,150})$/.test(ref)) return null;
   const [sql, binds] = recoveryProductLookup(ref);
-  const row = await env.PRIMARY_DB.prepare(sql)
+  const row = await recoveryDb(env).prepare(sql)
     .bind(...binds)
-    .first();
+    .first<{ id: string }>();
   return row && /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(row.id)
     ? row.id
     : null;
 }
-export function recoveryAvailableBook(book: any, row: any) {
+export function recoveryAvailableBook(book: CatalogBook, row: RecoveryPresentationRow): CatalogBook {
   return {
     ...book,
     productId: row.productId,
@@ -171,27 +202,28 @@ export function recoveryAvailableBook(book: any, row: any) {
     },
   };
 }
-export async function recoveryCatalog(env: any, request: any, response: any) {
+export async function recoveryCatalog(env: RecoveryEnv, request: Request, response: Response) {
   if (!response.ok) return response;
-  const data = (await response.json()) as any;
+  const data = (await response.json()) as StorefrontBootstrap["catalog"];
   if (!data.results.length) {
     delete data.warning;
     return recoveryJson(data);
   }
   const ids = data.results
-    .map((b: any) => "prd_gutenberg_" + b.sourceExternalId)
-    .filter((id: any) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id));
+    .map((b) => "prd_gutenberg_" + b.sourceExternalId)
+    .filter((id) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id));
   const allowed = await recoveryOwnerRows(env, recoveryTerritory(request), ids);
-  const byId = new Map(allowed.map((r: any) => [r.productId, r]));
-  data.results = data.results.map((b: any) => {
+  const byId = new Map(allowed.map((r) => [r.productId, r]));
+  data.results = data.results.map((b) => {
     const r = byId.get("prd_gutenberg_" + b.sourceExternalId);
     return r ? recoveryAvailableBook(b, r) : b;
   });
   delete data.warning;
-  data.search.backend = allowed.length ? "d1-free-rights" : "metadata-only";
+  if (data.search) data.search.backend = allowed.length ? "d1-free-rights" : "metadata-only";
   return recoveryJson(data);
 }
-export async function recoveryFile(env: any, sql: any, input: any) {
+export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+  const input = raw as RecoveryFileInput;
   if (!input || typeof input.productId !== "string" || typeof input.download !== "boolean")
     return recoveryJson({ error: "Invalid book." }, 400);
   const scope = { territory: input.territory, ids: [input.productId] };
@@ -201,6 +233,7 @@ export async function recoveryFile(env: any, sql: any, input: any) {
     return recoveryJson({ error: "This edition is unavailable in your storefront." }, 451);
   let bytes;
   if (row.readingState === "stored") {
+    if (!env.BUCKET || !row.objectKey) throw Error("existing_free_storage_unavailable");
     const object = await env.BUCKET.get(row.objectKey);
     if (!object) return recoveryJson({ error: "This EPUB is not currently stored." }, 404);
     if (object.size > 25 * 1024 * 1024)
@@ -211,7 +244,8 @@ export async function recoveryFile(env: any, sql: any, input: any) {
       return recoveryJson({ error: "Stored EPUB integrity verification failed." }, 503);
   } else {
     // Existing vetted US public-domain source only. No regional or paid fallback.
-    const upstream = await fetchGutenbergEpub(row.sourceUrl, env, "pg_us");
+    if (!row.sourceUrl) throw Error("existing_free_source_unavailable");
+    const upstream = await fetchGutenbergEpub(row.sourceUrl, { ...env, DB: recoveryDb(env) }, "pg_us");
     if (!upstream.ok) {
       await upstream.body?.cancel();
       return recoveryJson(
@@ -243,7 +277,8 @@ export async function recoveryFile(env: any, sql: any, input: any) {
     },
   });
 }
-export async function recoveryGrant(env: any, sql: any, input: any) {
+export async function recoveryGrant(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+  const input = raw as RecoveryGrantInput;
   if (
     !input ||
     !ownerUserIdPattern.test(input.userId || "") ||
@@ -254,7 +289,7 @@ export async function recoveryGrant(env: any, sql: any, input: any) {
   const row = (await recoveryFreeRows(env, sql, scope))[0];
   if (!row) return recoveryJson({ error: "Public-domain access unavailable." }, 451);
   const at = new Date().toISOString();
-  const result = await env.PRIMARY_DB.prepare(
+  const result = await recoveryDb(env).prepare(
     "INSERT INTO entitlements(id,user_id,product_id,entitlement_type,status,source,granted_at,updated_at) SELECT ?,?,p.id,'public-domain','active','gutenberg',?,? FROM products p JOIN gutenberg_source_cache c ON c.id=? WHERE p.id=? AND p.source_name='gutenberg' AND c.id=p.source_external_id AND c.rights_status='public-domain' AND c.commercial_use_status='approved' AND c.ingest_status='active' AND c.rights_evidence_id IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(c.rights_territories_json) j WHERE upper(j.value)=?) AND NOT EXISTS(SELECT 1 FROM entitlements prior WHERE prior.user_id=? AND prior.product_id=p.id AND prior.entitlement_type='public-domain' AND prior.status='revoked') ON CONFLICT(user_id,product_id,entitlement_type) WHERE status='active' DO NOTHING",
   )
     .bind(
@@ -268,7 +303,7 @@ export async function recoveryGrant(env: any, sql: any, input: any) {
       input.userId,
     )
     .run();
-  const live = await env.PRIMARY_DB.prepare(
+  const live = await recoveryDb(env).prepare(
     "SELECT 1 ok FROM entitlements WHERE user_id=? AND product_id=? AND entitlement_type='public-domain' AND status='active' LIMIT 1",
   )
     .bind(input.userId, row.productId)
@@ -281,6 +316,6 @@ export async function recoveryGrant(env: any, sql: any, input: any) {
     userId: input.userId,
     productId: row.productId,
     saved: true,
-    applied: Number(result.meta?.changes || 0) === 1,
+    applied: Number((result as { meta?: { changes?: number } }).meta?.changes || 0) === 1,
   });
 }
