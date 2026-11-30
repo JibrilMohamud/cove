@@ -464,7 +464,8 @@ zip.file(
   "OPS/chapter.xhtml",
   '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter 1</title></head><body><h1>Chapter 1</h1><p id="passage">Browser QA passage for sharing.</p>' +
     Array.from(
-      { length: 30 },
+      // A two-page desktop spread must leave several turns before EOF.
+      { length: 120 },
       (_, i) =>
         `<p>Reading paragraph ${i + 1}. A calm passage to test pagination, annotations, and responsive reading.</p>`,
     ).join("") +
