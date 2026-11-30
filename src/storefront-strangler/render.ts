@@ -15,6 +15,8 @@ const localCovers = new Set(
   ),
 );
 export function stranglerBookPath(book: CatalogBook) {
+  if (book.publicProductId || book.productId?.startsWith("prd_"))
+    return "/books/" + encodeURIComponent(book.publicProductId || book.productId!);
   if (book.publicEditionId || book.editionId)
     return "/edition/" + encodeURIComponent(book.publicEditionId || book.editionId!);
   const ref = String(book.publicProductId || book.id);
@@ -26,6 +28,7 @@ export function stranglerBookPath(book: CatalogBook) {
 export function stranglerCover(book: CatalogBook) {
   const ref = String(book.sourceExternalId ?? book.id);
   const raw =
+    book.formats?.["image/webp"] ||
     (staticCoverPaths as Record<string, string>)[ref] ||
     (localCovers.has(ref)
       ? `/covers/${ref}.jpg`

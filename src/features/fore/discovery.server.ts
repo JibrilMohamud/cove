@@ -89,18 +89,20 @@ export async function editionResolve(db: CatalogDB, editionId: string) {
     .bind(internalEditionId)
     .first<any>();
   if (!row) throw new ApiError(404, "This edition does not exist.");
-  const others = await db
-    .prepare(
-      "SELECT e.id edition_id,e.public_id edition_public_id,p.source_external_id,p.id product_id,p.public_id product_public_id,e.language,e.edition_number,e.publication_date,e.release_date,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,p.format,pub.name publisher,imp.name imprint FROM editions e JOIN products p ON p.edition_id=e.id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id WHERE e.work_id=? AND p.storefront_status='active' ORDER BY COALESCE(e.release_date,e.publication_date,'9999') DESC,e.id LIMIT 50",
-    )
-    .bind(row.work_id)
-    .all<any>();
-  const contributors = await db
-    .prepare(
-      "SELECT c.id,c.name,c.slug,ec.role,ec.position FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=? ORDER BY ec.position LIMIT 50",
-    )
-    .bind(row.edition_id)
-    .all<any>();
+  const [others, contributors] = await Promise.all([
+    db
+      .prepare(
+        "SELECT e.id edition_id,e.public_id edition_public_id,p.source_external_id,p.id product_id,p.public_id product_public_id,e.language,e.edition_number,e.publication_date,e.release_date,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,p.format,pub.name publisher,imp.name imprint FROM editions e JOIN products p ON p.edition_id=e.id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id WHERE e.work_id=? AND p.storefront_status='active' ORDER BY COALESCE(e.release_date,e.publication_date,'9999') DESC,e.id LIMIT 50",
+      )
+      .bind(row.work_id)
+      .all<any>(),
+    db
+      .prepare(
+        "SELECT c.id,c.name,c.slug,ec.role,ec.position FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=? ORDER BY ec.position LIMIT 50",
+      )
+      .bind(row.edition_id)
+      .all<any>(),
+  ]);
   return {
     editionId: String(row.edition_public_id || row.edition_id),
     internalEditionId: String(row.edition_id),

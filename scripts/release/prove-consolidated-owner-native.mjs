@@ -22,6 +22,7 @@ import {
   seedLocalScheduledRecommendationJob,
   seedLocalProductionMaintenanceQueues,
   seedLocalBlockedProductionFeed,
+  revokeLocalRecoveryRights,
 } from "../test-local-catalog-fixture.mjs";
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(
   process.env.COVE_MINIFLARE_MODULE || "miniflare",
@@ -441,10 +442,20 @@ try {
       const catalog = await request("/api/fore/catalog?limit=2");
       assert.equal(catalog.status, 200);
       const metadata = await catalog.json();
-      assert.equal(metadata.search.backend, "metadata-only");
+      assert.equal(metadata.search.backend, "d1-free-rights");
       assert.ok(metadata.results.length > 0);
-      assert.ok(metadata.results.every((book) => !book.offer && !book.downloadable));
-      const denied = await request("/api/fore/books/1/epub");
+      const approved = metadata.results.find((book) => book.offer);
+      assert.ok(approved, "Existing fixture has source-backed approved public-domain evidence");
+      assert.equal(approved.offer.type, "public-domain");
+      assert.equal(approved.offer.amountMinor, 0);
+      assert.equal(approved.sourceName, "gutenberg");
+      // Revoke only in this disposable native fixture: recovery must consult
+      // current evidence instead of treating its earlier response as a grant.
+      await revokeLocalRecoveryRights(db, approved.editionId);
+      const latest = await (await request("/api/fore/catalog?limit=2")).json();
+      const withdrawn = latest.results.find((book) => book.id === approved.id);
+      assert.ok(withdrawn && !withdrawn.offer && !withdrawn.downloadable);
+      const denied = await request("/api/fore/books/" + approved.id + "/epub");
       assert.equal(denied.status, 451);
       assert.equal(typeof (await denied.json()).error, "string");
     }

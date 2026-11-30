@@ -737,3 +737,8 @@ export function seedLocalProductionMaintenanceQueues(db) {
 export async function seedLocalBlockedProductionFeed(db) {
   await db.prepare("INSERT INTO publisher_feed_submissions(id,account_id,environment,feed_type,feed_format,source_sha256,status,received_at) VALUES('qa_unverified_live_feed','qa_maintenance_account','production','metadata','fore_json',?,'accepted',?)").bind("c".repeat(64),"2000-01-01T00:00:00.000Z").run();
 }
+
+/** Negative evidence witness for disposable local native recovery tests only. */
+export async function revokeLocalRecoveryRights(db, editionId) {
+  await db.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?").bind(editionId).run();
+}

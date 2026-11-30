@@ -77,6 +77,8 @@ import { ensureSyncClient, loadSyncedReaderSettings, saveSyncedReaderSetting } f
 import { epubBytes, prepareEpub } from "./epub";
 import { DictionaryLookup } from "./Collections";
 import { ReaderSoundtrack } from "./ReaderSoundtrack";
+import { readingTocTargetOmitted } from "./reading-edition";
+import { alignChapterSpreads } from "./reader-spreads";
 type Selection = { text: string; cfi: string; chapter: string };
 type Toc = {
   id: string;
@@ -106,22 +108,17 @@ function cleanGutenbergLabel(value: string) {
       : section[1][0].toUpperCase() + section[1].slice(1).toLowerCase();
   return text;
 }
-function cleanToc(items: Toc[]) {
+function cleanToc(items: Toc[], omitted: string[] = []) {
   const flat = flatten(items)
     .map((item, i) => ({
       ...item,
       id: item.id || String(i),
-      label: cleanGutenbergLabel(String(item.label || "")),
+      label: String(item.label || "")
+        .replace(/\s+/g, " ")
+        .trim(),
     }))
-    .filter(
-      (item) =>
-        item.label &&
-        !/^(contents|table of contents|the full project gutenberg|project gutenberg|copyright|license)/i.test(
-          item.label,
-        ),
-    );
-  const chapters = flat.filter((item) => /^Chapter\s/i.test(item.label));
-  return chapters.length ? chapters : flat;
+    .filter((item) => item.label && !readingTocTargetOmitted(item.href, omitted));
+  return flat;
 }
 async function resolveTocCFIs(book: any, items: Toc[], stopped: () => boolean = () => false) {
   const grouped = new Map<any, Toc[]>();
@@ -365,8 +362,8 @@ export function ReaderPage({ id }: { id: string }) {
     [noteOpen, setNoteOpen] = useState(false),
     [dictionary, setDictionary] = useState<Selection | null>(null),
     [fontSize, setFontSize] = useState(19),
-    [lineHeight, setLineHeight] = useState(1.65),
-    [font, setFont] = useState("publisher"),
+    [lineHeight, setLineHeight] = useState(1.55),
+    [font, setFont] = useState("serif"),
     [theme, setTheme] = useState<keyof typeof themes>("paper"),
     [flow, setFlow] = useState("paginated"),
     [query, setQuery] = useState(""),
@@ -424,6 +421,26 @@ export function ReaderPage({ id }: { id: string }) {
   const formatRef = useRef(formatInfo);
   formatRef.current = formatInfo;
   chromeVisibleRef.current = chromeVisible;
+  // The selection toolbar is ephemeral, but an active composer owns its
+  // passage. A portaled group/member menu can live outside the dialog DOM.
+  const composerActive = useRef(false);
+  composerActive.current = !!socialCompose || noteOpen;
+  const selectionTouched = useRef(false);
+  const selectionVisible = useRef(false);
+  selectionVisible.current = !!selection;
+  useEffect(() => {
+    selectionTouched.current = false;
+  }, [selection?.cfi]);
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (composerActive.current || !selectionVisible.current || selectionTouched.current) return;
+      const target = event.target as Element | null;
+      if (target?.closest(".selection-toolbar, .annotation-popover, [role='dialog']")) return;
+      setSelection(null);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
 
   function cancelChromeHide() {
     if (chromeHideTimer.current) {
@@ -749,6 +766,33 @@ export function ReaderPage({ id }: { id: string }) {
         color: t.fg + " !important",
         background: t.bg + " !important",
         "line-height": String(s.lineHeight) + " !important",
+        "text-rendering": "optimizeLegibility",
+        "-webkit-font-smoothing": "antialiased",
+      },
+      "p:not([class*='verse']):not([class*='poem'])": {
+        "text-align": "justify",
+        hyphens: "auto",
+        "overflow-wrap": "break-word",
+        orphans: "2",
+        widows: "2",
+        "margin-top": "0",
+        "margin-bottom": "0.65em",
+      },
+      "h1, h2, h3": {
+        "line-height": "1.25 !important",
+        "text-wrap": "balance",
+        "break-after": "avoid",
+        "margin-top": "0 !important",
+      },
+      h1: { "font-size": "1.45em !important" },
+      h2: { "font-size": "1.2em !important" },
+      "[data-cove-chapter-start]": { "break-before": "column", "padding-top": "0 !important" },
+      ".chapter": { "margin-top": "0 !important", "padding-top": "0 !important" },
+      "[data-cove-left-start]::before": {
+        content: "''",
+        display: "block",
+        height: "var(--cove-blank-page-height)",
+        "break-after": "column",
       },
       a: {
         color:
@@ -758,7 +802,7 @@ export function ReaderPage({ id }: { id: string }) {
     });
     r.themes.fontSize(s.fontSize + "px");
     if (s.font === "publisher") r.themes.removeOverride("font-family");
-    else r.themes.font(s.font);
+    else r.themes.font(s.font === "serif" ? 'Georgia, "Times New Roman", serif' : s.font);
   }
   async function persistPosition() {
     if (positionConflict.current) return;
@@ -977,7 +1021,7 @@ export function ReaderPage({ id }: { id: string }) {
       ]);
       if (canceled) return;
       epubHash.current = await sha256(bytes);
-      const clean = await prepareEpub(bytes);
+      const clean = await prepareEpub(bytes, bookQuery.data);
       const detected = {
         fixedLayout: !!clean.metadata.fixedLayout,
         rtl: !!clean.metadata.rtl,
@@ -1017,14 +1061,16 @@ export function ReaderPage({ id }: { id: string }) {
         return;
       }
       const nav = await created.loaded.navigation;
-      const chapters = cleanToc(nav.toc);
+      const chapters = cleanToc(nav.toc, clean.metadata.omittedTocTargets);
       // TOC CFI resolution is lazy on chapter selection; do not parse every chapter before first text.
       if (canceled) return;
       setToc(chapters);
       const r = created.renderTo(container.current!, {
         width: "100%",
         height: "100%",
-        spread: detected.fixedLayout ? "auto" : "none",
+        spread: "auto",
+        minSpreadWidth: 900,
+        gap: 56,
         flow: detected.fixedLayout ? "paginated" : flow,
         allowScriptedContent: false,
         allowPopups: false,
@@ -1088,8 +1134,8 @@ export function ReaderPage({ id }: { id: string }) {
         contents.document.addEventListener("pointerdown", () => activity.current?.interact());
         contents.document.addEventListener("scroll", () => activity.current?.interact());
         contents.document.addEventListener("pointermove", (event: PointerEvent) => {
-          const edge = 28;
-          if (event.clientY <= edge || event.clientY >= contents.window.innerHeight - edge)
+          const bounds = frame?.getBoundingClientRect();
+          if (bounds && event.clientX + bounds.left <= 28 && event.clientY + bounds.top <= 28)
             showChrome();
         });
         contents.document.addEventListener("click", (event: Event) => {
@@ -1101,8 +1147,30 @@ export function ReaderPage({ id }: { id: string }) {
           }
           if (anchor) return;
           const selectedText = contents.window.getSelection()?.toString().trim();
-          if (!selectedText) toggleChrome();
+          if (!selectedText) {
+            if (!composerActive.current && !selectionTouched.current) setSelection(null);
+            hideChrome();
+          }
         });
+      });
+      r.on("rendered", (_section: unknown, view: any) => {
+        if (
+          detected.fixedLayout ||
+          detected.rtl ||
+          detected.verticalWriting ||
+          flow !== "paginated"
+        )
+          return;
+        const layout = r._layout;
+        if (view?.contents?.document && layout) {
+          alignChapterSpreads(
+            view.contents.document,
+            layout.pageWidth,
+            layout.height,
+            layout.divisor,
+          );
+          view.expand?.();
+        }
       });
       r.on("selected", (cfi: string, contents: any) => {
         const text = contents.window.getSelection()?.toString().trim();
@@ -1161,7 +1229,7 @@ export function ReaderPage({ id }: { id: string }) {
       });
       r.on("markClicked", (cfi: string, mark: any) => {
         const a = annotationRef.current.find((x) => x.cfi === cfi && matchesReadingBook(x.bookId));
-        if (a) {
+        if (a && !composerActive.current) {
           setActiveAnnotation(a);
           setSelection(null);
         }
@@ -1206,7 +1274,7 @@ export function ReaderPage({ id }: { id: string }) {
       initialAnchor.current = cfi || "";
       anchorPage.current = "";
       try {
-        await r.display(cfi || undefined);
+        await r.display(cfi || (clean.metadata.readingEdition ? chapters[0]?.href : undefined));
       } catch {
         await r.display();
         toast.message("The previous location was unavailable. Opened the beginning instead.");
@@ -1709,7 +1777,7 @@ export function ReaderPage({ id }: { id: string }) {
       className={"reader-app theme-" + theme + (chromeVisible ? " chrome-visible" : "")}
       style={{ background: themes[theme].bg }}
       onPointerMove={(event) => {
-        if (event.clientY <= 18 || event.clientY >= window.innerHeight - 18) showChrome();
+        if (event.clientX <= 28 && event.clientY <= 28) showChrome();
       }}
     >
       {ready && !chromeVisible && (
@@ -1960,7 +2028,13 @@ export function ReaderPage({ id }: { id: string }) {
         </div>
       </footer>
       {selection && !noteOpen && !dictionary && (
-        <div className="selection-toolbar">
+        <div
+          className="selection-toolbar"
+          onClickCapture={(event) => {
+            if ((event.target as Element).closest("button, input, select, textarea"))
+              selectionTouched.current = true;
+          }}
+        >
           <span className="selection-preview">
             “{selection.text.slice(0, 75)}
             {selection.text.length > 75 ? "…" : ""}”

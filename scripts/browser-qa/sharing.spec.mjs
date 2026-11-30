@@ -864,9 +864,14 @@ test("saved defaults, independent group pickers and simultaneous audiences drive
     await share.getByLabel("Include my private note with this shared highlight").check();
     await expect(share.getByText(note, { exact: true })).toBeVisible();
     await share.getByRole("checkbox", { name: /I confirm this highlight/ }).check();
-    await share.getByRole("button", { name: "Share with this audience" }).click();
-    await expect(share).toHaveCount(0);
     const route = `/api/fore/social/highlights/${fixture.annotationId}/share`;
+    const submission = alice.waitForResponse(
+      (r) => new URL(r.url()).pathname === route && r.request().method() === "POST",
+    );
+    await share.getByRole("button", { name: "Share with this audience" }).click();
+    const submitted = await submission;
+    expect(submitted.ok(), await submitted.text()).toBeTruthy();
+    await expect(share).toHaveCount(0);
     let published = await (await alice.request.get(route)).json();
     const independent = published.shares.find((item) => item.groupId === secondGroup.id);
     expect(independent.shareNote).toBe(true);

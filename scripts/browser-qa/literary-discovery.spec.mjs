@@ -8,6 +8,8 @@ test("literary discovery submits session intent, reports evidence gaps and has l
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
+  await page.getByRole("button", { name: "Filter and discover books" }).click();
+
   const section = page.getByRole("region", { name: "What would you love to read next?" });
   await expect(section).toBeVisible();
   await section.getByLabel("For this search").fill("unseen-evidence-tag, under 2 hours");

@@ -16,6 +16,11 @@ type PendingRead = {
 
 function firstPaintRead(sql: string): boolean {
   return (
+    // Production's source-backed recovery uses the same request-owned native
+    // batch for its indexed bibliographic projection and market context.
+    (sql.startsWith("SELECT COALESCE(p.public_id,p.id) public_id,") &&
+      sql.includes("authors_json") &&
+      sql.includes("catalog_search_documents")) ||
     (sql.startsWith("WITH RECURSIVE") &&
       sql.includes("active_market AS MATERIALIZED") &&
       sql.includes("chosen_locale AS MATERIALIZED") &&

@@ -31,6 +31,7 @@ export function renderStranglerExperience(
   const nav = [
     ["/", "Bookstore"],
     ["/audiobooks", "Audiobooks"],
+    ["/sounds", "Cove Sounds"],
     ["/library", "My library"],
     ["/wishlist", "Wishlist"],
     ["/cart", "Cart"],

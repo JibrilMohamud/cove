@@ -53,8 +53,10 @@ try {
   assert.match(store, /const fullCatalogRequested = catalogDemand === metadataScope/);
   assert.match(store, /initialData: initialPreview \? matchingInitial\?\.catalog : undefined/);
   assert.match(store, /refetchInterval: fullCatalogRequested \? false : 30_000/);
-  assert.match(store, /onClick=\{requestCatalogDetails\}/);
-  assert.match(store, /onClick=\{requestTaxonomy\}/);
+  assert.match(store, /aria-label="Filter and discover books"/);
+  assert.match(store, /requestCatalogDetails\(\);/);
+  assert.match(store, /requestTaxonomy\(\);/);
+  assert.doesNotMatch(store, /Load catalog filters and totals|Load browse categories/);
   assert.match(store, /placeholderData: fastAnonymousHome \? fastPreview : undefined/);
   // Server-side verified first paint must never trigger an additional full
   // COUNT/facet query; existing client fallback still runs after hydration.

@@ -355,7 +355,7 @@ async function ftsExpression(db: CatalogDB, input: SearchInput, queryOverride?: 
   return groups.join(" AND ");
 }
 
-function buildSqlFilters(input: SearchInput) {
+export function buildSqlFilters(input: SearchInput) {
   const where = [
     "p.storefront_status='active'",
     "p.source_name<>'upload'",
@@ -512,7 +512,7 @@ function buildSqlFilters(input: SearchInput) {
   return { where, binds };
 }
 
-function d1Sort(input: SearchInput, hasFts: boolean) {
+export function d1Sort(input: SearchInput, hasFts: boolean) {
   switch (input.sort) {
     case "popular":
     case "bestselling":

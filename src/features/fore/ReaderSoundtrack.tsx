@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Music2, SkipForward, X } from "lucide-react";
+import { Music2, SkipForward, X, Play, Pause } from "lucide-react";
 import { api, useAccount } from "./client";
 import { useStorefrontLocale } from "./localization";
 import { useUiText } from "./ui-text";
@@ -64,6 +64,8 @@ export function ReaderSoundtrack({
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [duration, setDuration] = useState(0);
   const audio = useRef<HTMLAudioElement>(null);
   const pending = useRef<PlaylistTrack[] | null>(null);
   const resumeAfterBoundary = useRef(false);
@@ -193,125 +195,62 @@ export function ReaderSoundtrack({
       setMessage(ui("Feedback could not be saved. Check your connection and try again."));
     }
   };
-  // The player remains mounted when the reading panel is collapsed, so music
-  // continues only after the reader has explicitly started playback.
+  const timestamp = (seconds: number) =>
+    `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  // Closing hides the entire interface. The same mounted audio element keeps
+  // playing until the reader pauses it, leaves, or its existing rights check fails.
   return (
     <section
       role="region"
       aria-label={ui("Reading soundtrack")}
       className="reader-soundtrack"
-      aria-hidden={!expanded && !playing}
-      style={{
-        display: !expanded && !playing ? "none" : undefined,
-        position: "fixed",
-        zIndex: 80,
-        right: 12,
-        bottom: 74,
-        width: "min(410px, calc(100vw - 24px))",
-        maxHeight: "min(70vh, 620px)",
-        overflowY: "auto",
-        padding: 16,
-        border: "1px solid #9d8d72",
-        borderRadius: 12,
-        background: "#f7f2e8",
-        color: "#27221c",
-        boxShadow: "0 12px 35px #0003",
-      }}
+      aria-hidden={!expanded}
+      style={{ display: expanded ? undefined : "none" }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h2 style={{ fontSize: 18, margin: 0 }}>
-          <Music2 size={18} aria-hidden="true" /> {ui("Reading soundtrack")}
-        </h2>
-        <button
-          type="button"
-          aria-label={ui(expanded ? "Minimize soundtrack" : "Expand soundtrack")}
-          onClick={expanded ? onClose : onOpen}
-        >
-          <X size={18} aria-hidden="true" />
+      <header className="soundtrack-heading">
+        <span>
+          <Music2 size={16} aria-hidden="true" /> {ui("Soundtrack")}
+        </span>
+        <button type="button" aria-label={ui("Close soundtrack")} onClick={onClose}>
+          <X size={18} />
         </button>
-      </div>
-      {expanded && (
-        <>
-          <p className="small muted">
-            {ui(
-              "Suggested accompaniment, not narration. Recordings remain unedited and are never started automatically.",
-            )}
-          </p>
-          <label htmlFor="reader-soundtrack-mode">{ui("Listening style")}</label>
-          <select
-            id="reader-soundtrack-mode"
-            value={mode}
-            onChange={(event) => setMode(event.target.value as Mode)}
-          >
-            {modes.map((value) => (
-              <option key={value} value={value}>
-                {ui(value)}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="reader-soundtrack-vocals">{ui("Vocals")}</label>
-          <select
-            id="reader-soundtrack-vocals"
-            value={vocals}
-            onChange={(event) => setVocals(event.target.value as Vocals)}
-          >
-            {vocalsOptions.map((value) => (
-              <option key={value} value={value}>
-                {ui(value)}
-              </option>
-            ))}
-          </select>
-          {query.data?.scope && (
-            <p className="small muted">
-              {ui(
-                "Based on {scope}. Changes to the reading passage take effect at the next track boundary.",
-                {
-                  scope:
-                    query.data.scope.effective === "chapter" ? ui("this chapter") : ui("the book"),
-                },
-              )}
-              {query.data.scope.effective === "book_fallback"
-                ? ui(" (chapter analysis pending)")
-                : ""}
-            </p>
-          )}
-        </>
-      )}
-      {query.isPending && expanded && <p role="status">{ui("Checking suitable music…")}</p>}
-      {query.isError && expanded && (
-        <p role="alert">
-          {ui("The soundtrack cannot be checked right now.")}
-          <button type="button" onClick={() => void query.refetch()}>
-            {ui("Retry")}
-          </button>
+      </header>
+      {query.isPending && (
+        <p className="soundtrack-status" role="status">
+          {ui("Finding music for this chapter…")}
         </p>
       )}
-      {query.data?.provisional && expanded && (
-        <p role="status">
-          {ui("A reliable soundtrack is not available yet: {reason}.", {
-            reason: query.data.reason || "pending",
-          })}
+      {query.isError && (
+        <p className="soundtrack-status" role="alert">
+          {ui("Music is temporarily unavailable.")}{" "}
+          <button onClick={() => void query.refetch()}>{ui("Retry")}</button>
         </p>
       )}
-      {!current && !query.isPending && expanded && !query.data?.provisional && (
-        <p role="status">{ui("No eligible matching recordings are available for this passage.")}</p>
+      {!current && !query.isPending && !query.isError && (
+        <p className="soundtrack-status" role="status">
+          {ui("No matching music for this passage yet.")}
+        </p>
       )}
       {current && (
         <>
-          <p style={{ margin: "12px 0 6px" }}>
+          <div className="soundtrack-track">
             <strong>{current.recording.title}</strong>
-            <span className="small muted">
-              {" "}
-              — {current.recording.composer},{" "}
-              {ui("performed by {performer}", { performer: current.recording.performer })}
+            <span>
+              {current.recording.composer}
+              {current.recording.performer ? ` · ${current.recording.performer}` : ""}
             </span>
-          </p>
+          </div>
           <audio
             ref={audio}
-            controls
+            hidden
             preload="none"
             src={current.recording.audioUrl}
-            aria-label={ui("Reading soundtrack: {title}", { title: current.recording.title })}
+            onLoadedMetadata={(event) =>
+              setDuration(
+                Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0,
+              )
+            }
+            onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
             onPlay={(event) => {
               setPlaying(true);
               setMessage("");
@@ -322,72 +261,117 @@ export function ReaderSoundtrack({
             onPause={() => setPlaying(false)}
             onEnded={() => advance(true)}
             onError={() => {
-              setMessage(ui("This recording is unavailable. Rechecking eligible music."));
+              setMessage(ui("This recording is unavailable. Choose another track."));
               void query.refetch();
               advance(playing);
             }}
-            style={{ width: "100%" }}
           />
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            <span className="small muted" aria-label={ui("Playlist position")}>
-              {ui("{current} of {total}", { current: index + 1, total: tracks.length })}
-            </span>
+          <div className="soundtrack-playback">
+            <button
+              className="soundtrack-play"
+              type="button"
+              aria-label={ui(playing ? "Pause soundtrack" : "Play soundtrack")}
+              onClick={() => {
+                if (playing) audio.current?.pause();
+                else
+                  void audio.current
+                    ?.play()
+                    .catch(() => setMessage(ui("Use play to resume music.")));
+              }}
+            >
+              {playing ? <Pause size={18} /> : <Play size={18} />}
+            </button>
+            <input
+              type="range"
+              aria-label={ui("Seek soundtrack")}
+              min={0}
+              max={duration || 1}
+              step={1}
+              value={Math.min(elapsed, duration || 1)}
+              onChange={(event) => {
+                if (audio.current && duration)
+                  audio.current.currentTime = Number(event.target.value);
+              }}
+            />
+            <span>{timestamp(elapsed)}</span>
             <button
               type="button"
               aria-label={ui("Skip to next soundtrack recording")}
               onClick={() => advance(playing)}
             >
-              <SkipForward size={17} aria-hidden="true" /> {ui("Next")}
+              <SkipForward size={18} />
             </button>
           </div>
-          {expanded && (
-            <>
-              <p className="small muted">{current.reasons.join(" · ")}</p>
-              <details>
-                <summary>{ui("Recording attribution and license")}</summary>
-                <p>{current.recording.attribution}</p>
-                <p>{ui("Original recording, without modifications.")}</p>
-                <p>
-                  {ui("License:")}{" "}
-                  <a href={current.recording.licenseUrl} target="_blank" rel="noreferrer">
-                    {current.recording.license}
-                  </a>
-                </p>
-                <a href={current.recording.sourcePage} target="_blank" rel="noreferrer">
-                  {ui("Recording source and evidence")}
-                </a>
-              </details>
-              {registered && (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" onClick={() => void feedback("good_fit")}>
-                    {ui("Good fit")}
-                  </button>
-                  <button type="button" onClick={() => void feedback("poor_fit")}>
-                    {ui("Poor fit")}
-                  </button>
-                  <button type="button" onClick={() => void feedback("too_intense")}>
-                    {ui("Too intense")}
-                  </button>
-                </div>
-              )}
-              {!registered && (
-                <p className="small muted">{ui("Sign in to save private feedback.")}</p>
-              )}
-              <p className="small muted">
-                {ui(
-                  "Musical and reading-time estimates are not guarantees. Rights and regional eligibility are checked again whenever the original recording is played.",
-                )}
-              </p>
-            </>
-          )}
         </>
       )}
-      {updating && (
-        <p className="small muted" role="status">
-          {ui("New chapter music queued for the next recording.")}
+      <details className="soundtrack-options">
+        <summary>{ui("Mood & details")}</summary>
+        <div className="soundtrack-preferences">
+          <div>
+            <label htmlFor="soundtrack-style">{ui("Style")}</label>
+            <select
+              id="soundtrack-style"
+              value={mode}
+              onChange={(event) => setMode(event.target.value as Mode)}
+            >
+              {modes.map((value) => (
+                <option key={value} value={value}>
+                  {ui(value)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="soundtrack-vocals">{ui("Vocals")}</label>
+            <select
+              id="soundtrack-vocals"
+              value={vocals}
+              onChange={(event) => setVocals(event.target.value as Vocals)}
+            >
+              {vocalsOptions.map((value) => (
+                <option key={value} value={value}>
+                  {ui(value)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        {current && (
+          <>
+            <p className="soundtrack-attribution">{current.recording.attribution}</p>
+            <p className="soundtrack-attribution">
+              <a href={current.recording.licenseUrl} target="_blank" rel="noreferrer">
+                {current.recording.license}
+              </a>{" "}
+              ·{" "}
+              <a href={current.recording.sourcePage} target="_blank" rel="noreferrer">
+                {ui("Recording source")}
+              </a>
+            </p>
+            <p className="soundtrack-attribution">{current.reasons.join(" · ")}</p>
+            {registered && (
+              <div className="soundtrack-feedback">
+                {(["good_fit", "poor_fit", "too_intense"] as const).map((reason) => (
+                  <button key={reason} onClick={() => void feedback(reason)}>
+                    {ui(
+                      reason === "good_fit"
+                        ? "Good fit"
+                        : reason === "poor_fit"
+                          ? "Poor fit"
+                          : "Too intense",
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </details>
+      {(message || updating) && (
+        <p className="soundtrack-status" role="status">
+          {message || ui("New music starts after this track.")}
         </p>
       )}
-      {message && <p role="status">{message}</p>}
     </section>
   );
 }
