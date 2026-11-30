@@ -102,6 +102,7 @@ try {
   assert.equal(await page.getByText("Original CORE experience").count(), 1);
 
   await page.goto(origin + "/");
+  await page.getByRole("button", { name: "Filter and discover books" }).click();
   await page.locator("button.facet-toggle").first().click();
   await page.waitForURL("**/deals");
   assert.equal(await page.getByText("Original CORE experience").count(), 1);

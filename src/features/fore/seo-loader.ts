@@ -113,9 +113,12 @@ export const loadBookSeo = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
-    const detail: any =
-      (await publicFetch(`/api/fore/books/${encodeURIComponent(data.id)}/presentation`)) ||
-      (await publicFetch(`/api/fore/products/${encodeURIComponent(data.id)}/detail`));
+    const presentation: any = await publicFetch(
+      `/api/fore/books/${encodeURIComponent(data.id)}/presentation`,
+    );
+    const detail: any = presentation?.book
+      ? presentation
+      : await publicFetch(`/api/fore/products/${encodeURIComponent(data.id)}/detail`);
     if (!detail?.book) return null;
     const b = detail.book,
       authors = (b.authors || []).map((x: any) => plain(x.name, 120)).filter(Boolean),
