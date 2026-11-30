@@ -18,12 +18,13 @@ export function buildWorkflowInventory(review,sites) {
   const checked=reconcileWriterSites(sites,review);
   assert.deepEqual(checked.unknown,[],"Unreviewed SQL requires independent review");
   assert.deepEqual(checked.stale,[],"Stale SQL review requires reconciliation");
-  const counts={"owner-command-required":0,"non-authorizing-write":0,"isolated-test-fixture":0,"private-owner-qa-executor":0};
+  const counts={"owner-command-required":0,"non-authorizing-write":0,"isolated-test-fixture":0,"private-owner-qa-executor":0,"private-production-owner-executor":0};
   const families=new Map(),byFile=new Map();
   for(const {review:row,...site} of checked.rows) {
     assert.ok(row,"Missing reviewed mutation");
     assert.equal(row.productionOwnerGuarded,false,
       "Source review cannot claim deployed production owner fencing");
+    assert.ok(Object.hasOwn(counts,row.disposition),"Unknown writer disposition");
     counts[row.disposition]++;
     const file=byFile.get(site.file)||{file:site.file,total:0,ownerRequired:0};
     file.total++;
@@ -63,6 +64,7 @@ export function buildWorkflowInventory(review,sites) {
       classifiedNonAuthorizingSqlSites:counts["non-authorizing-write"],
       isolatedFixtureSqlSites:counts["isolated-test-fixture"],
       privateOwnerQaExecutorSqlSites:counts["private-owner-qa-executor"],
+      privateProductionOwnerExecutorSqlSites:counts["private-production-owner-executor"],
       recordedCommandFamilies:workflows.length,
       productionCertifiedCommandFamilies:0
     },
