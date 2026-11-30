@@ -6,9 +6,8 @@ const audience = "cove-epub-cover-backfill";
 let keys;
 let expires = 0;
 const manifests = new Map();
-const decode = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
-  c.charCodeAt(0),
-);
+const decode = (s) =>
+  Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const json = (s) => JSON.parse(new TextDecoder().decode(decode(s)));
 const digest = async (b) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (n) =>
