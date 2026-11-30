@@ -209,25 +209,23 @@ export async function quarantineCatalogResponse(request: any, db: any) {
     .all();
   const hasNext = result.results.length > limit;
   const count = (page - 1) * limit + Math.min(result.results.length, limit) + (hasNext ? 1 : 0);
-  const results = result.results
-    .slice(0, limit)
-    .map((r: any) => ({
-      id: r.public_id,
-      publicProductId: r.public_id,
-      publicEditionId: r.edition_public_id || undefined,
-      editionId: r.edition_id,
-      sourceExternalId: r.source_external_id,
-      sourceName: "gutenberg",
-      title: r.title,
-      authors: JSON.parse(r.authors_json || "[]").map((name: any) => ({ name })),
-      languages: [r.language],
-      subjects: [],
-      bookshelves: [],
-      formats: sourceCover(r),
-      download_count: 0,
-      downloadable: false,
-      readingAvailability: { state: "unavailable" },
-    }));
+  const results = result.results.slice(0, limit).map((r: any) => ({
+    id: r.public_id,
+    publicProductId: r.public_id,
+    publicEditionId: r.edition_public_id || undefined,
+    editionId: r.edition_id,
+    sourceExternalId: r.source_external_id,
+    sourceName: "gutenberg",
+    title: r.title,
+    authors: JSON.parse(r.authors_json || "[]").map((name: any) => ({ name })),
+    languages: [r.language],
+    subjects: [],
+    bookshelves: [],
+    formats: sourceCover(r),
+    download_count: 0,
+    downloadable: false,
+    readingAvailability: { state: "unavailable" },
+  }));
   p.delete("_vercel_share");
   p.set("page", String(page + 1));
   return reply({
