@@ -12,7 +12,9 @@ try {
   const {nativeCustomerPath,nativeCustomerRequest}=await import(pathToFileURL(join(dir,"native-app-api.mjs")).href);
   const config=readFileSync("wrangler.frontend.production.toml","utf8");
   assert.doesNotMatch(config,/\[\[(?:d1_databases|r2_buckets|durable_objects)\]\]|FORE_BACKEND_TOKEN|FORE_BACKEND_URL/);
-  assert.match(config,/workers_dev = false/);
+  assert.match(config,/^workers_dev = true$/m);
+  assert.match(config,/^preview_urls = false$/m);
+  assert.doesNotMatch(config,/^\s*(?:route|routes)\s*=/m);
   assert.match(config,/entrypoint = "CoveFrontendEntrypoint"/);
   const requests=[];
   const env={COVE_NATIVE_FRONTEND:"1",FORE_ENVIRONMENT:"production",FORE_PUBLIC_URL:"https://www.covereads.com",COVE_FRONTEND_OWNER:{async fetch(req){requests.push(req);return new Response("ok",{status:206,headers:{"content-type":"audio/mpeg","content-range":"bytes 0-1/100","set-cookie":"fore-auth=fixture; Secure; HttpOnly"}});}},ASSETS:{async fetch(){return new Response("asset")}}};

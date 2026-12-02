@@ -1,5 +1,6 @@
-# Full application candidate. No public route or preview URL until live
-# acceptance. Do not bind D1, R2, owner credentials, or ingestion controls.
+# Full application candidate. Keep the stable workers.dev test URL enabled
+# through acceptance; no custom production route or version preview URLs.
+# Do not bind D1, R2, owner credentials, or ingestion controls.
 name = "cove-app-production"
 account_id = "d26430caa63ec55f6612e32f36aca5e9"
 main = ".output/server/native-app-ingress.mjs"
@@ -8,7 +9,7 @@ find_additional_modules = true
 minify = false
 compatibility_date = "2026-10-17"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = false
+workers_dev = true
 preview_urls = false
 
 [[rules]]
