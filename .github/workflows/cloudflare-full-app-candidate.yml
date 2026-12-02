@@ -44,7 +44,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   candidate-deploy:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 984 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 986 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30

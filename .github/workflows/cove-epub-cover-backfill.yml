@@ -1,20 +1,87 @@
 name: Cove EPUB cover backfill
 on:
   push:
-    branches: [main]
+    branches: [fix/catalog-cover-and-detail-first-open]
     paths:
       - ".github/workflows/cove-epub-cover-backfill.yml"
       - "scripts/release/run-cover-backfill.py"
+      - "scripts/release/verify-cover-pilot.mjs"
+      - "scripts/extract-epub-covers.py"
+      - "scripts/test-extract-epub-covers.py"
+  workflow_dispatch:
 permissions:
   contents: read
-  id-token: write
 concurrency:
-  group: cove-epub-cover-backfill
+  group: cove-epub-cover-backfill-gated
   cancel-in-progress: false
 jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/test-extract-epub-covers.py
+      - run: python3 scripts/test-backfill-private-epub-covers.py
+      - run: python3 scripts/release/run-cover-backfill.py --pilot
+  repair:
+    needs: pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/release/run-cover-backfill.py --repair
+  verify:
+    needs: repair
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/release/verify-cover-pilot.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cover-pilot-page-two
+          path: cover-pilot-page-two.png
+          if-no-files-found: error
+  exceptions:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/release/run-cover-backfill.py --exceptions
   extract:
+    needs: exceptions
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       max-parallel: 8

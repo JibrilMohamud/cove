@@ -4,8 +4,8 @@ import { candidateDeploymentEnvironment } from "./native-app-authorization.mjs";
 
 const fixture = {
   GITHUB_REPOSITORY: "JibrilMohamud/cove",
-  GITHUB_REF: "refs/pull/984/merge",
-  GITHUB_HEAD_REF: "fix/cloudflare-full-application-migration",
+  GITHUB_REF: "refs/pull/986/merge",
+  GITHUB_HEAD_REF: "fix/catalog-cover-and-detail-first-open",
   GITHUB_BASE_REF: "main",
   GITHUB_EVENT_NAME: "pull_request",
   COVE_CF_FULL_APP_DEPLOY_TOKEN: "fixture-deployment-token-12345",

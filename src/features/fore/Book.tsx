@@ -10,6 +10,7 @@ import { saveEpubOffline, downloadBook, exportReadingData, downloadCoveBackup } 
 import { useState, useEffect, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { bookDetailQuery } from "./book-detail-query";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -405,9 +406,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
   const { rightsCountry, locale, currency } = useStorefrontLocale();
   const ui = useUiText();
   const detail = useQuery<ProductDetail>({
-    queryKey: ["product-detail", id, data.user?.id || "guest", rightsCountry, locale, currency],
-    queryFn: ({ signal }) =>
-      api(`/books/${encodeURIComponent(id)}/detail`, "GET", undefined, { signal }),
+    ...bookDetailQuery(id, data.user?.id, rightsCountry, locale, currency),
   });
   const b = detail.data?.book;
   const [recVisitor, setRecVisitor] = useState("");

@@ -39,10 +39,10 @@ const current=currentWriterSites();
 const reconciled=reconcileWriterSites(current,review);
 assert.deepEqual(reconciled.unknown,[],"Unreviewed current SQL cannot pass");
 assert.deepEqual(reconciled.stale,[],"Stale current SQL cannot pass");
-assert.equal(current.length,47,"The reviewed 46 historical sites plus recovered owner-only free-library site changed");
+assert.equal(current.length,49,"The 46 historical sites plus one free-library and two guarded EPUB repair sites changed");
 const counts=Object.fromEntries(["isolated-test-fixture","non-authorizing-write","private-owner-qa-executor","private-production-owner-executor","owner-command-required"]
   .map(d=>[d,review.sites.filter(s=>s.disposition===d).length]));
-assert.deepEqual(counts,{"isolated-test-fixture":1,"non-authorizing-write":22,"private-owner-qa-executor":23,"private-production-owner-executor":1,"owner-command-required":0});
+assert.deepEqual(counts,{"isolated-test-fixture":1,"non-authorizing-write":22,"private-owner-qa-executor":23,"private-production-owner-executor":3,"owner-command-required":0});
 assert.ok(review.sites.every(s=>s.productionOwnerGuarded===false),
   "Current source audit cannot certify deployed ownership");
 // PR #916: validate the exact new imported identity helper, and restore
@@ -181,7 +181,7 @@ assert.equal(createHash("sha256").update(priorOwner,"utf8").digest("hex"),
   "BioSync owner changes must be ONLY reviewed QA enroll/deny additions");
 assert.equal(current.filter(s=>s.file==="src/features/fore/api.server.ts").length,0,
   "Shared API regained a direct protected SQL site");
-console.log("PASS: 12 historical integrated source pins, exact detached commerce owner/identity delta, and prior reversible owner edits; 47 literal SQL sites reconciled (0 owner-required); historical attestation claims remain historical, not recertified.");
+console.log("PASS: 12 historical integrated source pins, exact detached commerce owner/identity delta, and prior reversible owner edits; 49 literal SQL sites reconciled (0 owner-required); historical attestation claims remain historical, not recertified.");
 console.log("NO-GO: source closure is not active D1 binding/token exclusivity or current rightsholder authority.");
 
 // 2026-11-24: the explicitly primary-only QA facade cannot initialize state.

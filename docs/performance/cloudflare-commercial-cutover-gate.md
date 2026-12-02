@@ -4,6 +4,16 @@ Status: **DO NOT ROUTE CUSTOMERS TO CLOUDFLARE YET.** This is a release gate,
 not an approved cutover. Update this checklist with verifiable evidence before
 the owner promotes the Cloudflare frontend.
 
+## Production routing update (December 2, 2026)
+
+The operator-approved zone cutover now routes `www.covereads.com/*` through
+`cove-app-production`; the apex redirects to the canonical host. The previous
+Vercel CNAME targets remain available for rollback. The stable workers.dev
+host is enabled for read-only tests, and version previews remain disabled.
+This routing change is not evidence of authenticated commerce, capacity, or
+legal release certification. The original blocked certification record below
+is retained for historical context.
+
 ## Verified state (October 28, 2026)
 
 - Read-only operational snapshot is based on `main` at `254eb2b6e53e47b8e90996deb163697a103e5f92`. The canonical source-review inventory is independently pinned to its reviewed commit, not silently reapproved by this document.

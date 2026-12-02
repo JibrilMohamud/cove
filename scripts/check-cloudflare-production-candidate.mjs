@@ -15,9 +15,9 @@ assert.doesNotMatch(
 );
 assert.doesNotMatch(production, /cove-puce-theta\.vercel\.app/);
 
-// A committed, unreviewed deployment must NEVER silently open a new
-// storefront before the manual security/payment/customer-journey gate.
-assert.match(production, /^workers_dev = false$/m);
+// The stable test hostname is intentionally read-only. Deployment must
+// not configure custom routes or version previews; the zone cutover is separate.
+assert.match(production, /^workers_dev = true$/m);
 assert.match(production, /^preview_urls = false$/m);
 assert.doesNotMatch(production, /^routes?\s*=/m);
 assert.doesNotMatch(production, /^\[\[routes\]\]/m);
@@ -45,5 +45,5 @@ assert.match(gate, /Supabase/);
 assert.match(gate, /Stripe/);
 assert.match(gate, /offline/);
 console.log(
-  "PASS: production candidate is unroutable, owned canonical HTTPS origin correct; private owner bindings/assets configured; no frontend D1/R2, release gate blocks traffic.",
+  "PASS: production candidate has no deployment-managed custom routes or previews; stable test hostname, canonical HTTPS origin, and private owner bindings verified.",
 );

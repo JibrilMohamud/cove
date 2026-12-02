@@ -108,12 +108,12 @@ async function territorialChannelFlags(db: CatalogDB, productId: string, territo
 }
 
 export async function productDetail(db: any, externalId: any, userId: any, territory3: any = "US") {
-  const [book, product] = await Promise.all([
-    getCanonicalBook(db, externalId, userId || void 0),
-    resolveProduct(db, externalId, userId || void 0),
-  ]);
-  if (!book || !book.productId || !book.editionId)
+  const book = await getCanonicalBook(db, externalId, userId || void 0);
+  if (!book || !book.productId || !book.editionId || !book.sourceName)
     throw new ApiError(404, "This edition is unavailable.");
+  // The canonical lookup already resolves the product and verifies private imports.
+  // Derive both identity fields from that same row rather than resolving a second alias.
+  const product = { id: book.productId, source_name: book.sourceName };
   const at2 = now();
   const source4 = String(product.source_name),
     publicDomain = source4 === "gutenberg";

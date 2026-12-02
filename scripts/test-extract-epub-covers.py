@@ -65,9 +65,46 @@ class CoverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "XML declaration"):
             module.extract(archive.getvalue())
 
-    def test_remote_cover_rejected(self):
-        with self.assertRaises(ValueError):
-            module.extract(fixture(href="https://example.com/cover.png"))
+    def test_remote_cover_uses_local_content_only(self):
+        _, method, entry = module.extract(fixture(href="https://example.com/cover.png"))
+        self.assertEqual((method, entry), ("first-page-image", "OEBPS/cover.png"))
+        _, method, entry = module.extract(fixture(href="https://example.com/cover.png", text_only=True))
+        self.assertEqual((method, entry), ("first-page-text", "OEBPS/first.xhtml"))
+
+    def test_legacy_xhtml_safe_declarations_and_remote_only_wrapper(self):
+        def with_pages(declaration):
+            archive = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(fixture(href="https://example.com/cover.png"))) as src, zipfile.ZipFile(archive, "w") as dst:
+                for name in src.namelist():
+                    data = src.read(name)
+                    if name == "OEBPS/content.opf":
+                        data = data.replace(b'</manifest>', b'<item id="q" href="next.xhtml" media-type="application/xhtml+xml"/></manifest>').replace(b'</spine>', b'<itemref idref="q"/></spine>')
+                    if name == "OEBPS/first.xhtml":
+                        data = b'<!DOCTYPE html><html><body><img src="https://example.com/cover.png"/></body></html>'
+                    dst.writestr(name, data)
+                dst.writestr("OEBPS/next.xhtml", declaration + b'<html><body><h1>Actual chapter</h1></body></html>')
+            return archive.getvalue()
+        for declaration in (
+            b'<!DOCTYPE html>',
+            b"<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.1//EN' 'http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd'>",
+        ):
+            _, method, entry = module.extract(with_pages(declaration))
+            self.assertEqual((method, entry), ("first-page-text", "OEBPS/next.xhtml"))
+        with self.assertRaisesRegex(ValueError, "XML declaration"):
+            module.extract(with_pages(b'<!DOCTYPE html [<!ENTITY x "unsafe">]>'))
+        with self.assertRaisesRegex(ValueError, "XML declaration"):
+            module.extract(with_pages(b'<!DOCTYPE html SYSTEM "https://example.com/remote.dtd">'))
+
+    def test_large_archive_is_bounded(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(fixture())) as src, zipfile.ZipFile(archive, "w") as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name))
+            dst.writestr("OEBPS/large.bin", b"0" * (26 * 1024 * 1024))
+        self.assertGreater(len(archive.getvalue()), 25 * 1024 * 1024)
+        self.assertEqual(module.extract(archive.getvalue())[1], "declared-cover")
+        with self.assertRaisesRegex(ValueError, "EPUB too large"):
+            module.extract(b"0" * (module.MAX_EPUB + 1))
 
     def test_manifest_approval_and_integrity(self):
         with tempfile.TemporaryDirectory() as directory:

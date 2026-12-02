@@ -232,6 +232,77 @@ export async function recoveryCatalog(env: RecoveryEnv, request: Request, respon
   if (data.search) data.search.backend = allowed.length ? "d1-free-rights" : "metadata-only";
   return recoveryJson(data);
 }
+// Complete only an interrupted, previously validated US ingestion. The caller
+// is the existing physical legal owner, not a new SQL or storage credential.
+// Both the earlier source digest and the current asset linkage must agree.
+async function reconcileStoredUsEpub(
+  env: RecoveryEnv,
+  sql: AuthoritySql,
+  scope: ScopeInput,
+  row: RecoveryRow,
+  actualHash: string,
+  size: number,
+) {
+  if (
+    scope.territory !== "US" ||
+    !/^[1-9][0-9]{0,9}$/.test(row.sourceId) ||
+    row.versionNumber !== 1 ||
+    row.productId !== "prd_gutenberg_" + row.sourceId ||
+    row.editionId !== "ed_gutenberg_" + row.sourceId ||
+    row.objectKey !== "epubs/" + row.sourceId + ".epub" ||
+    !/^[a-f0-9]{64}$/.test(actualHash) ||
+    !/^[a-f0-9]{64}$/.test(row.assetHash || "") ||
+    actualHash === row.assetHash
+  )
+    return false;
+  const current = (await recoveryFreeRows(env, sql, scope))[0];
+  if (
+    !current ||
+    current.assetHash !== row.assetHash ||
+    current.objectKey !== row.objectKey ||
+    current.versionNumber !== row.versionNumber
+  )
+    return false;
+  const db = recoveryDb(env);
+  const versionId = "assetver_epub_gutenberg_" + row.sourceId;
+  const guard = `SELECT 1 FROM gutenberg_source_cache c
+    JOIN products p ON p.source_external_id=c.id AND p.source_name='gutenberg'
+    JOIN digital_assets da ON da.edition_id=p.edition_id AND da.kind='epub'
+    JOIN gutenberg_rights_evidence ge ON ge.id=c.rights_evidence_id AND ge.cache_id=c.id
+    WHERE c.id=? AND p.id=? AND p.edition_id=? AND da.current_version_id=?
+      AND c.source_id='pg_us' AND c.copyright=0 AND c.rights_status='public-domain'
+      AND c.commercial_use_status='approved' AND c.ingest_status='active'
+      AND c.rights_territories_json='["US"]' AND c.canonicalization_version='pgus-upstream-v1'
+      AND c.epub_cached_at IS NOT NULL AND c.content_hash=?
+      AND (c.epub_status='completed' OR
+        (c.epub_status='failed' AND c.epub_last_error='Catalog normalization requires private authority.'))
+      AND ge.status='approved' AND ge.determination='public-domain' AND ge.territory_code='US'`;
+  const args = [row.sourceId, row.productId, row.editionId, versionId, actualHash];
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE asset_versions SET sha256=?,size_bytes=? WHERE id=? AND version_number=1 AND object_key=? AND sha256=? AND EXISTS(" +
+          guard +
+          ")",
+      )
+      .bind(actualHash, size, versionId, row.objectKey, row.assetHash, ...args),
+    db
+      .prepare(
+        "UPDATE gutenberg_source_cache SET epub_status='completed',epub_last_error='',epub_next_attempt_at='' WHERE id=? AND content_hash=? AND EXISTS(" +
+          guard +
+          ") AND EXISTS(SELECT 1 FROM asset_versions av WHERE av.id=? AND av.object_key=? AND av.sha256=?)",
+      )
+      .bind(row.sourceId, actualHash, ...args, versionId, row.objectKey, actualHash),
+  ]);
+  const repaired = (await recoveryFreeRows(env, sql, scope))[0];
+  return (
+    !!repaired &&
+    repaired.assetHash === actualHash &&
+    repaired.objectKey === row.objectKey &&
+    repaired.versionNumber === row.versionNumber
+  );
+}
+
 export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
   const input = raw as RecoveryFileInput;
   if (!input || typeof input.productId !== "string" || typeof input.download !== "boolean")
@@ -242,6 +313,7 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
   if (!row || (input.download && !row.downloadable))
     return recoveryJson({ error: "This edition is unavailable in your storefront." }, 451);
   let bytes;
+  let expectedHash = row.assetHash;
   if (row.readingState === "stored") {
     if (!env.BUCKET || !row.objectKey) throw Error("existing_free_storage_unavailable");
     const object = await env.BUCKET.get(row.objectKey);
@@ -250,8 +322,12 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
       return recoveryJson({ error: "EPUB exceeds the file size limit." }, 413);
     bytes = new Uint8Array(await bounded(new Response(object.body), 25 * 1024 * 1024));
     await validateStoredEpub(bytes);
-    if ((await sha256Hex(bytes)) !== row.assetHash)
-      return recoveryJson({ error: "Stored EPUB integrity verification failed." }, 503);
+    const actualHash = await sha256Hex(bytes);
+    if (actualHash !== row.assetHash) {
+      if (!(await reconcileStoredUsEpub(env, sql, scope, row, actualHash, bytes.byteLength)))
+        return recoveryJson({ error: "Stored EPUB integrity verification failed." }, 503);
+      expectedHash = actualHash;
+    }
   } else {
     // Existing vetted US public-domain source only. No regional or paid fallback.
     if (!row.sourceUrl) throw Error("existing_free_source_unavailable");
@@ -273,7 +349,7 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
   const latest = (await recoveryFreeRows(env, sql, scope))[0];
   if (
     !latest ||
-    latest.assetHash !== row.assetHash ||
+    latest.assetHash !== expectedHash ||
     latest.objectKey !== row.objectKey ||
     latest.sourceUrl !== row.sourceUrl ||
     (input.download && !latest.downloadable)
