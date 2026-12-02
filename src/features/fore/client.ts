@@ -235,12 +235,11 @@ export const coverCandidates = (b: CatalogBook): string[] => {
   const extracted = canonical
     ? supplied.find((url) => url === "https://covers.covereads.com/epub/" + sourceRef + ".webp")
     : undefined;
+  const ownerCoverPath = b.publicProductId
+    ? "/api/fore/books/" + encodeURIComponent(b.publicProductId) + "/cover"
+    : "";
   const ownerCover =
-    canonical && b.publicProductId
-      ? supplied.find(
-          (url) => url === "/api/fore/books/" + encodeURIComponent(b.publicProductId!) + "/cover",
-        )
-      : undefined;
+    canonical && ownerCoverPath ? supplied.find((url) => url === ownerCoverPath) : undefined;
   return [
     ...new Set(
       [
