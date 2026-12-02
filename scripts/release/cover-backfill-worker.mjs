@@ -62,12 +62,10 @@ async function authorized(request, env) {
     String(p.repository_id) === "1394654429" && p.repository === "JibrilMohamud/cove",
     "repository",
   );
+  requireClaim(typeof env.APPROVED_REF === "string" && p.ref === env.APPROVED_REF, "ref");
   requireClaim(
-    typeof env.APPROVED_REF === "string" && p.ref === env.APPROVED_REF,
-    "ref",
-  );
-  requireClaim(
-    p.workflow_ref === "JibrilMohamud/cove/.github/workflows/cove-epub-cover-backfill.yml@" + env.APPROVED_REF,
+    p.workflow_ref ===
+      "JibrilMohamud/cove/.github/workflows/cove-epub-cover-backfill.yml@" + env.APPROVED_REF,
     "workflow_ref",
   );
   requireClaim(p.event_name === env.APPROVED_EVENT, "event");
@@ -140,13 +138,17 @@ function approvedRow(row, id) {
 async function pilotComplete(env) {
   if (Date.now() < pilotGateUntil) return true;
   const inventories = new Map();
-  for (const shard of new Set(pilotIds.values())) inventories.set(shard, await manifest(env, shard));
+  for (const shard of new Set(pilotIds.values()))
+    inventories.set(shard, await manifest(env, shard));
   const results = await Promise.all(
     Array.from(pilotIds, async ([id, shard]) => {
       const row = inventories.get(shard).get(id);
       if (!approvedRow(row, id)) return false;
       const key = root + id + "/" + row.sha256 + ".webp";
-      const [obj, sidecar] = await Promise.all([env.BUCKET.head(key), env.BUCKET.get(key + ".json")]);
+      const [obj, sidecar] = await Promise.all([
+        env.BUCKET.head(key),
+        env.BUCKET.get(key + ".json"),
+      ]);
       if (!obj || !sidecar || sidecar.size > 4096) return false;
       const receipt = await sidecar.json();
       return (
@@ -209,15 +211,19 @@ export default {
       const length = Number(request.headers.get("content-length"));
       if (!Number.isInteger(length) || length < 12 || length > 512 * 1024) return reply(413);
       const bytes = await request.arrayBuffer();
-      const magic = new TextDecoder().decode(bytes.slice(0, 12));
+      // RIFF contains a binary little-endian length at offsets 4–7. Never
+      // decode that field as UTF-8 before checking the fixed FourCC offsets.
+      const decoder = new TextDecoder();
+      const riff = decoder.decode(bytes.slice(0, 4));
+      const webp = decoder.decode(bytes.slice(8, 12));
       const method = request.headers.get("x-cover-method");
       if (
         bytes.byteLength !== length ||
-        !magic.startsWith("RIFF") ||
-        magic.slice(8) !== "WEBP" ||
+        riff !== "RIFF" ||
+        webp !== "WEBP" ||
         !["declared-cover", "first-page-image", "first-page-text"].includes(method)
       )
-        return reply(400);
+        return reply(400, "invalid_webp");
       const receipt = {
         "source-sha256": row.sha256,
         "cover-sha256": await digest(bytes),
