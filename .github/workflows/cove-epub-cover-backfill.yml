@@ -6,6 +6,8 @@ on:
       - ".github/workflows/cove-epub-cover-backfill.yml"
       - "scripts/release/run-cover-backfill.py"
       - "scripts/release/verify-cover-pilot.mjs"
+      - "scripts/extract-epub-covers.py"
+      - "scripts/test-extract-epub-covers.py"
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +26,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/test-extract-epub-covers.py
+      - run: python3 scripts/test-backfill-private-epub-covers.py
       - run: python3 scripts/release/run-cover-backfill.py --pilot
   repair:
     needs: pilot
@@ -58,8 +62,21 @@ jobs:
           name: cover-pilot-page-two
           path: cover-pilot-page-two.png
           if-no-files-found: error
-  extract:
+  exceptions:
     needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/release/run-cover-backfill.py --exceptions
+  extract:
+    needs: exceptions
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:

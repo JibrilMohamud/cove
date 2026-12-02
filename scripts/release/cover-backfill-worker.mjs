@@ -187,7 +187,8 @@ export default {
       if (!approvedRow(row, id)) return reply(404, "source_not_approved");
       if (action === "source" && request.method === "GET") {
         const source = await env.BUCKET.get(row.object_key);
-        if (!source || source.size > 25 * 1024 * 1024) return reply(404);
+        if (!source) return reply(404, "source_missing");
+        if (source.size > 32 * 1024 * 1024) return reply(413, "source_too_large");
         return new Response(source.body, {
           headers: { "content-type": "application/epub+zip", "cache-control": "no-store" },
         });

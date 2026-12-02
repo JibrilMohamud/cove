@@ -19,7 +19,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-MAX_EPUB = 25 * 1024 * 1024
+MAX_EPUB = 32 * 1024 * 1024
 MAX_EXPANDED = 60 * 1024 * 1024
 MAX_XML = 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
@@ -55,7 +55,9 @@ def render_text_page(document):
     def visit(node):
         tag = local_name(node)
         if (tag in ignored or "hidden" in node.attrib or
-                node.get("aria-hidden") == "true"):
+                node.get("aria-hidden") == "true" or
+                "pg-boilerplate" in node.get("class", "").split() or
+                node.get("id") in ("pg-header", "pg-footer")):
             return
         if tag in {"p", "div", "h1", "h2", "h3", "h4", "br", "li", "section"}:
             pieces.append("\n")
@@ -69,7 +71,16 @@ def render_text_page(document):
             pieces.append("\n")
 
     visit(body)
-    content = "".join(pieces)[:6000]
+    content = "".join(pieces)
+    # Older plain-text editions include an explicit source preamble. Render
+    # actual book content, not the distributor's licensing boilerplate.
+    start = re.search(r"\*{3}\s*START OF (?:THE |THIS )?PROJECT GUTENBERG[^*\n]*\*{3}", content, re.I)
+    if start:
+        content = content[start.end():]
+    end = re.search(r"\*{3}\s*END OF (?:THE |THIS )?PROJECT GUTENBERG[^*\n]*\*{3}", content, re.I)
+    if end:
+        content = content[:end.start()]
+    content = content[:6000]
     paragraphs = [" ".join(p.split()) for p in content.splitlines() if p.strip()]
     if not paragraphs:
         raise ValueError("no first-page text")
@@ -130,8 +141,14 @@ def extract(data):
                 raise ValueError("EPUB entry exceeds bound")
             return value
 
-        def xml(name):
+        def xml(name, reading_page=False):
             value = read(name, MAX_XML)
+            # Only known, inert HTML declarations in reading pages may be
+            # discarded. Never resolve a DTD or allow an internal subset.
+            if reading_page:
+                value = re.sub(
+                    br"""<!DOCTYPE\s+html\s*>|<!DOCTYPE\s+html\s+PUBLIC\s+(['"])-//W3C//DTD XHTML 1\.1//EN\1\s+(['"])http://www\.w3\.org/TR/xhtml11/DTD/xhtml11\.dtd\2\s*>""",
+                    b"", value, count=1, flags=re.I)
             if b"\x00" in value or re.search(br"<!\s*(DOCTYPE|ENTITY)", value, re.I):
                 raise ValueError("unsupported XML declaration")
             return ET.fromstring(value)
@@ -165,23 +182,36 @@ def extract(data):
 
         if declared is not None and declared.get("media-type") in (
                 "image/jpeg", "image/png", "image/webp", "image/gif"):
-            name = target(opf, declared.attrib["href"])
-            return raster(name), "declared-cover", name
-        first = next((n for n in package.iter()
-                      if local_name(n) == "itemref" and n.get("linear") != "no"), None)
-        if first is not None:
-            page = target(opf, items[first.attrib["idref"]].attrib["href"])
-            document = xml(page)
+            try:
+                name = target(opf, declared.attrib["href"])
+            except ValueError:
+                # A remote declaration does not authorize a network request.
+                # Fall back to the first readable local spine page instead.
+                name = None
+            if name is not None and name in names:
+                return raster(name), "declared-cover", name
+        spine = (n for n in package.iter()
+                 if local_name(n) == "itemref" and n.get("linear") != "no")
+        for ref in spine:
+            page = target(opf, items[ref.attrib["idref"]].attrib["href"])
+            document = xml(page, reading_page=True)
             for node in document.iter():
                 if local_name(node) not in ("img", "image"):
                     continue
                 href = node.get("src") or node.get("href") or node.get(
                     "{http://www.w3.org/1999/xlink}href")
                 if href:
-                    name = target(page, href)
-                    if name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+                    try:
+                        name = target(page, href)
+                    except ValueError:
+                        continue
+                    if name in names and name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
                         return raster(name), "first-page-image", name
-            return render_text_page(document), "first-page-text", page
+            try:
+                return render_text_page(document), "first-page-text", page
+            except ValueError as error:
+                if str(error) not in ("no first-page body", "no first-page text"):
+                    raise
         raise ValueError("no readable first page")
 
 
