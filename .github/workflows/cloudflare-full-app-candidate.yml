@@ -5,6 +5,7 @@ on:
       - "src/**"
       - "scripts/build-native-app-ingress.mjs"
       - "scripts/test-native-app-migration.mjs"
+      - "scripts/release/native-app-*.mjs"
       - "wrangler.frontend.production.toml"
       - ".github/workflows/cloudflare-full-app-candidate.yml"
   workflow_dispatch:
@@ -25,6 +26,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/release/native-app-authorization.test.mjs
       - run: node scripts/test-native-app-migration.mjs
       - run: npm run build
       - run: node scripts/build-native-app-ingress.mjs
