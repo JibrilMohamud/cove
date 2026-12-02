@@ -1,49 +1,53 @@
-# Production CANDIDATE only: deliberately not publicly routable until release gate
-# docs/performance/cloudflare-commercial-cutover-gate.md is satisfied.
-# Production canonical origin is https://www.covereads.com, owned in the
-# Cloudflare zone but CURRENTLY served by Vercel. This candidate is not
-# routed to that domain until the full commercial release gate passes.
-name = "cove"
-main = ".output/server/index.mjs"
-# Keep Nitro bundle minification, but avoid a second Wrangler transform
-# until the Cloudflare SSR/D1 runtime is proven compatible.
+# Full application candidate. No public route or preview URL until live
+# acceptance. Do not bind D1, R2, owner credentials, or ingestion controls.
+name = "cove-app-production"
+account_id = "d26430caa63ec55f6612e32f36aca5e9"
+main = ".output/server/native-app-ingress.mjs"
+no_bundle = true
+find_additional_modules = true
 minify = false
 compatibility_date = "2026-10-17"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = false
-# Unlike workers_dev, Version URLs can be separately routable; disable both.
 preview_urls = false
+
+[[rules]]
+type = "ESModule"
+globs = ["**/*.mjs"]
+fallthrough = true
 
 [assets]
 directory = "./.output/public"
 binding = "ASSETS"
-# SSR must own personalized/account paths; never let assets bypass it.
 run_worker_first = true
 
 [[ratelimits]]
 name = "COVE_STOREFRONT_READ_LIMITER"
 namespace_id = "731904"
-
 [ratelimits.simple]
 limit = 180
 period = 60
 
-[[d1_databases]]
-binding = "DB"
-database_name = "cove-production"
-database_id = "4bd657ac-8789-403e-a28c-93aba8d0a989"
-migrations_dir = "drizzle"
+[[services]]
+binding = "COVE_FIRST_PAINT_OWNER"
+service = "cove-legal-authority-production"
+entrypoint = "CoveStorefrontReadEntrypoint"
 
-[[r2_buckets]]
-binding = "BUCKET"
-bucket_name = "cove-production-media"
+[[services]]
+binding = "COVE_FRONTEND_OWNER"
+service = "cove-legal-authority-production"
+entrypoint = "CoveFrontendEntrypoint"
 
 [vars]
+COVE_NATIVE_FRONTEND = "1"
+COVE_NATIVE_THIN_FIRST_PAINT = "1"
+COVE_OWNER_FIRST_PAINT_RPC = "1"
+COVE_OWNER_FIRST_PAINT_TRANSPORT = "fetch"
 FORE_PUBLIC_URL = "https://www.covereads.com"
 FORE_ENVIRONMENT = "production"
 FORE_DEFAULT_TERRITORY = "US"
 FORE_AUTH_MODE = "supabase"
 
-# Production secrets MUST be added via Cloudflare's scoped secret interface.
-# Do not copy staging secrets, commit access keys, or expose a public route
-# until customer-journey QA, Stripe webhooks, callbacks and rollback pass.
+[observability]
+enabled = true
+head_sampling_rate = 0.1

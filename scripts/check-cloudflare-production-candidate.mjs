@@ -7,7 +7,7 @@ const gate = fs.readFileSync("docs/performance/cloudflare-commercial-cutover-gat
 
 // The public origin must be the existing verified owned domain, not a
 // workers.dev preview hostname or an old Vercel deployment URL.
-assert.match(production, /^name = "cove"$/m);
+assert.match(production, /^name = "cove-app-production"$/m);
 assert.match(production, /^FORE_PUBLIC_URL = "https:\/\/www\.covereads\.com"$/m);
 assert.doesNotMatch(
   production,
@@ -25,17 +25,18 @@ assert.doesNotMatch(production, /^COVE_SSR_STAGING\s*=/m);
 assert.doesNotMatch(production, /\b(sk_live_|rk_live_|whsec_|SUPABASE_SERVICE_ROLE_KEY)\b/);
 assert.match(production, /^FORE_AUTH_MODE = "supabase"$/m);
 assert.match(production, /^FORE_ENVIRONMENT = "production"$/m);
-assert.match(production, /^main = "\.output\/server\/index\.mjs"$/m);
+assert.match(production, /^main = "\.output\/server\/native-app-ingress\.mjs"$/m);
 assert.match(production, /^run_worker_first = true$/m);
 assert.match(production, /^binding = "ASSETS"$/m);
 for (const name of [
-  'binding = "DB"',
-  'binding = "BUCKET"',
+  'binding = "COVE_FIRST_PAINT_OWNER"',
+  'binding = "COVE_FRONTEND_OWNER"',
   'name = "COVE_STOREFRONT_READ_LIMITER"',
 ])
   assert.ok(production.includes(name), "Missing native binding " + name);
-assert.match(production, /^database_id = "4bd657ac-8789-403e-a28c-93aba8d0a989"$/m);
-assert.match(production, /^bucket_name = "cove-production-media"$/m);
+assert.doesNotMatch(production, /^\[\[(?:d1_databases|r2_buckets|durable_objects)\]\]/m);
+assert.doesNotMatch(production, /^FORE_BACKEND_(?:TOKEN|URL)\s*=/m);
+assert.match(production, /^entrypoint = "CoveFrontendEntrypoint"$/m);
 assert.match(stage, /^workers_dev = true$/m);
 assert.match(stage, /^COVE_SSR_STAGING = "1"$/m);
 assert.doesNotMatch(production, /^COVE_SSR_STAGING_GATE_KEY/im);
@@ -44,5 +45,5 @@ assert.match(gate, /Supabase/);
 assert.match(gate, /Stripe/);
 assert.match(gate, /offline/);
 console.log(
-  "PASS: production candidate is unroutable, owned canonical HTTPS origin correct; D1/R2/assets configured, release gate blocks traffic.",
+  "PASS: production candidate is unroutable, owned canonical HTTPS origin correct; private owner bindings/assets configured; no frontend D1/R2, release gate blocks traffic.",
 );

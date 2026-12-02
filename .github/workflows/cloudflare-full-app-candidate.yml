@@ -1,0 +1,72 @@
+name: Cloudflare full application candidate
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/build-native-app-ingress.mjs"
+      - "scripts/test-native-app-migration.mjs"
+      - "scripts/release/native-app-*.mjs"
+      - "wrangler.frontend.production.toml"
+      - ".github/workflows/cloudflare-full-app-candidate.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COVE_CLOUDFLARE_SSR_PILOT: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/release/native-app-authorization.test.mjs
+      - run: node scripts/test-native-app-migration.mjs
+      - run: npm run build
+      - run: node scripts/build-native-app-ingress.mjs
+      - run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
+      - name: Bind candidate files to the exact build
+        run: cd .output && find server public -type f -print0 | sort -z | xargs -0 sha256sum > native-app.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-full-application
+          path: |
+            .output/server
+            .output/public
+            .output/native-app.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+  candidate-deploy:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 984 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-full-application
+          path: .output
+      - run: cd .output && sha256sum --check --quiet native-app.sha256
+      - name: Install pinned Wrangler before deployment
+        run: npm exec --yes --package=wrangler@4.151.0 -- wrangler --version
+      - name: Deploy isolated candidate with scoped Worker credential
+        env:
+          COVE_CF_FULL_APP_DEPLOY_TOKEN: ${{ secrets.COVE_CF_FULL_APP_DEPLOY_TOKEN }}
+        run: node scripts/release/native-app-candidate-deploy.mjs

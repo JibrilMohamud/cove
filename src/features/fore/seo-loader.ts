@@ -70,8 +70,19 @@ async function publicFetch(path: string) {
       headers,
       signal: AbortSignal.timeout(4000),
     });
-    const env = typeof process === "undefined" ? {} : process.env;
-    const response = (await proxyPersistenceApi(target, env)) ?? (await fetch(target));
+    const { currentCoveRequestEnvironment } = await import("@/lib/cove-request-env.server");
+    const local = currentCoveRequestEnvironment();
+    const env =
+      local?.COVE_NATIVE_FRONTEND === "1"
+        ? (local as Parameters<typeof proxyPersistenceApi>[1])
+        : typeof process === "undefined"
+          ? {}
+          : process.env;
+    const response =
+      (await proxyPersistenceApi(target, env)) ??
+      (env.COVE_NATIVE_FRONTEND === "1"
+        ? new Response(null, { status: 503 })
+        : await fetch(target));
     return response.ok ? await response.json() : null;
   } catch {
     return null;

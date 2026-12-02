@@ -1,4 +1,5 @@
 import { isPublicSeoDocumentPath } from "./public-seo-document-path";
+import { nativeAppApi, type NativeAppEnv } from "./native-app-api";
 import {
   backendFailureCategory,
   backendFailurePhase,
@@ -7,7 +8,7 @@ import {
 } from "./persistence-backend-failure";
 import { validatedBackendFailureRay } from "./persistence-backend-ray";
 
-type PersistenceEnv = {
+type PersistenceEnv = NativeAppEnv & {
   FORE_BACKEND_URL?: string;
   FORE_BACKEND_TOKEN?: string;
   FORE_PUBLIC_URL?: string;
@@ -183,6 +184,7 @@ export async function proxyPersistenceApi(
   request: Request,
   env: PersistenceEnv,
 ): Promise<Response | null> {
+  if (env.COVE_NATIVE_FRONTEND === "1") return nativeAppApi(request, env);
   const requestUrl = new URL(request.url);
   const seoDocument = isPublicSeoDocumentPath(requestUrl.pathname);
   if (!seoDocument && !requestUrl.pathname.startsWith("/api/fore/")) return null;

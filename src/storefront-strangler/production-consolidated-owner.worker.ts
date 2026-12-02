@@ -2,6 +2,7 @@ import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
 import { recoveryReadBatch } from "./production-recovery-read-batch";
 import { recoveryCover, recoveryCoverPath } from "./production-recovery-cover";
+import { nativeCustomerRequest } from "../lib/native-app-api";
 import { getCanonicalBook } from "../features/fore/catalog-model.server";
 import {
   recoveryFreePath,
@@ -675,14 +676,19 @@ export class CoveBioSyncEntrypoint extends WorkerEntrypoint<Env> {
 }
 /** Closed public first-paint intent. No SQL or native primary handle crosses
  * the service binding; all existing default/business legal modes are intact. */
+// An isolate-local capability cannot be serialized by a remote RPC caller.
+const nativeFrontendCapability = Symbol("native-frontend");
 export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
+    return this.respond(request);
+  }
+  protected async respond(request: Request, capability?: symbol): Promise<Response> {
     // A failed upstream or owner check must never escape the public API as
     // a platform HTML error or an empty response. Keep all authority checks
     // fail-closed; only normalize the error representation.
     const api = new URL(request.url).pathname.startsWith("/api/fore/");
     try {
-      const response = await this.dispatchBusiness(request);
+      const response = await this.dispatchBusiness(request, capability);
       if (api && !response.ok && response.status >= 400 && !response.body)
         return Response.json(
           { error: "The requested service is unavailable." },
@@ -697,8 +703,10 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       );
     }
   }
-  private async dispatchBusiness(request: Request): Promise<Response> {
+  private async dispatchBusiness(request: Request, capability?: symbol): Promise<Response> {
     const env = this.env;
+    const native = capability === nativeFrontendCapability;
+    if (native && !nativeCustomerRequest(request)) return refuse(403);
     if (!productionOwnerConfigured(env)) return refuse();
     if (productionBiosyncRequest(request)) {
       if (!productionBiosyncEnrolled(maintenanceEnrollmentEnv(env))) return refuse();
@@ -711,12 +719,27 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       }
     }
     if (
+      !native &&
       !(await checkToken(
         request.headers.get("x-cove-backend-token") || "",
         env.FORE_BACKEND_TOKEN_SHA256,
       ))
     )
       return refuse(401);
+    // The backend retains its ordinary authentication check. A named, private
+    // Worker binding may mint only a one-invocation local transport credential;
+    // no browser, persistent configuration or external HTTP receives it.
+    const businessFetch = (req: Request, business: BackendEnv, ctx: typeof this.ctx) => {
+      if (!native) return backend.fetch(req, business, ctx);
+      const token = crypto.randomUUID() + crypto.randomUUID();
+      const headers = new Headers(req.headers);
+      headers.set("x-cove-backend-token", token);
+      return backend.fetch(
+        new Request(req, { headers }),
+        { ...business, FORE_BACKEND_TOKEN: token },
+        ctx,
+      );
+    };
     if (productionQuarantineConfigured(env)) {
       const status = await ownerCall(env, QUARANTINE_STATUS, {});
       if (status.status !== 200 || ((await status.json()) as { ready?: unknown }).ready !== true)
@@ -787,7 +810,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       if (editionMatch) {
         const territory = recoveryTerritory(request);
         if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
-        const response = await backend.fetch(
+        const response = await businessFetch(
           request,
           nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
           this.ctx,
@@ -871,7 +894,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         const allowed = (await recoveryOwnerRows(env, territory, [id]))[0];
         if (!allowed)
           return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
-        const response = await backend.fetch(
+        const response = await businessFetch(
           request,
           nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true),
           this.ctx,
@@ -921,7 +944,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           id = await recoveryProduct(env, profileMatch[1]);
         if (!territory || !id || !(await recoveryOwnerRows(env, territory, [id])).length)
           return recoveryJson({ error: "This edition is unavailable in your storefront." }, 451);
-        const response = await backend.fetch(
+        const response = await businessFetch(
           request,
           {
             ...nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true),
@@ -949,7 +972,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
     } else if (!maintenanceBusinessRoute(request)) return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
     // no remotely supplied SQL, no second primary binding.
-    const response = await backend.fetch(
+    const response = await businessFetch(
       request,
       nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
       this.ctx,
@@ -970,6 +993,12 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
   async attestDisabledOwner() {
     if (!productionOwnerConfigured(this.env)) throw Error("production_persistence_not_enrolled");
     return attestDisabledOwnerFromBackend(this.env);
+  }
+}
+/** Private customer transport only; no owner commands or raw SQL. */
+export class CoveFrontendEntrypoint extends CoveBusinessEntrypoint {
+  async fetch(request: Request): Promise<Response> {
+    return this.respond(request, nativeFrontendCapability);
   }
 }
 export default {

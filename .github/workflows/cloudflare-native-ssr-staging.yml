@@ -233,6 +233,7 @@ jobs:
         env:
           CLOUDFLARE_SEND_METRICS: "false"
         run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.staging.toml
+      - run: node scripts/build-native-app-ingress.mjs
       - name: Dry-run disabled-production Worker candidate (no publish)
         env:
           CLOUDFLARE_SEND_METRICS: "false"

@@ -4,6 +4,7 @@ import {
   type CanonicalReadService,
 } from "./canonical-readonly-d1.server";
 import { trustedWorkerCountry } from "./cloudflare-country.server";
+import { nativeAppConfigured } from "./native-app-api";
 
 // A stable isolate-local identity, never a binding, promise, statement or query.
 // Only the exact live-read native SSR staging Worker may reuse completed
@@ -72,6 +73,7 @@ export async function resolveNativeWorkerBindings(
     current.COVE_CANONICAL_READONLY
   )
     return readonly(current);
+  if (nativeAppConfigured(current)) return current;
   const existingDb = current.DB as { prepare?: unknown } | undefined;
   if (typeof existingDb?.prepare === "function") return current;
 
@@ -79,12 +81,18 @@ export async function resolveNativeWorkerBindings(
   // load Worker bindings. The staging flag can also identify our own Worker
   // when a framework wrapper has reconstructed the original Request.
   const cloudflareRequest = trustedWorkerCountry(request) !== null;
-  if (!cloudflareRequest && current.COVE_SSR_STAGING !== "1") return current;
+  if (
+    !cloudflareRequest &&
+    current.COVE_SSR_STAGING !== "1" &&
+    current.COVE_NATIVE_FRONTEND !== "1"
+  )
+    return current;
 
   try {
     const bindings = await loadBindings();
     if (!bindings || typeof bindings !== "object") return current;
     const worker = readonly(bindings as Record<string, unknown>);
+    if (nativeAppConfigured(worker)) return { ...current, ...worker };
     const db = worker.DB as { prepare?: unknown } | undefined;
     if (typeof db?.prepare !== "function") return current;
     // Preserve the native binding object's variables, especially the
