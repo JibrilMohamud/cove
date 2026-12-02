@@ -25,8 +25,21 @@ jobs:
           persist-credentials: false
       - run: python3 -m pip install Pillow==11.3.0
       - run: python3 scripts/release/run-cover-backfill.py --pilot
-  verify:
+  repair:
     needs: pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/release/run-cover-backfill.py --repair
+  verify:
+    needs: repair
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

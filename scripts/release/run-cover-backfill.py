@@ -21,7 +21,9 @@ extract = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(extract)
 origin = "https://cove-epub-cover-backfill.cove-jibrilmohamud.workers.dev"
 pilot = sys.argv[1] == "--pilot"
-shards = [0, 2] if pilot else [int(sys.argv[1])]
+repair = sys.argv[1] == "--repair"
+repair_ids = {"0":["105","121","1872","2852"],"1":["4558","4835"],"2":["10879","11304","11707"],"3":["13042","14086","14474","15784"],"4":["17629","18287","19722"],"5":["22321"],"8":["32342"],"10":["42324"],"11":["45907","47560"],"12":["49027","49791","50368"],"14":["57001"],"16":["64626"],"17":["71581"]}
+shards = [0, 2] if pilot else [int(s) for s in repair_ids] if repair else [int(sys.argv[1])]
 audience = "cove-epub-cover-backfill" + ("-pilot" if pilot else "")
 pilot_ids = ["1002","10019","10020","10021","10022","10023","10024","10025","10026","10027"]
 lock = threading.Lock()
@@ -123,10 +125,15 @@ for shard in shards:
     batch = json.loads(response)
     if not isinstance(batch, list) or not batch:
         raise RuntimeError("manifest_empty")
+    if repair:
+        expected = set(repair_ids[str(shard)])
+        batch = [row for row in batch if row["id"] in expected]
+        if len(batch) != len(expected) or {row["id"] for row in batch} != expected:
+            raise RuntimeError("repair_manifest_scope_mismatch")
     rows.extend({**row, "shard": shard} for row in batch)
 if pilot and (len(rows) != 10 or {row["id"] for row in rows} != set(pilot_ids)):
     raise RuntimeError("pilot_manifest_scope_mismatch")
-diagnostic(phase="inventory", mode="pilot" if pilot else "full", total=len(rows))
+diagnostic(phase="inventory", mode="pilot" if pilot else "repair" if repair else "full", total=len(rows))
 counts = {}
 success = ("existing", "declared-cover", "first-page-image", "first-page-text")
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
