@@ -28,8 +28,8 @@ export function assertProductionRecoverySourceBoundary() {
     if (path !== ownerPath)
       assert.doesNotMatch(
         readFileSync(path, "utf8"),
-        /\brecoveryGrant\b/,
-        "Only the physical owner can import the entitlement executor",
+        /\b(?:recoveryGrant|recoveryFile|reconcileStoredUsEpub)\b/,
+        "Only the physical owner can import the entitlement or EPUB repair executor",
       );
   assert.match(owner, /productionOwnerInternalRequest\(request,env.COVE_RIGHTS_OWNER_SECRET!/);
   const admission = owner.indexOf(
@@ -43,5 +43,32 @@ export function assertProductionRecoverySourceBoundary() {
   assert.match(source, /constrow=\(awaitrecoveryFreeRows\(env,sql,scope\)\)\[0\]/);
   assert.match(source, /!live\|\|!\(awaitrecoveryFreeRows\(env,sql,scope\)\)\.length/);
   assert.match(source, /c.rights_evidence_idISNOTNULL/);
+  assert.ok(
+    admission < owner.indexOf("returnawaitrecoveryFile(env,storage.sql,input)"),
+    "EPUB reconciliation must remain behind authenticated owner admission",
+  );
+  const start = source.indexOf("asyncfunctionreconcileStoredUsEpub(");
+  const end = source.indexOf("exportasyncfunctionrecoveryFile(", start);
+  assert.ok(start >= 0 && end > start);
+  const repair = source.slice(start, end);
+  for (const guard of [
+    'scope.territory!=="US"',
+    "row.versionNumber!==1",
+    'row.objectKey!=="epubs/"+row.sourceId+".epub"',
+    "c.content_hash=?",
+    "c.epub_cached_atISNOTNULL",
+    "da.current_version_id=?",
+    "ge.status='approved'",
+    "ge.territory_code='US'",
+    "WHEREid=?ANDversion_number=1ANDobject_key=?ANDsha256=?",
+    "awaitdb.batch([",
+    "repaired.assetHash===actualHash",
+  ])
+    assert.ok(repair.includes(guard), "Missing guarded EPUB reconciliation: " + guard);
+  assert.equal((repair.match(/awaitrecoveryFreeRows\(env,sql,scope\)/g) || []).length, 2);
+  assert.match(
+    source.slice(end),
+    /awaitvalidateStoredEpub\(bytes\);constactualHash=awaitsha256Hex\(bytes\);if\(actualHash!==row.assetHash\)/,
+  );
   return true;
 }

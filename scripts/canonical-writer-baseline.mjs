@@ -51,6 +51,14 @@ export function canonicalWriterBaseline() {
     ]),
     1,
   );
+  // PR986: two exact, independently scanned metadata-only repair sites in
+  // the existing physical production owner. No new grants or D1 writer.
+  // The original 483-site compressed baseline remains immutable.
+  for (const table of ["asset_versions", "gutenberg_source_cache"])
+    counts.set(
+      JSON.stringify(["src/storefront-strangler/production-existing-free-recovery.ts", table, "UPDATE"]),
+      1,
+    );
   return counts;
 }
 export function canonicalWriterDrift(findings, baseline = canonicalWriterBaseline()) {
