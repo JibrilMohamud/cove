@@ -1,4 +1,5 @@
 import { currencyMinorUnitDigits, minorUnitsToMajor } from "./currency";
+import { coverOf } from "./client";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod/v3";
@@ -147,10 +148,7 @@ export const loadBookSeo = createServerFn({ method: "GET" })
     const canonical = b.publicProductId
       ? `${origin}/books/${encodeURIComponent(String(b.publicProductId))}`
       : `${origin}/book/${encodeURIComponent(String(b.id))}`;
-    const image = absolute(
-      origin,
-      b.formats?.["image/jpeg"] || b.formats?.["image/png"] || "/icons/cove-512.png",
-    );
+    const image = absolute(origin, coverOf(b) || "/icons/cove-512.png");
     const offer = detail.commerce?.offer,
       preorder = detail.commerce?.preorder;
     const availability = preorder

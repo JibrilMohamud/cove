@@ -43,6 +43,24 @@ try {
     sample.formats["image/jpeg"],
   ]);
   assert.equal(coverOf({ ...sample, editionId: "ed_other_1000" }), sample.formats["image/jpeg"]);
+  const laterPage = {
+    id: "prd_page_two",
+    publicProductId: "prd_page_two",
+    sourceExternalId: "10019",
+    editionId: "ed_gutenberg_10019",
+    formats: {
+      "image/jpeg": "https://www.gutenberg.org/cache/epub/10019/pg10019.cover.medium.jpg",
+      "image/webp": "/api/fore/books/prd_page_two/cover",
+    },
+  };
+  assert.deepEqual(coverCandidates(laterPage), [
+    laterPage.formats["image/webp"],
+    laterPage.formats["image/jpeg"],
+  ]);
+  assert.equal(
+    coverOf({ ...laterPage, editionId: "ed_other_10019" }),
+    laterPage.formats["image/jpeg"],
+  );
   console.log("PASS: bundled authentic cover paths, exact edition mapping and collision denial");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

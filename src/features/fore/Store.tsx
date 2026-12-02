@@ -3,7 +3,8 @@ import { useUiText } from "./ui-text";
 import { formatMinorCurrency } from "./currency";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStorefrontLocale } from "./localization";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { bookDetailQuery } from "./book-detail-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Search,
@@ -122,7 +123,39 @@ export function BookCard({
   onOpen?: () => void;
   priority?: boolean;
 }) {
-  const { data, reload, signIn } = useAccount();
+  const { data, reload, signIn, loading } = useAccount();
+  const market = useStorefrontLocale();
+  const queryClient = useQueryClient();
+  const intentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearIntent = () => clearTimeout(intentTimer.current);
+  useEffect(() => () => clearTimeout(intentTimer.current), []);
+  function openDetail() {
+    clearIntent();
+    if (loading || market.loading || !book.publicProductId) return;
+    void queryClient.prefetchQuery(
+      bookDetailQuery(
+        book.publicProductId,
+        data.user?.id,
+        market.rightsCountry,
+        market.locale,
+        market.currency,
+      ),
+    );
+  }
+  function hoverDetail() {
+    clearIntent();
+    intentTimer.current = setTimeout(openDetail, 180);
+  }
+  const detailIntent = {
+    onMouseEnter: hoverDetail,
+    onMouseLeave: clearIntent,
+    onFocus: openDetail,
+    onPointerDown: openDetail,
+    onClick: () => {
+      openDetail();
+      onOpen?.();
+    },
+  };
   const saved = data.library.some(
     (x) =>
       x.productId === String(book.productId || "") ||
@@ -152,7 +185,7 @@ export function BookCard({
       <Link
         className="cover-link"
         to={book.publicProductId ? productPath(book) : editionPath(book)}
-        onClick={onOpen}
+        {...detailIntent}
         preload={false}
       >
         <BookArt key={book.editionId || book.id} book={book} priority={priority} />
@@ -180,7 +213,7 @@ export function BookCard({
         <Link
           to={book.publicProductId ? productPath(book) : editionPath(book)}
           className="book-title"
-          onClick={onOpen}
+          {...detailIntent}
           preload={false}
         >
           {book.title}
