@@ -50,7 +50,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -65,7 +64,9 @@ jobs:
           name: cloudflare-full-application
           path: .output
       - run: cd .output && sha256sum --check --quiet native-app.sha256
-      - name: Install pinned Wrangler before credential handoff
+      - name: Install pinned Wrangler before deployment
         run: npm exec --yes --package=wrangler@4.151.0 -- wrangler --version
-      - name: Upload isolated candidate with short-lived exact-worker authorization
+      - name: Deploy isolated candidate with scoped Worker credential
+        env:
+          COVE_CF_FULL_APP_DEPLOY_TOKEN: ${{ secrets.COVE_CF_FULL_APP_DEPLOY_TOKEN }}
         run: node scripts/release/native-app-candidate-deploy.mjs

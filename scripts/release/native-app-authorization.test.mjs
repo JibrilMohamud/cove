@@ -1,47 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pollCandidateAuthorization } from "./native-app-authorization.mjs";
+import { candidateDeploymentEnvironment } from "./native-app-authorization.mjs";
 
-const opts = (responses, log = () => {}) => ({
-  requestUrl: "https://oidc.invalid/",
-  requestToken: "fixture-request-secret",
-  broker: "https://broker.invalid/",
-  fetchImpl: async () => {
-    const next = responses.shift();
-    if (next instanceof Error) throw next;
-    assert.ok(next, "unexpected fetch");
-    return next;
-  },
-  sleep: async () => {},
-  log,
-  attempts: 2,
+const fixture = {
+  GITHUB_REPOSITORY: "JibrilMohamud/cove",
+  GITHUB_REF: "refs/pull/984/merge",
+  GITHUB_HEAD_REF: "fix/cloudflare-full-application-migration",
+  GITHUB_BASE_REF: "main",
+  GITHUB_EVENT_NAME: "pull_request",
+  COVE_CF_FULL_APP_DEPLOY_TOKEN: "fixture-deployment-token-12345",
+};
+test("passes only the scoped deployment credential to Wrangler", () => {
+  const result = candidateDeploymentEnvironment(fixture);
+  assert.equal(result.CLOUDFLARE_API_TOKEN, fixture.COVE_CF_FULL_APP_DEPLOY_TOKEN);
+  assert.equal(result.COVE_CF_FULL_APP_DEPLOY_TOKEN, undefined);
+  assert.equal(result.CLOUDFLARE_ACCOUNT_ID, "d26430caa63ec55f6612e32f36aca5e9");
 });
-const identity = () => Response.json({ value: "fixture-identity-secret" });
-const status = (n) => new Response(null, { status: n });
-test("reports unavailable broker, never credentials", async () => {
-  const logs = [];
-  await assert.rejects(pollCandidateAuthorization(opts([
-    identity(), status(404), identity(), status(404),
-  ], (s) => logs.push(s))), /last failure: broker_http_404/);
-  assert.ok(logs.every((s) => s.includes("broker_http_404")));
-  assert.doesNotMatch(logs.join(" "), /fixture/);
+test("rejects missing credentials without logging values", () => {
+  assert.throws(
+    () => candidateDeploymentEnvironment({ ...fixture, COVE_CF_FULL_APP_DEPLOY_TOKEN: "" }),
+    /Missing or malformed/,
+  );
 });
-test("retries pending exact-run approval and returns valid handoff", async () => {
-  const token = "fixture-candidate-token-12345";
-  assert.equal(await pollCandidateAuthorization(opts([
-    identity(), status(403), identity(), Response.json({ token }),
-  ])), token);
-});
-test("fails immediately for invalid GitHub OIDC permission", async () => {
-  await assert.rejects(pollCandidateAuthorization(opts([status(403)])), /github_oidc_http_403/);
-});
-test("rejects invalid broker responses without exposing contents", async () => {
-  await assert.rejects(pollCandidateAuthorization(opts([
-    identity(), Response.json({ token: "bad" }),
-  ])), /broker_invalid_authorization/);
-});
-test("reports network failures without exposing exception details", async () => {
-  await assert.rejects(pollCandidateAuthorization(opts([
-    new Error("fixture-sensitive-transport-detail"), identity(), new Error("fixture-sensitive-detail"),
-  ])), /last failure: broker_transport_error/);
+test("rejects every unexpected deployment context", () => {
+  for (const key of [
+    "GITHUB_REPOSITORY",
+    "GITHUB_REF",
+    "GITHUB_HEAD_REF",
+    "GITHUB_BASE_REF",
+    "GITHUB_EVENT_NAME",
+  ]) {
+    assert.throws(() => candidateDeploymentEnvironment({ ...fixture, [key]: "unexpected" }));
+  }
 });

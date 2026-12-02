@@ -1,65 +1,21 @@
-// Credential handoff diagnostics intentionally contain only fixed labels and HTTP
-// status codes. Never log response bodies, request headers, tokens or URLs.
-export async function pollCandidateAuthorization({
-  requestUrl, requestToken, broker, fetchImpl = fetch,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  log = console.log, attempts = 60,
-}) {
-  if (!requestUrl || !requestToken) throw Error("GitHub OIDC is not configured (id-token: write required)");
-  let last = "not_started";
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    let response;
-    try {
-      response = await fetchImpl(requestUrl, {
-        headers: { Authorization: "Bearer " + requestToken },
-        signal: AbortSignal.timeout(15000),
-      });
-    } catch {
-      last = "github_oidc_transport_error";
-    }
-    if (response) {
-      if (!response.ok) {
-        last = "github_oidc_http_" + response.status;
-        if ([400, 401, 403, 404].includes(response.status)) throw Error(last);
-      } else {
-        let value;
-        try {
-          ({ value } = await response.json());
-        } catch {
-          throw Error("github_oidc_invalid_response");
-        }
-        if (typeof value !== "string" || !value) throw Error("github_oidc_missing_identity");
-        let handoff;
-        try {
-          handoff = await fetchImpl(broker, {
-            method: "POST",
-            headers: { Authorization: "Bearer " + value },
-            signal: AbortSignal.timeout(15000),
-          });
-        } catch {
-          last = "broker_transport_error";
-        }
-        if (handoff) {
-          if (handoff.ok) {
-            let data;
-            try {
-              data = await handoff.json();
-            } catch {
-              throw Error("broker_invalid_response");
-            }
-            if (typeof data?.token !== "string" || data.token.length < 20)
-              throw Error("broker_invalid_authorization");
-            return data.token;
-          }
-          last = "broker_http_" + handoff.status;
-          if (![401, 403, 404, 408, 429].includes(handoff.status) && handoff.status < 500)
-            throw Error(last);
-        }
-      }
-    }
-    if (attempt % 5 === 0 || attempt === attempts - 1)
-      log("Awaiting exact-checkout candidate authorization: " + last);
-    if (attempt + 1 < attempts) await sleep(15000);
-  }
-  throw Error("No verified short-lived candidate authorization received; last failure: " + last);
+import assert from "node:assert/strict";
+
+// Only the isolated candidate deployment may consume the repository secret.
+export function candidateDeploymentEnvironment(env) {
+  assert.equal(env.GITHUB_REPOSITORY, "JibrilMohamud/cove");
+  assert.equal(env.GITHUB_REF, "refs/pull/984/merge");
+  assert.equal(env.GITHUB_HEAD_REF, "fix/cloudflare-full-application-migration");
+  assert.equal(env.GITHUB_BASE_REF, "main");
+  assert.equal(env.GITHUB_EVENT_NAME, "pull_request");
+  const token = env.COVE_CF_FULL_APP_DEPLOY_TOKEN;
+  assert.ok(
+    typeof token === "string" && token.length >= 20 && !/\s/.test(token),
+    "Missing or malformed COVE_CF_FULL_APP_DEPLOY_TOKEN",
+  );
+  const { COVE_CF_FULL_APP_DEPLOY_TOKEN: _token, ...rest } = env;
+  return {
+    ...rest,
+    CLOUDFLARE_API_TOKEN: token,
+    CLOUDFLARE_ACCOUNT_ID: "d26430caa63ec55f6612e32f36aca5e9",
+  };
 }
