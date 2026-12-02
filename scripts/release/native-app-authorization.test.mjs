@@ -19,7 +19,7 @@ test("passes only the scoped deployment credential to Wrangler", () => {
 test("rejects missing credentials without logging values", () => {
   assert.throws(
     () => candidateDeploymentEnvironment({ ...fixture, COVE_CF_FULL_APP_DEPLOY_TOKEN: "" }),
-    /Missing or malformed/,
+    /GitHub did not supply/,
   );
 });
 test("rejects every unexpected deployment context", () => {
@@ -32,4 +32,17 @@ test("rejects every unexpected deployment context", () => {
   ]) {
     assert.throws(() => candidateDeploymentEnvironment({ ...fixture, [key]: "unexpected" }));
   }
+});
+test("trims accidental surrounding whitespace", () => {
+  const result = candidateDeploymentEnvironment({
+    ...fixture,
+    COVE_CF_FULL_APP_DEPLOY_TOKEN: "  " + fixture.COVE_CF_FULL_APP_DEPLOY_TOKEN + "\n",
+  });
+  assert.equal(result.CLOUDFLARE_API_TOKEN, fixture.COVE_CF_FULL_APP_DEPLOY_TOKEN);
+});
+test("distinguishes malformed values from missing secrets", () => {
+  assert.throws(
+    () => candidateDeploymentEnvironment({ ...fixture, COVE_CF_FULL_APP_DEPLOY_TOKEN: "short" }),
+    /contains an invalid token value/,
+  );
 });
