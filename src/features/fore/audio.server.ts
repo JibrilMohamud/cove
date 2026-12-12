@@ -1,3 +1,7 @@
+import {
+  hasProductionQuarantineBusinessDb,
+  recoveryAudioScope,
+} from "../../storefront-strangler/production-quarantine-owner";
 import { storedAudioCoverage } from "./audio-coverage.server";
 import { mirrorUrl } from "./gutenberg-source";
 import { z } from "zod/v3";
@@ -171,12 +175,15 @@ async function hydrateEdition(env: CoveEnv, e: AudioEdition) {
   return e;
 }
 async function seedAudio(env: CoveEnv) {
+  if (hasProductionQuarantineBusinessDb(env.DB)) return;
   const missing = await env.DB.prepare("SELECT id FROM audio_editions LIMIT 1").first();
   if (!missing && audioSeed.length)
     await env.DB.batch((audioSeed as AudioEdition[]).map((e) => insertEdition(env, e, true)));
 }
 export async function getEdition(env: CoveEnv, id: string) {
   idSchema.parse(id);
+  if (hasProductionQuarantineBusinessDb(env.DB) && !recoveryAudioScope(env.DB)?.includes(id))
+    throw new ApiError(404, "This audiobook is unavailable.");
   await seedAudio(env);
   const row = await env.DB.prepare("SELECT * FROM audio_editions WHERE id=?").bind(id).first<any>();
   if (!row || row.rights !== "Public domain in the USA.")
@@ -287,6 +294,11 @@ export async function handleAudio(
       sort = z.enum(["title", "new"]).parse(url.searchParams.get("sort") || "title");
     const where = ["rights='Public domain in the USA.'"],
       args: any[] = [];
+    const recovery = hasProductionQuarantineBusinessDb(db);
+    if (recovery) {
+      where.push("id IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(recoveryAudioScope(db) || []));
+    }
     if (q) {
       where.push("(title LIKE ? OR authors_json LIKE ? OR narrator LIKE ?)");
       args.push("%" + q + "%", "%" + q + "%", "%" + q + "%");
@@ -328,13 +340,15 @@ export async function handleAudio(
       storefrontTerritory === "US"
         ? await Promise.all(rows.results.map((row) => hydrateEdition(env, rowEdition(row))))
         : [];
-    const commercial = await listCommercialAudiobooks(db, userId, storefrontTerritory, {
-      search: q,
-      page,
-      sort,
-      bookId: url.searchParams.get("bookId") || undefined,
-      narration: kind === "human" ? "human" : kind === "computer" ? "computer" : undefined,
-    });
+    const commercial = recovery
+      ? { results: [], count: 0 }
+      : await listCommercialAudiobooks(db, userId, storefrontTerritory, {
+          search: q,
+          page,
+          sort,
+          bookId: url.searchParams.get("bookId") || undefined,
+          narration: kind === "human" ? "human" : kind === "computer" ? "computer" : undefined,
+        });
     const combined = [...commercial.results, ...legacyResults].slice(0, 24);
     const count =
       Number(commercial.count || 0) + (storefrontTerritory === "US" ? Number(total.count || 0) : 0);

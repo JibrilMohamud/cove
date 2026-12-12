@@ -10,6 +10,28 @@ import { hasPublicationOwner } from "./publication-owner-routing.server";
 
 export const QUARANTINE_STATUS = "/production/quarantine-status";
 const businessDatabases = new WeakSet<object>();
+const audioScopes = new WeakMap<object, readonly string[]>();
+export function bindRecoveryAudioScope<T extends object>(db: T, ids: string[]): T {
+  if (!hasProductionQuarantineBusinessDb(db) || ids.some((id) => !/^pg-[1-9][0-9]{0,8}$/.test(id)))
+    throw Error("production_audio_scope_invalid");
+  audioScopes.set(db, Object.freeze([...new Set(ids)]));
+  return db;
+}
+export function recoveryAudioScope(db: object): readonly string[] | undefined {
+  return audioScopes.get(db);
+}
+/** Public legacy media only. Pipeline, preparation, commercial grants and admin stay closed. */
+export function quarantineLegacyAudioRoute(request: Request) {
+  const url = new URL(request.url), path = url.pathname, method = request.method;
+  if (path === "/api/fore/audiobooks")
+    return method === "GET" && [...url.searchParams.keys()].every((k) => ["bookId","search","narration","page","sort"].includes(k));
+  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}\\/alignment\\/[A-Za-z0-9_-]{1,100}$/.test(path))
+    return ["GET","HEAD"].includes(method) && [...url.searchParams.keys()].every((k) => k === "sha") && (!url.search || /^[a-f0-9]{64}$/.test(url.searchParams.get("sha") || ""));
+  if (url.search) return false;
+  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}$/.test(path)) return method === "GET";
+  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}\\/(?:tracks\\/[A-Za-z0-9_-]{1,100}|text)$/.test(path)) return ["GET","HEAD"].includes(method);
+  return ["GET","PUT"].includes(method) && /^\\/api\\/fore\\/(?:audio\\/pg-[1-9][0-9]{0,8}\\/playback|biosync\\/[1-9][0-9]{0,8})$/.test(path);
+}
 export function bindProductionQuarantineBusinessDb<T extends object>(db: T, env: QuarantineEnv): T {
   if (
     !productionQuarantineConfigured(env) ||
@@ -123,6 +145,8 @@ export function quarantineCustomerFeatureRoute(request: Request) {
         "/soundtracks/recordings",
         "/matching/preferences",
         "/bookmarks",
+        "/account/collection",
+        "/preview/state",
         "/sync/clients",
         "/sync/bootstrap",
         "/sync/conflicts",
@@ -137,6 +161,9 @@ export function quarantineCustomerFeatureRoute(request: Request) {
       ) ||
       /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/books)?$/.test(path)
     );
+  if (request.method === "POST" && path === "/preview/state") return true;
+  if (["PATCH", "DELETE"].includes(request.method) && /^\/annotations\/[a-f0-9-]{36}$/i.test(path)) return true;
+  if (request.method === "DELETE" && /^\/(?:library|definitions)\/[A-Za-z0-9_-]{1,160}$/.test(path)) return true;
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false;
   return (
     [
