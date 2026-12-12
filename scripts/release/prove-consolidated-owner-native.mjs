@@ -374,6 +374,7 @@ try {
       JSON.stringify({ products: capture.productCount, scopes: capture.scopeCount }),
     );
   }
+  let quarantineReaderRows;
   const apiRoutes = production
     ? [
         "/__cove/health",
@@ -523,6 +524,13 @@ try {
       assert.equal(approved.offer.type, "public-domain");
       assert.equal(approved.offer.amountMinor, 0);
       assert.equal(approved.sourceName, "gutenberg");
+      quarantineReaderRows = await proveNativeOwnerReader({
+        client,
+        db,
+        backendToken,
+        production,
+        recoveryBook: approved,
+      });
       // Revoke only in this disposable native fixture: recovery must consult
       // current evidence instead of treating its earlier response as a grant.
       await revokeLocalRecoveryRights(db, approved.editionId);
@@ -583,7 +591,9 @@ try {
       JSON.stringify(counts),
     );
   }
-  const readerRows = await proveNativeOwnerReader({ client, db, backendToken, production });
+  const readerRows =
+    quarantineReaderRows ||
+    (await proveNativeOwnerReader({ client, db, backendToken, production }));
   const scheduledTime = Date.now();
   const tick = async (cron, time = scheduledTime) => {
     try {

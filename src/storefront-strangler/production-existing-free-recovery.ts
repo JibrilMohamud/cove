@@ -3,7 +3,8 @@ import { baselineClock } from "./current-legal-owner-baseline";
 import { marketIsWithdrawn } from "./market-authority-core";
 import { ownerUserIdPattern } from "./owner-user-id";
 import { validateStoredEpub } from "../features/fore/stored-epub.server";
-import { bounded, fetchGutenbergEpub } from "../features/fore/api.server";
+import { fetchGutenbergEpub } from "../features/fore/api.server";
+import { EpubReadError, MAX_READER_EPUB_BYTES, readReaderEpub } from "../features/fore/epub-limits";
 import { sha256Hex } from "../features/fore/gutenberg-federation.server";
 import {
   PRODUCTION_OWNER_OBJECT,
@@ -318,9 +319,9 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
     if (!env.BUCKET || !row.objectKey) throw Error("existing_free_storage_unavailable");
     const object = await env.BUCKET.get(row.objectKey);
     if (!object) return recoveryJson({ error: "This EPUB is not currently stored." }, 404);
-    if (object.size > 25 * 1024 * 1024)
+    if (object.size > MAX_READER_EPUB_BYTES)
       return recoveryJson({ error: "EPUB exceeds the file size limit." }, 413);
-    bytes = new Uint8Array(await bounded(new Response(object.body), 25 * 1024 * 1024));
+    bytes = await readReaderEpub(new Response(object.body), object.size);
     await validateStoredEpub(bytes);
     const actualHash = await sha256Hex(bytes);
     if (actualHash !== row.assetHash) {
@@ -343,7 +344,13 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
         502,
       );
     }
-    bytes = await bounded(upstream, 25 * 1024 * 1024);
+    try {
+      bytes = await readReaderEpub(upstream);
+    } catch (error) {
+      if (error instanceof EpubReadError)
+        return recoveryJson({ error: error.message }, error.status);
+      throw error;
+    }
     await validateStoredEpub(bytes);
   }
   const latest = (await recoveryFreeRows(env, sql, scope))[0];
@@ -410,4 +417,70 @@ export async function recoveryGrant(env: RecoveryEnv, sql: AuthoritySql, raw: un
     saved: true,
     applied: Number((result as { meta?: { changes?: number } }).meta?.changes || 0) === 1,
   });
+}
+
+// Existing Gutenberg audiobook rights are independent of the linked ebook.
+// The private owner checks current source/market vetoes on every delivery.
+export const recoveryAudioPath = "/production/existing-us-audio";
+export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+  const input = raw as { territory?: string; editionId?: string; bookId?: string; text?: boolean };
+  if (!input || input.territory !== "US" || marketIsWithdrawn(sql, "US")) return [];
+  const clock = baselineClock(sql);
+  const { results } = await recoveryDb(env)
+    .prepare(
+      "SELECT id,gutenberg_id,book_id,source_url FROM audio_editions WHERE rights=? AND (? IS NULL OR id=?) AND (? IS NULL OR book_id=?) LIMIT 501",
+    )
+    .bind(
+      "Public domain in the USA.",
+      input.editionId || null,
+      input.editionId || null,
+      input.bookId || null,
+      input.bookId || null,
+    )
+    .all<{ id: string; gutenberg_id: string; book_id: string | null; source_url: string }>();
+  if (results.length > 500) throw Error("audio_recovery_inventory_bound");
+  const allowed: string[] = [];
+  for (const row of results) {
+    if (!/^[1-9][0-9]{0,8}$/.test(row.gutenberg_id) || row.id !== "pg-" + row.gutenberg_id)
+      continue;
+    let url: URL;
+    try {
+      url = new URL(row.source_url);
+    } catch {
+      continue;
+    }
+    if (
+      url.origin !== "https://www.gutenberg.org" ||
+      !url.pathname.endsWith("/" + row.gutenberg_id)
+    )
+      continue;
+    if (
+      sql
+        .exec(
+          "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN ('US','*') AND verdict='deny' LIMIT 1",
+          row.gutenberg_id,
+        )
+        .toArray().length
+    )
+      continue;
+    if (input.text) {
+      if (!row.book_id || !/^[1-9][0-9]{0,8}$/.test(row.book_id)) continue;
+      if (
+        !(
+          await recoveryFreeRows(env, sql, {
+            territory: "US",
+            ids: ["prd_gutenberg_" + row.book_id],
+          })
+        ).length
+      )
+        continue;
+    }
+    allowed.push(row.id);
+  }
+  const latest = baselineClock(sql);
+  return latest.ownerEpoch === clock.ownerEpoch &&
+    latest.withdrawalSequence === clock.withdrawalSequence &&
+    !marketIsWithdrawn(sql, "US")
+    ? allowed
+    : [];
 }

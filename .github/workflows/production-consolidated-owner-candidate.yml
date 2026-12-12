@@ -86,7 +86,7 @@ jobs:
       - name: Build native production ingress
         run: npx esbuild src/lib/native-production-ingress.worker.ts --bundle --format=esm --platform=browser --target=es2022 --minify --outfile=.output/production-consolidation/ingress.mjs
       - name: Export exact tested owner bundle for zero-traffic deployment
-        if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'fix/production-latency-and-media' || github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration' || github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open' || github.event.pull_request.head.ref == 'fix/production-soundtrack-owner-routing') && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'fix/production-latency-and-media' || github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration' || github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open' || github.event.pull_request.head.ref == 'fix/production-soundtrack-owner-routing' || github.event.pull_request.head.ref == 'fix/consolidated-reader-audio-recovery') && github.event.pull_request.head.repo.full_name == github.repository
         env:
           COVE_HANDOFF_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -109,7 +109,7 @@ jobs:
           for(let i=0;i<parts;i++)console.log("COVE_OWNER_HANDOFF_PART "+i+" "+encoded.slice(i*width,(i+1)*width));
           NODE
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'fix/production-latency-and-media' || github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration' || github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open' || github.event.pull_request.head.ref == 'fix/production-soundtrack-owner-routing') && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'fix/production-latency-and-media' || github.event.pull_request.head.ref == 'fix/cloudflare-full-application-migration' || github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open' || github.event.pull_request.head.ref == 'fix/production-soundtrack-owner-routing' || github.event.pull_request.head.ref == 'fix/consolidated-reader-audio-recovery') && github.event.pull_request.head.repo.full_name == github.repository
         with:
           name: reviewed-recovery-owner-module
           path: .output/production-consolidation/owner.mjs

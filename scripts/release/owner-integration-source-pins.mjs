@@ -38,6 +38,48 @@ export function reverseColdHtmlLocalizationDelta(source) {
  }
  return source;
 }
+// PR993: reverse only the eight exact reader-recovery hunks, preserving both historical pins.
+const readerRecoveryApiDelta=[
+  [
+    "} from \"../../storefront-strangler/legal-admin-owner-commands.server\";\nimport { saveTasteControls, loadTasteControls } from \"./discovery-intelligence.server\";\nimport { validateStoredEpub } from \"./stored-epub.server\";\nimport { EpubReadError, readReaderEpub } from \"./epub-limits\";\nimport { hasProductionQuarantineBusinessDb } from \"../../storefront-strangler/production-quarantine-owner\";\nimport { createAuth, resolvedIdentity } from \"./auth.server\";\nimport { settleErrorTelemetry } from \"./failclosed-error-telemetry\";\nimport { handleLegalContact } from \"./legal.server\";",
+    "} from \"../../storefront-strangler/legal-admin-owner-commands.server\";\nimport { saveTasteControls, loadTasteControls } from \"./discovery-intelligence.server\";\nimport { validateStoredEpub } from \"./stored-epub.server\";\nimport { createAuth, resolvedIdentity } from \"./auth.server\";\nimport { settleErrorTelemetry } from \"./failclosed-error-telemetry\";\nimport { handleLegalContact } from \"./legal.server\";"
+  ],
+  [
+    "    throw new ApiError(400, \"Please send valid JSON.\");\n  }\n}\nasync function boundedReaderEpub(response: Response, size?: number) {\n  try {\n    return await readReaderEpub(response, size);\n  } catch (error) {\n    if (error instanceof EpubReadError) throw new ApiError(error.status, error.message);\n    throw error;\n  }\n}\nexport async function bounded(response: Request | Response, max: number) {\n  const size = Number(response.headers.get(\"content-length\") || 0);\n  if (size > max) throw new ApiError(413, \"This file exceeds the size limit.\");\n  if (!response.body) throw new ApiError(400, \"The file was empty.\");\n  const reader = response.body.getReader();\n  let len = 0;",
+    "    throw new ApiError(400, \"Please send valid JSON.\");\n  }\n}\nexport async function bounded(response: Request | Response, max: number) {\n  const size = Number(response.headers.get(\"content-length\") || 0);\n  if (size > max) throw new ApiError(413, \"This file is too large. The EPUB limit is 25 MB.\");\n  if (!response.body) throw new ApiError(400, \"The file was empty.\");\n  const reader = response.body.getReader();\n  let len = 0;"
+  ],
+  [
+    "          `${sourceAsset.mimeType === \"text/html\" ? \"HTML\" : \"EPUB\"} source returned ${response.status}`,\n        );\n      }\n      const rawBytes =\n        sourceId === \"pg_us\"\n          ? await boundedReaderEpub(response)\n          : await bounded(response, 30 * 1024 * 1024);\n      let bytes = rawBytes,\n        contentHash = await sha256Hex(rawBytes),\n        canonicalizationVersion = sourceId === \"pg_us\" ? \"pgus-upstream-v1\" : \"\";",
+    "          `${sourceAsset.mimeType === \"text/html\" ? \"HTML\" : \"EPUB\"} source returned ${response.status}`,\n        );\n      }\n      const rawBytes = await bounded(response, 30 * 1024 * 1024);\n      let bytes = rawBytes,\n        contentHash = await sha256Hex(rawBytes),\n        canonicalizationVersion = sourceId === \"pg_us\" ? \"pgus-upstream-v1\" : \"\";"
+  ],
+  [
+    "  const cached = key && env.BUCKET ? await env.BUCKET.get(key) : null;\n  if (cached) {\n    try {\n      const bytes = await boundedReaderEpub(new Response(cached.body), cached.size);\n      await validateStoredEpub(bytes);\n      if (asset.sha256 && (await sha256Hex(bytes)) !== asset.sha256)\n        throw Error(\"Stored EPUB integrity mismatch.\");",
+    "  const cached = key && env.BUCKET ? await env.BUCKET.get(key) : null;\n  if (cached) {\n    try {\n      const bytes = new Uint8Array(await bounded(new Response(cached.body), 25 * 1024 * 1024));\n      await validateStoredEpub(bytes);\n      if (asset.sha256 && (await sha256Hex(bytes)) !== asset.sha256)\n        throw Error(\"Stored EPUB integrity mismatch.\");"
+  ],
+  [
+    "    );\n  const response = await fetchGutenbergEpub(asset.source_url, env, \"pg_us\");\n  if (!response.ok) throw new ApiError(502, \"The EPUB could not be downloaded. Please try again.\");\n  const bytes = await boundedReaderEpub(response);\n  try {\n    await validateStoredEpub(bytes);\n  } catch {",
+    "    );\n  const response = await fetchGutenbergEpub(asset.source_url, env, \"pg_us\");\n  if (!response.ok) throw new ApiError(502, \"The EPUB could not be downloaded. Please try again.\");\n  const bytes = await bounded(response, 25 * 1024 * 1024);\n  try {\n    await validateStoredEpub(bytes);\n  } catch {"
+  ],
+  [
+    "    const extended =\n      (await handleMusicProfiles(request, env, path, storefrontTerritory, identity(request))) ||\n      (await handleLiteraryProfiles(request, env, path, storefrontTerritory, identity(request))) ||\n      (await handlePipeline(\n        request,\n        env,\n        path,\n        identity(request)?.id || null,\n        storefrontTerritory,\n      )) ||\n      (await handleCommercialAudio(\n        request,\n        env,",
+    "    const extended =\n      (await handleMusicProfiles(request, env, path, storefrontTerritory, identity(request))) ||\n      (await handleLiteraryProfiles(request, env, path, storefrontTerritory, identity(request))) ||\n      (await handlePipeline(request, env, path, identity(request)?.id || null)) ||\n      (await handleCommercialAudio(\n        request,\n        env,"
+  ],
+  [
+    "        let sql =\n          \"SELECT rs.* FROM reading_states rs JOIN products p ON p.id=rs.product_id JOIN editions ed ON ed.id=p.edition_id WHERE rs.user_id=? AND rs.in_library=1 AND EXISTS (SELECT 1 FROM entitlements e WHERE e.user_id=rs.user_id AND e.product_id=rs.product_id AND e.status='active' AND (e.starts_at IS NULL OR e.starts_at<=?) AND (e.ends_at IS NULL OR e.ends_at>?) )\";\n        const binds: unknown[] = [user.id, now(), now()];\n        if (bookId) {\n          const product = await resolveProduct(db, bookId, user.id);\n          sql += \" AND rs.product_id=?\";\n          binds.push(product.id);\n        }\n        if (status !== \"all\") {\n          sql += \" AND rs.status=?\";\n          binds.push(status);",
+    "        let sql =\n          \"SELECT rs.* FROM reading_states rs JOIN products p ON p.id=rs.product_id JOIN editions ed ON ed.id=p.edition_id WHERE rs.user_id=? AND rs.in_library=1 AND EXISTS (SELECT 1 FROM entitlements e WHERE e.user_id=rs.user_id AND e.product_id=rs.product_id AND e.status='active' AND (e.starts_at IS NULL OR e.starts_at<=?) AND (e.ends_at IS NULL OR e.ends_at>?) )\";\n        const binds: unknown[] = [user.id, now(), now()];\n        if (status !== \"all\") {\n          sql += \" AND rs.status=?\";\n          binds.push(status);"
+  ],
+  [
+    "      const at = now();\n\n      if (product.source_name === \"gutenberg\") {\n        // In recovery mode the private owner itself verifies the exact source,\n        // asset, territory and withdrawal state. The general all-deny baseline\n        // intentionally cannot authorize this narrow existing-source recovery.\n        if (!hasProductionQuarantineBusinessDb(db)) {\n          const rights = await resolveProductRights(db, String(product.id), storefrontTerritory, {\n            salesChannel: \"retail\",\n            persist: true,\n            context: { source: \"public-domain-acquisition\", userId: user.id },\n          });\n          if (!rights.allowed)\n            throw new ApiError(404, \"This edition is not available in your storefront.\");\n        }\n        // The private legal owner checks the current positive jurisdictional\n        // proof and live canonical item before granting free library access.\n        await dispatchVerifiedFreeLibraryEntitlement(db, {",
+    "      const at = now();\n\n      if (product.source_name === \"gutenberg\") {\n        const rights = await resolveProductRights(db, String(product.id), storefrontTerritory, {\n          salesChannel: \"retail\",\n          persist: true,\n          context: { source: \"public-domain-acquisition\", userId: user.id },\n        });\n        if (!rights.allowed)\n          throw new ApiError(404, \"This edition is not available in your storefront.\");\n        // The private legal owner checks the current positive jurisdictional\n        // proof and live canonical item before granting free library access.\n        await dispatchVerifiedFreeLibraryEntitlement(db, {"
+  ]
+];
+export function reverseReaderRecoveryApiDelta(bytes){
+  for(const [introduced,original] of readerRecoveryApiDelta){
+    assert.equal(bytes.split(introduced).length,2,"Reader recovery source delta drifted");
+    bytes=bytes.replace(introduced,original);
+  }
+  return bytes;
+}
 // Reconcile only the visibility of existing helpers used by the recovery path.
 // Removing these exact export keywords must reproduce the reviewed bytes.
 export function reverseProductionRecoveryExports(path,source) {
@@ -57,7 +99,8 @@ export function expectedCurrentOwnerIntegrationHash(path,historicalSha256) {
  const reverse=path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta:
    path==="src/storefront-strangler/legal-authority.worker.ts"?reverseProductionQuarantineDelta:
    path==="src/features/fore/localization.server.ts"?reverseColdHtmlLocalizationDelta:
-   ["src/features/fore/api.server.ts","src/features/fore/search.server.ts"].includes(path)?source=>reverseProductionRecoveryExports(path,source):null;
+   path==="src/features/fore/api.server.ts"?source=>reverseProductionRecoveryExports(path,reverseReaderRecoveryApiDelta(source)):
+   path==="src/features/fore/search.server.ts"?source=>reverseProductionRecoveryExports(path,source):null;
  if(reverse){
    const source=readFileSync(path,"utf8"),sha=s=>createHash("sha256").update(s).digest("hex");
    assert.equal(sha(reverse(source)),integrated[path],"Reversible delta must reconstruct the exact reviewed source");

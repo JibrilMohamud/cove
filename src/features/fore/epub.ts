@@ -11,6 +11,7 @@ import JSZip from "jszip";
 import { licensedEpubBytes, licensedEpubRecord, saveLicensedEpub } from "./licensed-epub-client";
 import { api, downloadBlob, authorOf, type CatalogBook } from "./client";
 import { prepareReadingEdition } from "./reading-edition";
+import { readerEpubArrayBuffer } from "./epub-limits";
 export async function inspectEpub(bytes: ArrayBuffer | Uint8Array) {
   const zip = await JSZip.loadAsync(bytes);
   const files = Object.values(zip.files);
@@ -168,40 +169,15 @@ export async function epubBytes(bookId: string, preview = false, signal?: AbortS
     `/api/fore/books/${encodeURIComponent(bookId)}/${preview ? "preview/epub" : "epub"}`,
     {
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(30000)])
-        : AbortSignal.timeout(30000),
+        ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
+        : AbortSignal.timeout(60000),
     },
   );
   if (!r.ok) {
     const d = await r.json().catch(() => null);
     throw Error(d?.error || "This EPUB could not be downloaded.");
   }
-  const limit = 25 * 1024 * 1024;
-  if (Number(r.headers.get("content-length") || 0) > limit) {
-    await r.body?.cancel();
-    throw Error("This EPUB exceeds the reading download limit.");
-  }
-  const reader = r.body?.getReader();
-  if (!reader) throw Error("The EPUB download was empty.");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      throw Error("This EPUB exceeds the reading download limit.");
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes.buffer;
+  return readerEpubArrayBuffer(r);
 }
 async function downloadableEpubBytes(bookId: string) {
   const r = await fetch(`/api/fore/books/${encodeURIComponent(bookId)}/download/epub`, {
@@ -211,7 +187,7 @@ async function downloadableEpubBytes(bookId: string) {
     const d = await r.json().catch(() => null);
     throw Error(d?.error || "This edition is not available as a downloadable EPUB.");
   }
-  return r.arrayBuffer();
+  return readerEpubArrayBuffer(r);
 }
 function safeDownloadName(title: string) {
   return (

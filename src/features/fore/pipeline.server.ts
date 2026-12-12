@@ -96,6 +96,7 @@ export async function handlePipeline(
   env: CoveEnv,
   path: string,
   userId: string | null,
+  storefrontTerritory = "US",
 ): Promise<Response | null> {
   const method = r.method,
     url = new URL(r.url),
@@ -114,6 +115,7 @@ export async function handlePipeline(
   }
   const resource = path.match(/^\/audio\/([^/]+)\/(text|alignment\/([^/]+))$/);
   if (resource && ["GET", "HEAD"].includes(method)) {
+    if (storefrontTerritory !== "US") throw new ApiError(404, "This audiobook is unavailable.");
     const e = await getEdition(env, resource[1]);
     let key: string, mime: string, checksum: string;
     if (resource[2] === "text") {
@@ -140,7 +142,7 @@ export async function handlePipeline(
         "Content-Type": mime,
         "Content-Length": String(range?.length || meta.size),
         "Accept-Ranges": "bytes",
-        "Cache-Control": "private, max-age=86400",
+        "Cache-Control": "private, no-store",
         ETag: `"${checksum}"`,
         ...(range
           ? {
@@ -152,6 +154,7 @@ export async function handlePipeline(
   }
   const position = path.match(/^\/biosync\/(\d+)$/);
   if (position) {
+    if (storefrontTerritory !== "US") throw new ApiError(404, "This audiobook is unavailable.");
     const uid = requireIdentity(userId),
       bookId = position[1];
     if (method === "GET")
