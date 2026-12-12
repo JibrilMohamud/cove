@@ -447,7 +447,7 @@ function selfTest(){
   assert.equal(safe.deployedWriterExclusive,true);
   const durable={id:"a".repeat(32),name:"COVE_CF_FULL_APP_DEPLOY_TOKEN",status:"active",policies:[{
     effect:"allow",permission_groups:[{id:"7e79ec33834341f28dd431ab73884400",name:"Individual Workers Editor"}],
-    resources:{"com.cloudflare.api.account."+ACCOUNT:{"com.cloudflare.edge.worker.script.e843ee512c4f4dbcabf958700948e62e":"*"}}
+    resources:{["com.cloudflare.api.account."+ACCOUNT]:{"com.cloudflare.edge.worker.script.e843ee512c4f4dbcabf958700948e62e":"*"}}
   }]};
   const standing=evaluatePhysicalWriterInventory({workers:[owner],tokens:[durable],userTokensVerified:true,userPrincipalCoverageVerified:true});
   assert.equal(standing.deployedWriterExclusive,true);
