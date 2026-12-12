@@ -41,7 +41,9 @@ const candidate=readFileSync(SOURCE,"utf8");
 // Re-reviewed PR982: only export existing bounded and vetted EPUB fetch helpers; no API SQL or authorization changes.
 // Re-reviewed 2026-11-23: guest-only single-snapshot/R2 deferral; zero protected
 // API SQL writers, original four precontext denial markers unchanged.
-const INTEGRATED_API_SHA256="5b5ed3c6a39a6fc742d1a1f4e356ccd42045f61aab31a8a093378533fb66a7ca";
+// PR993: bounded EPUB transport, private exact-book collection and existing-source owner grant admission.
+// Full file remains pinned; no new authorizing SQL, and fixture verifies stale version and rights denial.
+const INTEGRATED_API_SHA256="bf9e10e517decebf39de92de046b6a8d51bab80dea527056cc3cc8edd0618962";
 if(createHash("sha256").update(candidate).digest("hex")===INTEGRATED_API_SHA256){
   assert.ok(candidate.includes(HELPER),"Integrated API lost bounded diagnostic helper");
   for(const [added] of PATCHES)
