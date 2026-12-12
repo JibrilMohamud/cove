@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import hashlib
 import importlib.util
+import json
 import pathlib
 import sqlite3
 import unittest
@@ -140,6 +141,35 @@ class Tests(unittest.TestCase):
         with patch.object(M,"request",side_effect=[responses[0],b'{"total_count":1,"jobs":[{}]}']):
             with self.assertRaisesRegex(RuntimeError,"jobs_present"):
                 M.prove_orphan_fenced("github")
+
+    def test_active_run_inventory_paginates_and_retries_moving_counts(self):
+        def run(i):
+            return {"id": i, "head_sha": "a" * 40, "event": "schedule", "status": "queued"}
+        def response(total, rows):
+            return json.dumps({"total_count": total, "workflow_runs": rows}).encode()
+        first = [run(i) for i in range(1, 101)]
+        last = [run(101), run(102)]
+        with patch.object(M, "request", side_effect=[
+                response(103, first), response(102, last),
+                response(102, first), response(102, last)]) as fetch, patch.object(M.time, "sleep"):
+            self.assertEqual(M.complete_active_runs("fixture?status=queued", "test"), first + last)
+            self.assertEqual([c.args[0].split("&page=")[1] for c in fetch.call_args_list],
+                             ["1", "2", "1", "2"])
+        with patch.object(M, "request", return_value=response(1, [])), patch.object(M.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "commons_run_inventory_incomplete"):
+                M.complete_active_runs("fixture?status=queued", "test")
+        with patch.object(M, "request", side_effect=[
+                response(102, first), response(102, [run(100), run(102)])] * 5), patch.object(M.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "commons_run_inventory_incomplete"):
+                M.complete_active_runs("fixture?status=queued", "test")
+
+    def test_inventory_does_not_admit_a_live_legacy_writer(self):
+        run = {"id": 22, "head_sha": "b" * 40, "event": "schedule", "status": "in_progress"}
+        with patch.dict(M.os.environ, {"GH_TOKEN": "test", "GITHUB_SHA": "a" * 40,
+                                      "GITHUB_RUN_ID": "11"}), patch.object(
+                M, "complete_active_runs", return_value=[run]):
+            with self.assertRaisesRegex(RuntimeError, "commons_legacy_writer_still_running"):
+                M.old_runs_quiescent()
 
     def test_source_mutation_and_untrusted_keys_refused(self):
         source = M.D1(M.SOURCE_ACCOUNT,M.SOURCE_DB,"read",True)
