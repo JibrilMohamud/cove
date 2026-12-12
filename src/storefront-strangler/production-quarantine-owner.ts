@@ -174,16 +174,51 @@ export function quarantineCustomerFeatureRoute(request: Request) {
     )
   );
 }
+/** Exact independently licensed soundtrack operations use the existing
+ * soundtracks.review service/staff authorization, source evidence, review
+ * versions, audio QA, import lease and withdrawal checks in the backend.
+ * This admits transport only; never issue a book grant or expose raw SQL. */
+export function quarantineSoundtrackRoute(request: Request) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (request.method === "GET" && path === "/api/fore/admin/soundtracks") {
+    return true; // Existing bounded pagination and automation filters.
+  }
+  if (url.search) return false;
+  if (request.method === "GET") {
+    return (
+      path === "/api/fore/admin/music-profiles/status" ||
+      /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path) ||
+      /^\/api\/fore\/soundtracks\/recordings\/(?:cm_[0-9]{1,15}|ex_[a-f0-9-]{36})\/profile$/.test(path)
+    );
+  }
+  return (
+    request.method === "POST" &&
+    ([
+      "/api/fore/admin/soundtracks/seed-commons",
+      "/api/fore/admin/soundtracks/import-next",
+      "/api/fore/admin/music-profiles/seed",
+      "/api/fore/admin/music-profiles/claim",
+      "/api/fore/admin/music-profiles/complete",
+      "/api/fore/admin/music-profiles/fail",
+    ].includes(path) ||
+      /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path))
+  );
+}
+
 export function quarantineBusinessRoute(request: Request) {
   if (
     maintenanceBusinessRoute(request) ||
     quarantineCustomerRecoveryRoute(request) ||
-    quarantineCustomerFeatureRoute(request)
+    quarantineCustomerFeatureRoute(request) ||
+    quarantineSoundtrackRoute(request)
   )
     return true;
   const url = new URL(request.url);
   return (
-    !url.search && request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund"
+    !url.search &&
+    ((request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund") ||
+      (request.method === "GET" && url.pathname === "/api/fore/offline-epub/verification-key"))
   );
 }
 

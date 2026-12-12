@@ -150,6 +150,12 @@ try {
   }
   const backendToken = "fixture-backend-authentication-0000000000";
   const tokenHash = createHash("sha256").update(backendToken).digest("hex");
+  const fixtureSigningKeys = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const fixtureSigningJwk = await crypto.subtle.exportKey("jwk", fixtureSigningKeys.privateKey);
   const bindings = {
     ...(production
       ? {
@@ -174,6 +180,7 @@ try {
           COVE_RIGHTS_OWNER_TEST_EXPIRES_AT: String(Date.now() + 840000),
         }),
     FORE_BACKEND_TOKEN_SHA256: tokenHash,
+    FORE_OFFLINE_AUDIO_SIGNING_JWK: JSON.stringify(fixtureSigningJwk),
     FORE_AUTH_MODE: "supabase",
     SUPABASE_URL: "https://native-auth.invalid",
     SUPABASE_PUBLISHABLE_KEY: "sb_publishable_local_native_fixture",
@@ -433,6 +440,73 @@ try {
             "x-cove-client-country": "US",
           },
         });
+      // Exercise the actual owner and original service authorization, not
+      // just the route predicate. A fixture token never leaves local workerd.
+      const serviceToken = "fore_svc_fixture_music.synthetic-local-credential";
+      const wrongScopeToken = "fore_svc_fixture_other.synthetic-local-credential";
+      const at = new Date().toISOString();
+      for (const [id, token, scope] of [
+        ["fixture-music", serviceToken, "soundtracks.review"],
+        ["fixture-other", wrongScopeToken, "operations.check"],
+      ]) {
+        await db.batch([
+          db
+            .prepare(
+              "INSERT INTO service_principals(id,name,owner_team,created_at,updated_at) VALUES(?,?,?,?,?)",
+            )
+            .bind(id, id, "fixture", at, at),
+          db
+            .prepare(
+              "INSERT INTO service_principal_credentials(id,principal_id,token_prefix,token_sha256,created_at) VALUES(?,?,?,?,?)",
+            )
+            .bind(
+              id,
+              id,
+              token.split(".")[0],
+              createHash("sha256").update(token).digest("hex"),
+              at,
+            ),
+          db
+            .prepare(
+              "INSERT INTO service_principal_scopes(principal_id,scope,granted_at) VALUES(?,?,?)",
+            )
+            .bind(id, scope, at),
+        ]);
+      }
+      const musicRequest = (path, token, method = "GET", body) =>
+        client.fetch("https://fixture.invalid" + path, {
+          method,
+          headers: {
+            "x-cove-backend-token": backendToken,
+            "x-cove-client-country": "US",
+            ...(token ? { authorization: "Bearer " + token } : {}),
+            ...(body !== undefined ? { "content-type": "application/json" } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      for (const path of [
+        "/api/fore/admin/soundtracks?status=pending_review&automation=1&limit=8",
+        "/api/fore/admin/music-profiles/status",
+      ]) {
+        const allowed = await musicRequest(path, serviceToken);
+        assert.equal(allowed.status, 200, path + ": " + (await allowed.clone().text()));
+        assert.equal((await musicRequest(path, undefined)).status, 401);
+        assert.equal((await musicRequest(path, wrongScopeToken)).status, 403);
+      }
+      const seed = "/api/fore/admin/soundtracks/seed-commons";
+      assert.equal((await musicRequest(seed, serviceToken, "POST", { titles: [] })).status, 422);
+      assert.equal((await musicRequest(seed, undefined, "POST", { titles: [] })).status, 401);
+      for (const path of ["/api/fore/admin/rights", "/api/fore/reader/content"]) {
+        assert.equal((await musicRequest(path, serviceToken)).status, 451);
+      }
+      const verifier = await request("/api/fore/offline-epub/verification-key");
+      assert.equal(verifier.status, 200);
+      const verifierBody = await verifier.json();
+      assert.deepEqual(Object.keys(verifierBody.publicKey).sort(), ["crv", "kty", "x", "y"]);
+      assert.equal(verifierBody.publicKey.x, fixtureSigningJwk.x);
+      assert.equal(verifierBody.publicKey.y, fixtureSigningJwk.y);
+      assert.equal(typeof verifierBody.keyId, "string");
+      console.log("PASS: scoped soundtrack API and public verifier survive book quarantine");
       const options = await request("/api/fore/auth/options");
       assert.equal(options.status, 200);
       assert.equal(typeof (await options.json()).available, "boolean");
