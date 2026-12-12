@@ -32,16 +32,8 @@ export async function validateStoredEpub(bytes: Uint8Array) {
   const parse = (text: string) => {
     if (/<!ENTITY\b/i.test(text)) throw new Error("EPUB metadata cannot declare XML entities.");
     return new DOMParser({
-      errorHandler: {
-        warning: () => {
-          throw new Error("Invalid EPUB XML metadata.");
-        },
-        error: () => {
-          throw new Error("Invalid EPUB XML metadata.");
-        },
-        fatalError: () => {
-          throw new Error("Invalid EPUB XML metadata.");
-        },
+      onError: () => {
+        throw new Error("Invalid EPUB XML metadata.");
       },
     }).parseFromString(text, "application/xml");
   };
@@ -52,7 +44,7 @@ export async function validateStoredEpub(bytes: Uint8Array) {
   if (!packagePath || packagePath.split("/").includes("..") || packagePath.startsWith("/"))
     throw new Error("EPUB package path is invalid.");
   const opf = parse(await xml(packagePath));
-  if (opf.documentElement.localName !== "package") throw new Error("Invalid EPUB package root.");
+  if (opf.documentElement?.localName !== "package") throw new Error("Invalid EPUB package root.");
   const items = new Map(
     Array.from(opf.getElementsByTagNameNS("*", "item")).map((item) => [
       item.getAttribute("id"),
