@@ -49,7 +49,7 @@ function hasCatalogChangingQuery(search: string): boolean {
 }
 
 export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
-  .inputValidator((value: string) => z.string().max(2000).parse(value))
+  .validator((value: string) => z.string().max(2000).parse(value))
   .handler(async ({ data }): Promise<string | null> => {
     if (hasCatalogChangingQuery(data)) {
       setResponseHeader("Server-Timing", "cove_ssr_query_filtered;dur=0");
