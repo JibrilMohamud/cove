@@ -592,7 +592,8 @@ try {
     );
   }
   const readerRows =
-    quarantineReaderRows || (await proveNativeOwnerReader({ client, db, backendToken, production }));
+    quarantineReaderRows ||
+    (await proveNativeOwnerReader({ client, db, backendToken, production }));
   const scheduledTime = Date.now();
   const tick = async (cron, time = scheduledTime) => {
     try {

@@ -2,7 +2,10 @@
 export const MAX_READER_EPUB_BYTES = 60 * 1024 * 1024;
 
 export class EpubReadError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -72,7 +75,5 @@ export async function readReaderEpub(response: Response, knownSize?: number) {
 
 export async function readerEpubArrayBuffer(response: Response): Promise<ArrayBuffer> {
   const bytes = await readReaderEpub(response);
-  return bytes.byteLength === bytes.buffer.byteLength
-    ? bytes.buffer
-    : bytes.slice().buffer;
+  return bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
 }

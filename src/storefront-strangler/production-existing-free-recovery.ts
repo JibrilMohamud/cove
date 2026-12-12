@@ -347,7 +347,8 @@ export async function recoveryFile(env: RecoveryEnv, sql: AuthoritySql, raw: unk
     try {
       bytes = await readReaderEpub(upstream);
     } catch (error) {
-      if (error instanceof EpubReadError) return recoveryJson({ error: error.message }, error.status);
+      if (error instanceof EpubReadError)
+        return recoveryJson({ error: error.message }, error.status);
       throw error;
     }
     await validateStoredEpub(bytes);
@@ -448,7 +449,10 @@ export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw:
     } catch {
       continue;
     }
-    if (url.origin !== "https://www.gutenberg.org" || !url.pathname.endsWith("/" + row.gutenberg_id))
+    if (
+      url.origin !== "https://www.gutenberg.org" ||
+      !url.pathname.endsWith("/" + row.gutenberg_id)
+    )
       continue;
     if (
       sql
@@ -462,8 +466,12 @@ export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw:
     if (input.text) {
       if (!row.book_id || !/^[1-9][0-9]{0,8}$/.test(row.book_id)) continue;
       if (
-        !(await recoveryFreeRows(env, sql, { territory: "US", ids: ["prd_gutenberg_" + row.book_id] }))
-          .length
+        !(
+          await recoveryFreeRows(env, sql, {
+            territory: "US",
+            ids: ["prd_gutenberg_" + row.book_id],
+          })
+        ).length
       )
         continue;
     }

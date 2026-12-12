@@ -4216,7 +4216,13 @@ async function handleCoveRequest(
     const extended =
       (await handleMusicProfiles(request, env, path, storefrontTerritory, identity(request))) ||
       (await handleLiteraryProfiles(request, env, path, storefrontTerritory, identity(request))) ||
-      (await handlePipeline(request, env, path, identity(request)?.id || null, storefrontTerritory)) ||
+      (await handlePipeline(
+        request,
+        env,
+        path,
+        identity(request)?.id || null,
+        storefrontTerritory,
+      )) ||
       (await handleCommercialAudio(
         request,
         env,

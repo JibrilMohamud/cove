@@ -43,7 +43,7 @@ const candidate=readFileSync(SOURCE,"utf8");
 // API SQL writers, original four precontext denial markers unchanged.
 // PR993: bounded EPUB transport, private exact-book collection and existing-source owner grant admission.
 // Full file remains pinned; no new authorizing SQL, and fixture verifies stale version and rights denial.
-const INTEGRATED_API_SHA256="bf9e10e517decebf39de92de046b6a8d51bab80dea527056cc3cc8edd0618962";
+const INTEGRATED_API_SHA256="967fbfef1e9df99fe0b0dc20722c4ad8aa8813d033bd36e10174256fe2c79dfe";
 if(createHash("sha256").update(candidate).digest("hex")===INTEGRATED_API_SHA256){
   assert.ok(candidate.includes(HELPER),"Integrated API lost bounded diagnostic helper");
   for(const [added] of PATCHES)
