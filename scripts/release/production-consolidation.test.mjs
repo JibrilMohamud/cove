@@ -154,3 +154,15 @@ test("recovery literary access cannot be forged or reused across books or market
     assert.equal(hasRecoveryLiteraryRead(token,id,territory),false);
   assert.throws(()=>mintRecoveryLiteraryRead("prd_paid","US"));
 });
+
+test("quarantine permits only exact soundtrack operations and the public verification key",async()=>{
+  await build({entryPoints:["src/storefront-strangler/production-quarantine-owner.ts"],outfile:join(dir,"quarantine-routes.mjs"),bundle:true,format:"esm",platform:"node"});
+  const {quarantineBusinessRoute}=await import(pathToFileURL(join(dir,"quarantine-routes.mjs")).href);
+  const request=(path,method="GET")=>new Request("https://fixture.invalid"+path,{method});
+  for(const path of ["/api/fore/admin/soundtracks?status=pending_review&automation=1&limit=8","/api/fore/admin/soundtracks/recordings/cm_42","/api/fore/admin/music-profiles/status","/api/fore/offline-epub/verification-key","/api/fore/soundtracks/recordings/cm_42/profile"])
+    assert.equal(quarantineBusinessRoute(request(path)),true,path);
+  for(const path of ["/api/fore/admin/soundtracks/seed-commons","/api/fore/admin/soundtracks/import-next","/api/fore/admin/soundtracks/recordings/cm_42",...["seed","claim","complete","fail"].map(x=>"/api/fore/admin/music-profiles/"+x)])
+    assert.equal(quarantineBusinessRoute(request(path,"POST")),true,path);
+  for(const [path,method] of [["/api/fore/admin/rights","GET"],["/api/fore/reader/content","GET"],["/api/fore/offline-epub/verification-key","POST"],["/api/fore/admin/music-profiles/claim","GET"],["/api/fore/admin/soundtracks/import-next?x=1","POST"],["/api/fore/admin/soundtracks/recordings/cm_42/audio","GET"],["/api/fore/admin/soundtracks/recordings/cm_42","DELETE"],["/api/fore/admin/soundtracks/recordings/cm_42/extra","POST"],["/api/fore/admin/soundtracks/recordings/cm_%34%32","POST"]])
+    assert.equal(quarantineBusinessRoute(request(path,method)),false,path);
+});
