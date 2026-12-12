@@ -1,4 +1,4 @@
-import importlib.util,json,pathlib,subprocess,tempfile,unittest
+import importlib.util,io,json,pathlib,subprocess,tempfile,unittest,urllib.error
 from unittest.mock import patch
 import numpy as np
 
@@ -36,6 +36,27 @@ class ProfileTests(unittest.TestCase):
                 call.assert_called_once_with('status',None)
         with patch.object(runner,'api_call',return_value={'jobs':[{'status':'queued','count':'1'}]}):
             with self.assertRaises(ValueError):runner.queue_pending()
+    def test_status_retries_only_transient_reads(self):
+        def http_error(code):
+            return urllib.error.HTTPError(runner.ORIGIN,code,'synthetic',{},None)
+        with patch.dict(runner.os.environ,{'COVE_SOUNDTRACK_REVIEW_TOKEN':'fixture'}), patch.object(runner.time,'sleep') as sleep:
+            with patch.object(runner.OPENER,'open',side_effect=[http_error(503),http_error(429),io.BytesIO(b'{"jobs":[]}')]) as call:
+                self.assertFalse(runner.queue_pending())
+                self.assertEqual(call.call_count,3)
+                self.assertEqual([c.args[0] for c in sleep.call_args_list],[1,2])
+            sleep.reset_mock()
+            with patch.object(runner.OPENER,'open',side_effect=http_error(503)) as call:
+                with self.assertRaises(urllib.error.HTTPError):runner.queue_pending()
+                self.assertEqual(call.call_count,4)
+            sleep.reset_mock()
+            for code in (401,403,404,451):
+                with patch.object(runner.OPENER,'open',side_effect=http_error(code)) as call:
+                    with self.assertRaises(urllib.error.HTTPError):runner.queue_pending()
+                    self.assertEqual(call.call_count,1)
+            with patch.object(runner.OPENER,'open',side_effect=http_error(503)) as call:
+                with self.assertRaises(urllib.error.HTTPError):runner.api_call('claim',{})
+                self.assertEqual(call.call_count,1)
+            sleep.assert_not_called()
     def test_no_arbitrary_host_or_path(self):
         for value in ['https://evil.test/a','/api/fore/soundtracks/recordings/cm_1/audio?redirect=x','/api/fore/soundtracks/recordings/cm_2/audio']:
             with self.assertRaises(ValueError):runner.audio_path('cm_1',value)

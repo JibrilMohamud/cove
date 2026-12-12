@@ -33,6 +33,9 @@ concurrency:
   # license-and-R2 apply run. Production writers still share the same lock
   # with bootstrap and historical-policy reconsideration.
   group: ${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) && format('source-license-soundtrack-ci-{0}', github.ref) || 'source-license-soundtrack-curation' }}
+  # Preserve every queued bounded publication campaign; the default queue
+  # would replace an older pending writer when another workflow arrives.
+  queue: max
   cancel-in-progress: false
 
 jobs:

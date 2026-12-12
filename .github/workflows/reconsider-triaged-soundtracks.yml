@@ -25,6 +25,9 @@ permissions:
 
 concurrency:
   group: source-license-soundtrack-curation
+  # Preserve every queued bounded publication campaign; the default queue
+  # would replace an older pending writer when another workflow arrives.
+  queue: max
   cancel-in-progress: false
 
 jobs:

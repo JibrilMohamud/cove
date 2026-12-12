@@ -72,6 +72,16 @@ for (const path of [
     path + ": retired deployment trigger",
   );
 }
+for (const path of [
+  ".github/workflows/bootstrap-soundtrack-source-release.yml",
+  ".github/workflows/reconsider-triaged-soundtracks.yml",
+  ".github/workflows/curate-soundtrack-source-licenses.yml",
+]) {
+  const workflow = readFileSync(path, "utf8");
+  assert.match(workflow, /^  group: .*source-license-soundtrack-curation/m, path);
+  assert.match(workflow, /^  queue: max$/m, path + ": queued writer would be displaced");
+  assert.match(workflow, /^  cancel-in-progress: false$/m, path);
+}
 console.log(
   "PASS: scheduled production clients use the canonical Cloudflare origin; publication and scoped credentials retained.",
 );

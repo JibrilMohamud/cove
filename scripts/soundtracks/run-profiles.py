@@ -42,7 +42,17 @@ def api_call(path,body):
     if not token:raise ValueError('Scoped soundtrack review credential is required')
     if path not in ('claim','complete','fail','status','seed'):raise ValueError('Untrusted admin route')
     req=urllib.request.Request(ORIGIN+'/api/fore/admin/music-profiles/'+path,data=None if body is None else json.dumps(body,allow_nan=False).encode(),method='GET' if body is None else 'POST',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','User-Agent':'CoveMusicProfiles/1.0'})
-    with OPENER.open(req,timeout=120) as r:return json.load(r)
+    # Retry bounded read-only status requests on transient service errors.
+    # Never replay claim/complete/fail/seed: an ambiguous POST may have committed.
+    attempts=4 if path=='status' and body is None else 1
+    for attempt in range(attempts):
+        try:
+            with OPENER.open(req,timeout=30 if attempts>1 else 120) as r:return json.load(r)
+        except urllib.error.HTTPError as error:
+            if error.code not in (429,502,503,504) or attempt+1>=attempts:raise
+        except (urllib.error.URLError,TimeoutError):
+            if attempt+1>=attempts:raise
+        time.sleep(2**attempt)
 
 def queue_pending():
     status=api_call('status',None)
@@ -54,12 +64,7 @@ def queue_pending():
 
 def run(max_tracks,max_minutes,output):
     call=api_call
-    for attempt in range(30):
-        try:
-            call('status',None);break
-        except urllib.error.HTTPError as error:
-            if error.code not in (404,500,503) or attempt==29:raise
-            time.sleep(10)
+    call('status',None)
     call('seed',{})
     spec=importlib.util.spec_from_file_location('profile_audio',pathlib.Path(__file__).with_name('profile-audio.py'))
     analyzer=importlib.util.module_from_spec(spec);spec.loader.exec_module(analyzer)
