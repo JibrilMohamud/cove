@@ -23,7 +23,38 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  browser-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.runtime.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Resolve official browser image from npm lockfile
+        id: runtime
+        shell: bash
+        run: |
+          node --input-type=module - <<'NODE'
+          import { readFileSync, appendFileSync } from "node:fs";
+          const packages = JSON.parse(readFileSync("package-lock.json", "utf8")).packages;
+          const version = packages?.["node_modules/@playwright/test"]?.version;
+          if (!/^\d+\.\d+\.\d+$/.test(version ?? "") ||
+              packages?.["node_modules/playwright"]?.version !== version ||
+              packages?.["node_modules/playwright-core"]?.version !== version) {
+            throw Error("Expected aligned stable Playwright versions in package-lock.json");
+          }
+          const image = "mcr.microsoft.com/playwright:v" + version + "-noble";
+          appendFileSync(process.env.GITHUB_OUTPUT, "image=" + image + "\n");
+          console.log("PLAYWRIGHT_IMAGE", image);
+          NODE
   browser:
+    needs: browser-runtime
     strategy:
       fail-fast: false
       matrix:
@@ -37,11 +68,11 @@ jobs:
             ipad-safari,
           ]
     runs-on: ubuntu-latest
-    # Pinned official image contains browser binaries and OS libraries. Avoid
+    # Lockfile-pinned official image contains browser binaries and OS libraries. Avoid
     # host apt downloads from the throttled Azure Ubuntu mirror (25m cancels).
     # This keeps all six original matrix check names and test assertions.
     container:
-      image: mcr.microsoft.com/playwright:v1.64.0-noble
+      image: ${{ needs.browser-runtime.outputs.image }}
       options: --ipc=host
     # GitHub sets /github/home (owned by pwuser) while the image's default
     # user is root. Firefox refuses that owner mismatch at browser launch.
