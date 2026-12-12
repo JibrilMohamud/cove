@@ -450,11 +450,20 @@ export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw:
     }
     if (url.origin !== "https://www.gutenberg.org" || !url.pathname.endsWith("/" + row.gutenberg_id))
       continue;
-    if (sql.exec("SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN ('US','*') AND verdict='deny' LIMIT 1",row.gutenberg_id).toArray().length) continue;
+    if (
+      sql
+        .exec(
+          "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN ('US','*') AND verdict='deny' LIMIT 1",
+          row.gutenberg_id,
+        )
+        .toArray().length
+    )
+      continue;
     if (input.text) {
       if (!row.book_id || !/^[1-9][0-9]{0,8}$/.test(row.book_id)) continue;
       if (
-        !(await recoveryFreeRows(env, sql, { territory: "US", ids: ["prd_gutenberg_" + row.book_id] })).length
+        !(await recoveryFreeRows(env, sql, { territory: "US", ids: ["prd_gutenberg_" + row.book_id] }))
+          .length
       )
         continue;
     }

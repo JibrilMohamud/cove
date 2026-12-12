@@ -1,4 +1,5 @@
 import { api, type CatalogBook } from "./client";
+import { readerEpubArrayBuffer } from "./epub-limits";
 import { getRecord, putRecord, sha256 } from "./offline";
 import type { AudioEdition } from "./domain";
 import { compareCfi, wordAtAudio, wordAtText, type TimingMap, type TimingWord } from "./biosync";
@@ -92,7 +93,7 @@ export async function matchingEpub(e: AudioEdition) {
   else {
     const r = await fetch(`/api/fore/audio/${e.id}/text`);
     if (!r.ok) throw Error("Download the matching text to use Biosync offline.");
-    bytes = await r.arrayBuffer();
+    bytes = await readerEpubArrayBuffer(r);
   }
   if ((await sha256(bytes)) !== e.epubSha256) throw Error("Text integrity check failed.");
   if (!local)

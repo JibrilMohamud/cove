@@ -153,6 +153,7 @@ export function quarantineCustomerFeatureRoute(request: Request) {
         "/recommendations/taste",
         "/recommendations/account",
       ].includes(path) ||
+      /^\/social\/highlights\/[a-f0-9-]{36}\/share$/i.test(path) ||
       /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
       /^\/sounds\/stations\/[a-z0-9-]+\/(?:recordings|books)$/.test(path) ||
       /^\/(?:authors|series|publishers|imprints|works)\/[A-Za-z0-9_-]{1,160}$/.test(path) ||
