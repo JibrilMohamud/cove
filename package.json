@@ -147,10 +147,10 @@
     "@xmldom/xmldom": "0.9.12"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.13.0",
+    "@axe-core/playwright": "4.14.0",
     "@eslint/js": "^9.32.0",
     "@lovable.dev/vite-tanstack-config": "^2.30.0",
-    "@playwright/test": "1.64.0",
+    "@playwright/test": "1.65.1",
     "@types/node": "^22.16.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
