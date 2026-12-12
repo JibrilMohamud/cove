@@ -10,6 +10,28 @@ import { hasPublicationOwner } from "./publication-owner-routing.server";
 
 export const QUARANTINE_STATUS = "/production/quarantine-status";
 const businessDatabases = new WeakSet<object>();
+const audioScopes = new WeakMap<object, readonly string[]>();
+export function bindRecoveryAudioScope<T extends object>(db: T, ids: string[]): T {
+  if (!hasProductionQuarantineBusinessDb(db) || ids.some((id) => !/^pg-[1-9][0-9]{0,8}$/.test(id)))
+    throw Error("production_audio_scope_invalid");
+  audioScopes.set(db, Object.freeze([...new Set(ids)]));
+  return db;
+}
+export function recoveryAudioScope(db: object): readonly string[] | undefined {
+  return audioScopes.get(db);
+}
+/** Public legacy media only. Pipeline, preparation, commercial grants and admin stay closed. */
+export function quarantineLegacyAudioRoute(request: Request) {
+  const url = new URL(request.url), path = url.pathname, method = request.method;
+  if (path === "/api/fore/audiobooks")
+    return method === "GET" && [...url.searchParams.keys()].every((k) => ["bookId","search","narration","page","sort"].includes(k));
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}\/alignment\/[A-Za-z0-9_-]{1,100}$/.test(path))
+    return ["GET","HEAD"].includes(method) && [...url.searchParams.keys()].every((k) => k === "sha") && (!url.search || /^[a-f0-9]{64}$/.test(url.searchParams.get("sha") || ""));
+  if (url.search) return false;
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}$/.test(path)) return method === "GET";
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}\/(?:tracks\/[A-Za-z0-9_-]{1,100}|text)$/.test(path)) return ["GET","HEAD"].includes(method);
+  return ["GET","PUT"].includes(method) && /^\/api\/fore\/(?:audio\/pg-[1-9][0-9]{0,8}\/playback|biosync\/[1-9][0-9]{0,8})$/.test(path);
+}
 export function bindProductionQuarantineBusinessDb<T extends object>(db: T, env: QuarantineEnv): T {
   if (
     !productionQuarantineConfigured(env) ||
@@ -123,12 +145,15 @@ export function quarantineCustomerFeatureRoute(request: Request) {
         "/soundtracks/recordings",
         "/matching/preferences",
         "/bookmarks",
+        "/account/collection",
+        "/preview/state",
         "/sync/clients",
         "/sync/bootstrap",
         "/sync/conflicts",
         "/recommendations/taste",
         "/recommendations/account",
       ].includes(path) ||
+      /^\/social\/highlights\/[a-f0-9-]{36}\/share$/i.test(path) ||
       /^\/books\/[A-Za-z0-9_-]{1,160}\/reviews$/.test(path) ||
       /^\/sounds\/stations\/[a-z0-9-]+\/(?:recordings|books)$/.test(path) ||
       /^\/(?:authors|series|publishers|imprints|works)\/[A-Za-z0-9_-]{1,160}$/.test(path) ||
@@ -137,6 +162,9 @@ export function quarantineCustomerFeatureRoute(request: Request) {
       ) ||
       /^\/shelves\/[A-Za-z0-9_-]{1,160}(?:\/books)?$/.test(path)
     );
+  if (request.method === "POST" && path === "/preview/state") return true;
+  if (["PATCH", "DELETE"].includes(request.method) && /^\/annotations\/[a-f0-9-]{36}$/i.test(path)) return true;
+  if (request.method === "DELETE" && /^\/(?:library|definitions)\/[A-Za-z0-9_-]{1,160}$/.test(path)) return true;
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false;
   return (
     [
@@ -174,16 +202,51 @@ export function quarantineCustomerFeatureRoute(request: Request) {
     )
   );
 }
+/** Exact independently licensed soundtrack operations use the existing
+ * soundtracks.review service/staff authorization, source evidence, review
+ * versions, audio QA, import lease and withdrawal checks in the backend.
+ * This admits transport only; never issue a book grant or expose raw SQL. */
+export function quarantineSoundtrackRoute(request: Request) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (request.method === "GET" && path === "/api/fore/admin/soundtracks") {
+    return true; // Existing bounded pagination and automation filters.
+  }
+  if (url.search) return false;
+  if (request.method === "GET") {
+    return (
+      path === "/api/fore/admin/music-profiles/status" ||
+      /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path) ||
+      /^\/api\/fore\/soundtracks\/recordings\/(?:cm_[0-9]{1,15}|ex_[a-f0-9-]{36})\/profile$/.test(path)
+    );
+  }
+  return (
+    request.method === "POST" &&
+    ([
+      "/api/fore/admin/soundtracks/seed-commons",
+      "/api/fore/admin/soundtracks/import-next",
+      "/api/fore/admin/music-profiles/seed",
+      "/api/fore/admin/music-profiles/claim",
+      "/api/fore/admin/music-profiles/complete",
+      "/api/fore/admin/music-profiles/fail",
+    ].includes(path) ||
+      /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path))
+  );
+}
+
 export function quarantineBusinessRoute(request: Request) {
   if (
     maintenanceBusinessRoute(request) ||
     quarantineCustomerRecoveryRoute(request) ||
-    quarantineCustomerFeatureRoute(request)
+    quarantineCustomerFeatureRoute(request) ||
+    quarantineSoundtrackRoute(request)
   )
     return true;
   const url = new URL(request.url);
   return (
-    !url.search && request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund"
+    !url.search &&
+    ((request.method === "POST" && url.pathname === "/api/fore/admin/commerce/refund") ||
+      (request.method === "GET" && url.pathname === "/api/fore/offline-epub/verification-key"))
   );
 }
 

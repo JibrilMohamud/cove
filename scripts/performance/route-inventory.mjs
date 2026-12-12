@@ -2,9 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { productionOrigin } from "../check-production-storefront-performance.mjs";
 
-const origin = productionOrigin(
-  process.env.COVE_PUBLIC_URL || "https://cove-puce-theta.vercel.app",
-);
+const origin = productionOrigin(process.env.COVE_PUBLIC_URL || "https://www.covereads.com");
 const headers = {
   "User-Agent":
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",

@@ -154,3 +154,35 @@ test("recovery literary access cannot be forged or reused across books or market
     assert.equal(hasRecoveryLiteraryRead(token,id,territory),false);
   assert.throws(()=>mintRecoveryLiteraryRead("prd_paid","US"));
 });
+
+test("quarantine permits only exact soundtrack operations and the public verification key",async()=>{
+  await build({entryPoints:["src/storefront-strangler/production-quarantine-owner.ts"],outfile:join(dir,"quarantine-routes.mjs"),bundle:true,format:"esm",platform:"node"});
+  const {quarantineBusinessRoute}=await import(pathToFileURL(join(dir,"quarantine-routes.mjs")).href);
+  const request=(path,method="GET")=>new Request("https://fixture.invalid"+path,{method});
+  for(const path of ["/api/fore/admin/soundtracks?status=pending_review&automation=1&limit=8","/api/fore/admin/soundtracks/recordings/cm_42","/api/fore/admin/music-profiles/status","/api/fore/offline-epub/verification-key","/api/fore/soundtracks/recordings/cm_42/profile"])
+    assert.equal(quarantineBusinessRoute(request(path)),true,path);
+  for(const path of ["/api/fore/admin/soundtracks/seed-commons","/api/fore/admin/soundtracks/import-next","/api/fore/admin/soundtracks/recordings/cm_42",...["seed","claim","complete","fail"].map(x=>"/api/fore/admin/music-profiles/"+x)])
+    assert.equal(quarantineBusinessRoute(request(path,"POST")),true,path);
+  for(const [path,method] of [["/api/fore/admin/rights","GET"],["/api/fore/reader/content","GET"],["/api/fore/offline-epub/verification-key","POST"],["/api/fore/admin/music-profiles/claim","GET"],["/api/fore/admin/soundtracks/import-next?x=1","POST"],["/api/fore/admin/soundtracks/recordings/cm_42/audio","GET"],["/api/fore/admin/soundtracks/recordings/cm_42","DELETE"],["/api/fore/admin/soundtracks/recordings/cm_42/extra","POST"],["/api/fore/admin/soundtracks/recordings/cm_%34%32","POST"]])
+    assert.equal(quarantineBusinessRoute(request(path,method)),false,path);
+});
+
+test("large EPUB transport admits above 25 MiB but rejects oversized or truncated streams",async()=>{
+  await build({entryPoints:["src/features/fore/epub-limits.ts"],outfile:join(dir,"epub-limits.mjs"),bundle:true,format:"esm",platform:"node"});
+  const {readReaderEpub,MAX_READER_EPUB_BYTES}=await import(pathToFileURL(join(dir,"epub-limits.mjs")).href);
+  const stream=(count)=>new ReadableStream({pull(c){if(count-- >0)c.enqueue(new Uint8Array(1024*1024).fill(7));else c.close();}});
+  const bytes=await readReaderEpub(new Response(stream(26),{headers:{"content-length":String(26*1024*1024)}}));
+  assert.equal(bytes.length,26*1024*1024);
+  assert.equal(bytes.at(-1),7);
+  await assert.rejects(()=>readReaderEpub(new Response(stream(1),{headers:{"content-length":String(MAX_READER_EPUB_BYTES+1)}})),{status:413});
+  await assert.rejects(()=>readReaderEpub(new Response(stream(1),{headers:{"content-length":String(2*1024*1024)}})),{status:400});
+  await assert.rejects(()=>readReaderEpub(new Response(stream(61))),{status:413});
+});
+test("reader recovery admits private state and exact legacy audio routes, not compute or paid grants",async()=>{
+  const {quarantineBusinessRoute,quarantineLegacyAudioRoute}=await import(pathToFileURL(join(dir,"quarantine-routes.mjs")).href);
+  const req=(p,m="GET")=>new Request("https://fixture.invalid/api/fore"+p,{method:m});
+  assert.equal(quarantineBusinessRoute(req("/account/collection?kind=annotations")),true);
+  assert.equal(quarantineBusinessRoute(req("/annotations/00000000-0000-4000-8000-000000000029","PATCH")),true);
+  for(const [p,m] of [["/audiobooks?bookId=1342","GET"],["/audio/pg-20686","GET"],["/audio/pg-20686/tracks/01","HEAD"],["/audio/pg-20686/text","GET"],["/biosync/1342","PUT"],["/audio/pg-20686/playback","PUT"]])assert.equal(quarantineLegacyAudioRoute(req(p,m)),true,p);
+  for(const [p,m] of [["/pipeline/claim","POST"],["/audio/ca_paid/tracks/01","GET"],["/audio/pg-20686/prepare/01","POST"],["/audio/pg-20686/text","POST"],["/audio/pg-20686/tracks/01?territory=US","GET"]])assert.equal(quarantineLegacyAudioRoute(req(p,m)),false,p);
+});

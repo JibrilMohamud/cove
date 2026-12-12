@@ -40,7 +40,13 @@ export function nativeReaderProvider(request) {
   });
 }
 
-export async function proveNativeOwnerReader({ client, db, backendToken, production = false }) {
+export async function proveNativeOwnerReader({
+  client,
+  db,
+  backendToken,
+  production = false,
+  recoveryBook,
+}) {
   async function call(path, value, expected = 200, authenticated = true, method) {
     const response = await client.fetch("https://fixture.invalid/api/fore" + path, {
       method: method || (value === undefined ? "GET" : "POST"),
@@ -135,6 +141,46 @@ export async function proveNativeOwnerReader({ client, db, backendToken, product
     nativeDeviceRegistered: true,
     nativeDeviceRevoked: true,
   });
+  if (recoveryBook) {
+    const ref = encodeURIComponent(recoveryBook.id);
+    const position = {
+      bookId: recoveryBook.id,
+      cfi: "epubcfi(/6/2)",
+      progress: 0.35,
+      status: "reading",
+      expectedVersion: 0,
+    };
+    await call("/account/collection?kind=library&bookId=" + ref, undefined, 401, false);
+    await call("/library", position);
+    const collection = await call("/account/collection?kind=library&bookId=" + ref);
+    assert.equal(collection.items.length, 1);
+    assert.equal(collection.items[0].cfi, position.cfi);
+    assert.equal(collection.items[0].progress, 0.35);
+    await call("/library", { ...position, progress: 0.4 }, 409);
+    const note = await call(
+      "/annotations",
+      { bookId: recoveryBook.id, quote: "Recovery reader highlight", cfi: position.cfi },
+      201,
+    );
+    await call(
+      "/annotations/" + note.id,
+      { note: "Updated highlight", color: "blue", expectedVersion: 1 },
+      200,
+      true,
+      "PATCH",
+    );
+    const notes = await call("/account/collection?kind=annotations&bookId=" + ref);
+    assert.ok(notes.items.some((item) => item.id === note.id && item.note === "Updated highlight"));
+    await call("/social/highlights/" + note.id + "/share");
+    await call("/annotations/" + note.id, { expectedVersion: 2 }, 200, true, "DELETE");
+    const after = await call("/account/collection?kind=annotations&bookId=" + ref);
+    assert.ok(!after.items.some((item) => item.id === note.id));
+    Object.assign(rows, {
+      recoveryPosition: true,
+      recoveryHighlight: true,
+      recoveryShareState: true,
+    });
+  }
   if (!production) {
     const product = await db
       .prepare(

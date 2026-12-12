@@ -9,7 +9,6 @@ import type { NitroConfig } from "nitro/types";
 
 import { foreApiDevPlugin } from "./scripts/local-api.mjs";
 
-const isVercelBuild = Boolean(process.env.VERCEL && process.env.VERCEL !== "0");
 const isCloudflarePilotBuild = process.env.COVE_CLOUDFLARE_SSR_PILOT === "1";
 // The Lovable wrapper forwards Nitro options, but exposes a narrower type.
 // Validate the complete preset with Nitro's own schema before passing it on.
@@ -37,11 +36,7 @@ export default defineConfig({
       allowedHosts: ["terminal.local"],
     },
   },
-  nitro: isVercelBuild
-    ? { preset: "vercel" }
-    : isCloudflarePilotBuild
-      ? cloudflarePilotConfig
-      : true,
+  nitro: isCloudflarePilotBuild ? cloudflarePilotConfig : true,
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

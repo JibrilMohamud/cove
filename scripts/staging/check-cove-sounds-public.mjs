@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 
-const origin =
-  process.env.COVE_SOUNDS_PUBLIC_ORIGIN || "https://cove-jibrilmohamuds-projects.vercel.app";
+const origin = process.env.COVE_SOUNDS_PUBLIC_ORIGIN || "https://www.covereads.com";
 const canonical = new URL(origin);
-assert.equal(canonical.protocol, "https:");
+assert.equal(
+  canonical.origin,
+  "https://www.covereads.com",
+  "Use the canonical Cloudflare production origin",
+);
+assert.equal(canonical.username, "");
+assert.equal(canonical.password, "");
 assert.equal(canonical.pathname, "/");
 assert.equal(canonical.search, "");
 assert.equal(canonical.hash, "");

@@ -14,7 +14,6 @@ const [
   media,
   service,
   audioWorker,
-  audioSubscriber,
   aligner,
   audioPyproject,
   vercelRaw,
@@ -33,7 +32,6 @@ const [
   read("scripts/audio_pipeline/media.py"),
   read("scripts/audio_pipeline/service.py"),
   read("scripts/audio_pipeline/worker.py"),
-  read("scripts/audio_pipeline/subscriber.py"),
   read("scripts/audio_pipeline/align.py"),
   read("scripts/pyproject.toml"),
   read("vercel.json"),
@@ -42,7 +40,7 @@ const [
   read(".github/workflows/deploy-persistence-backend.yml"),
   read(".github/workflows/cove-sounds-private-rollout.yml"),
   read("scripts/staging/retry-production-d1-migrations.mjs"),
-  read("scripts/Dockerfile.vercel"),
+  read("scripts/Dockerfile.audio"),
 ]);
 
 const vercel = JSON.parse(vercelRaw);
@@ -133,55 +131,25 @@ assert.match(audioWorker, /shutil\.rmtree\(cache, ignore_errors=True\)/);
 assert.match(audioWorker, /def _disk_snapshot\(\)/);
 assert.match(audioWorker, /Cove audio pipeline disk before/);
 assert.match(audioWorker, /Cove audio pipeline disk after/);
-assert.match(service, /from vercel\.queue import QueueClient/);
-assert.doesNotMatch(service, /ALL_DEPLOYMENTS/);
-assert.match(
-  service,
-  /queue = QueueClient\(region=os\.environ\.get\("COVE_AUDIO_QUEUE_REGION", "iad1"\)\)/,
-);
-assert.match(service, /execution_mode/);
-assert.match(service, /COVE_AUDIO_EXECUTION_MODE/);
-assert.match(
-  service,
-  /request\.execution_mode if request\.execution_mode != "inherit" else execution_mode\(\)/,
-);
+// The legacy external queue and Vercel service graph are retired. Keep
+// the same provider-neutral direct execution, lease and admission boundaries.
+assert.doesNotMatch(service, /vercel\.queue|QueueClient|queue\.send/);
+assert.match(service, /request\.execution_mode == "queue"/);
+assert.match(service, /status_code=410/);
 assert.match(service, /asyncio\.to_thread\(execute_pipeline, request\)/);
-assert.match(service, /queueMode": "push"/);
-assert.doesNotMatch(service, /poll_and_handle/);
-assert.doesNotMatch(service, /lifespan=/);
-assert.match(audioSubscriber, /@subscribe\(/);
-assert.match(audioSubscriber, /AUDIO_TRIGGER_TOPIC/);
-assert.match(audioSubscriber, /max_concurrency=1/);
-assert.match(audioPyproject, /entrypoint = "audio_pipeline\.subscriber"/);
-assert.match(audioSubscriber, /max_attempts=1/);
-assert.match(audioSubscriber, /Message\[dict\[str, object\]\]/);
-assert.match(audioPyproject, /\[tool\.vercel\]/);
-assert.match(audioPyproject, /entrypoint = "audio_pipeline\.service:app"/);
-assert.match(audioPyproject, /\[\[tool\.vercel\.subscribers\]\]/);
-assert.match(audioPyproject, /topics = \["cove-audio-pipeline-v2"\]/);
-assert.match(audioPyproject, /entrypoint = "audio_pipeline\.subscriber"/);
-
-assert.equal(vercel.services.app.framework, "tanstack-start");
-assert.equal(vercel.services.audio_pipeline.root, "scripts");
-assert.equal(vercel.services.audio_pipeline.framework, "fastapi");
-assert.equal(
-  vercel.services.audio_pipeline.functions["audio_pipeline/service.py"].maxDuration,
-  300,
-);
-assert.equal(
-  vercel.services.audio_pipeline.functions["audio_pipeline/subscriber.py"].maxDuration,
-  300,
-);
-assert.equal(vercel.services.audio_pipeline.runtime, undefined);
-assert.equal(vercel.services.audio_pipeline.entrypoint, undefined);
+assert.match(service, /"queueProducer": False/);
+assert.doesNotMatch(audioPyproject, /vercel-queue|\[tool\.vercel/);
+assert.doesNotMatch(await read("scripts/requirements.txt"), /vercel-queue/);
+assert.equal(vercel.git.deploymentEnabled, false);
+assert.equal(vercel.services, undefined);
+assert.equal(vercel.rewrites, undefined);
 assert.match(audioDockerfile, /FROM python:3\.12-slim/);
 assert.match(audioDockerfile, /libgomp1/);
+assert.match(audioWorker, /if not reserve_compute\(\):/);
 assert.ok(
-  vercel.services.app.bindings.some(
-    (x) => x.service === "audio_pipeline" && x.env === "COVE_AUDIO_PIPELINE_URL",
-  ),
+  audioWorker.indexOf("if not reserve_compute():") < audioWorker.indexOf("from .runner import run"),
+  "Compute admission must precede expensive work",
 );
-assert.equal(vercel.services.audio_pipeline.bindings, undefined);
 assert.match(runner, /x-cove-backend-token/);
 assert.match(runner, /FORE_BACKEND_URL/);
 

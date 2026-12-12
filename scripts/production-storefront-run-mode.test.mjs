@@ -28,6 +28,6 @@ test("manual and scheduled runs may measure the pinned public storefront", () =>
 });
 test("the real release-safety source prevents an audit-only main push from being certified", () => {
   const config = JSON.parse(readFileSync("vercel.json", "utf8"));
-  assert.equal(config.git?.deploymentEnabled?.main, false);
+  assert.equal(config.git?.deploymentEnabled, false);
   assert.equal(shouldRunProductionProbe("push", config), false);
 });

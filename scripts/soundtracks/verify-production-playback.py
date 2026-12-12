@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = "https://cove-puce-theta.vercel.app"
+BASE = "https://www.covereads.com"
 PATH = "/api/fore/soundtracks/recordings"
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

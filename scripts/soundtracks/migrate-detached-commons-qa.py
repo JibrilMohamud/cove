@@ -14,6 +14,7 @@ import pathlib
 import re
 import sqlite3
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -228,6 +229,42 @@ def prove_orphan_fenced(token):
             "commons_orphan_provider_write_fence_unverified")
     print("COMMONS_ORPHAN_PROVIDER_WRITE_FENCE_VERIFIED", flush=True)
 
+def complete_active_runs(url, token):
+    """Bounded, fail-closed pagination of a changing Actions status inventory."""
+    for attempt in range(5):
+        expected = None
+        seen = {}
+        complete = True
+        for page in range(1, 11):
+            payload = json.loads(request(url + "&page=" + str(page), token))
+            runs, total = payload.get("workflow_runs"), payload.get("total_count")
+            if (not isinstance(runs, list) or type(total) is not int or
+                    not 0 <= total <= 1000 or len(runs) > 100):
+                complete = False
+                break
+            if expected is None:
+                expected = total
+            if total != expected or len(runs) != min(100, max(0, expected - (page - 1) * 100)):
+                complete = False
+                break
+            for run in runs:
+                if (not isinstance(run, dict) or type(run.get("id")) is not int or
+                        run["id"] in seen or
+                        not re.fullmatch(r"[a-f0-9]{40}", str(run.get("head_sha", ""))) or
+                        not isinstance(run.get("event"), str) or not isinstance(run.get("status"), str)):
+                    complete = False
+                    break
+                seen[run["id"]] = run
+            if not complete:
+                break
+            if len(seen) == expected:
+                return list(seen.values())
+        # A run can transition from queued to running during enumeration.
+        # Retry inconsistent snapshots; never accept an incomplete inventory.
+        if attempt < 4:
+            time.sleep(1 << attempt)
+    raise RuntimeError("commons_run_inventory_incomplete")
+
 def old_runs_quiescent():
     token = os.environ["GH_TOKEN"]
     current = os.environ["GITHUB_SHA"]
@@ -236,11 +273,7 @@ def old_runs_quiescent():
         for status in ("in_progress", "queued", "waiting", "pending", "requested"):
             url = ("https://api.github.com/repos/JibrilMohamud/cove/actions/workflows/" +
                    workflow + "/runs?branch=main&status=" + status + "&per_page=100")
-            payload = json.loads(request(url, token))
-            runs = payload.get("workflow_runs")
-            require(isinstance(runs, list) and len(runs) < 100 and
-                    payload.get("total_count") == len(runs), "commons_run_inventory_incomplete")
-            for run in runs:
+            for run in complete_active_runs(url, token):
                 if (str(run["id"]) != run_id and run["head_sha"] != current and
                         run["event"] in ("push", "schedule", "workflow_dispatch")):
                     require(exact_orphan(run, workflow, status), "commons_legacy_writer_still_running")

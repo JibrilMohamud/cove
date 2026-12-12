@@ -1,11 +1,7 @@
 name: Bootstrap verified soundtrack publication
 
 on:
-  # Only use production secrets after the authoritative backend has migrated
-  # and deployed successfully. Also runs after future safe main releases.
-  workflow_run:
-    workflows: [deploy-persistence-backend]
-    types: [completed]
+  # Use the live Cloudflare owner through the canonical HTTPS API.
   # GitHub Actions cron is best-effort; this complements the source curator.
   # All runs share one concurrency group and follow rights/QA/import limits.
   schedule:
@@ -20,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  statuses: read
 
 concurrency:
   group: source-license-soundtrack-curation
@@ -28,7 +23,7 @@ concurrency:
 
 jobs:
   release:
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') }}
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
     # Pin the supported Jammy-successor image rather than the moving
     # ubuntu-latest alias (26.04 resolute apt DNS failed during FFmpeg setup).
     runs-on: ubuntu-24.04
@@ -38,22 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name != 'workflow_run' && github.sha || github.event.workflow_run.head_sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-      - name: Wait for the exact Vercel production deployment
-        # Direct pushes can start protected review calls before the same
-        # commit reaches its canonical Vercel API; fail closed instead of
-        # mistaking a transient backend/alias 401 for invalid source rights.
-        if: github.event_name == 'push' || github.event_name == 'workflow_run'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
-        run: node scripts/wait-vercel-production.mjs
       - name: Test fail-closed rights-review boundaries
         run: |
           python scripts/soundtracks/test-curate-source-license.py -q

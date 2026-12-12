@@ -1,11 +1,7 @@
 name: Reconsider previously triaged commercial recordings
 
 on:
-  # A new source-title recognition policy can recover licensed, named-performer
-  # recordings without falsely approving unresolved performance/derivative holds.
-  workflow_run:
-    workflows: [deploy-persistence-backend]
-    types: [completed]
+  # Run against the deployed Cloudflare API; the retired legacy deploy is not a trigger.
   schedule:
     # Hourly bounded historical-original reconsideration while under 150 playable.
     # Share production-writer concurrency with all other curators.
@@ -33,7 +29,7 @@ concurrency:
 
 jobs:
   recover:
-    if: ${{ (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') }}
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -41,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name != 'workflow_run' && github.sha || github.event.workflow_run.head_sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

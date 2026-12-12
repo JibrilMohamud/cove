@@ -17,6 +17,8 @@ import {
   recoveryProduct,
   recoveryOwnerRows,
   recoveryAvailableBook,
+  recoveryAudioPath,
+  recoveryAudioIds,
 } from "./production-existing-free-recovery";
 /* eslint-disable prettier/prettier -- private production persistence candidate */
 import {
@@ -31,6 +33,8 @@ import {
 } from "./current-legal-owner-baseline";
 import {
   bindProductionQuarantineBusinessDb,
+  bindRecoveryAudioScope,
+  quarantineLegacyAudioRoute,
   productionOwnerConfigured,
   productionQuarantineConfigured,
   productionQuarantineReady,
@@ -400,7 +404,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       )
         return refuse();
       if (
-        [recoveryFreePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath].includes(route) &&
+        [recoveryFreePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryAudioPath].includes(route) &&
         new URL(request.url).origin === "https://legal-authority.internal"
       ) {
         try {
@@ -411,6 +415,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               rows: rows.map(({ objectKey, assetHash, sourceUrl, ...row }) => row),
             });
           }
+          if (route === recoveryAudioPath) return recoveryJson({ ids: await recoveryAudioIds(env, storage.sql, input) });
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);
@@ -804,6 +809,34 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         }
       }
       const path = new URL(request.url).pathname;
+      if (quarantineLegacyAudioRoute(request)) {
+        const territory = recoveryTerritory(request);
+        const editionId = path.match(/^\/api\/fore\/audio\/(pg-[0-9]+)(?:\/|$)/)?.[1];
+        const bookId = path.match(/^\/api\/fore\/biosync\/([0-9]+)$/)?.[1];
+        const scope = { territory, editionId, bookId, text: !!bookId || /\/(?:text|alignment\/[^/]+)$/.test(path) };
+        const authorize = async () => {
+          const check = await ownerCall(env, recoveryAudioPath, scope);
+          if (!check.ok) throw Error("audio_rights_unavailable");
+          return ((await check.json()) as { ids: string[] }).ids;
+        };
+        try {
+          const ids = await authorize();
+          if ((editionId || bookId) && !ids.length) return recoveryJson({ error: "This audiobook is unavailable." }, 404);
+          const business = nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true);
+          bindRecoveryAudioScope(business.DB, ids);
+          const response = await businessFetch(request, business, this.ctx);
+          if (response.ok) {
+            const current = new Set(await authorize());
+            if (ids.some((id) => !current.has(id))) {
+              await response.body?.cancel();
+              return recoveryJson({ error: "Audiobook rights changed. Please retry." }, 451);
+            }
+          }
+          return response;
+        } catch {
+          return recoveryJson({ error: "Audiobook service temporarily unavailable." }, 503);
+        }
+      }
       const editionMatch =
         request.method === "GET" &&
         path.match(/^\/api\/fore\/editions\/([A-Za-z0-9_-]{1,160})\/resolve$/);
@@ -894,6 +927,15 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         const allowed = (await recoveryOwnerRows(env, territory, [id]))[0];
         if (!allowed)
           return recoveryJson({ error: "Edition unavailable in this storefront." }, 451);
+        if (!bookMatch[2]) {
+          const book = await getCanonicalBook(nativeFencedBusinessDb(env.PRIMARY_DB), id);
+          if (!book || book.productId !== id || book.editionId !== allowed.editionId)
+            return recoveryJson({ error: "Edition unavailable." }, 404);
+          const current = (await recoveryOwnerRows(env, territory, [id]))[0];
+          if (!current || current.editionId !== book.editionId)
+            return recoveryJson({ error: "Edition unavailable." }, 451);
+          return recoveryJson(recoveryAvailableBook(book, current));
+        }
         const response = await businessFetch(
           request,
           nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true),

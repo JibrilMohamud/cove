@@ -70,6 +70,7 @@ import {
   findLibraryBook,
   colors,
   type CatalogBook,
+  type LibraryBook,
   type Annotation,
   type TextBookmark,
 } from "./client";
@@ -1238,9 +1239,27 @@ export function ReaderPage({ id }: { id: string }) {
         if (!canceled)
           setError("This chapter could not be displayed. Try another chapter from the contents.");
       });
+      let savedEntry = findLibraryBook(accountRef.current.library, id);
+      const restoreUser = accountRef.current.user?.id;
+      // Account bootstrap is bounded; older books can be absent from its first
+      // page. Resolve only this book before the first relocation can autosave.
+      if (!previewMode && restoreUser && !savedEntry) {
+        try {
+          const result = await api<{ items: LibraryBook[] }>(
+            "/account/collection?kind=library&limit=1&bookId=" + encodeURIComponent(id),
+          );
+          if (canceled || accountRef.current.user?.id !== restoreUser) return;
+          savedEntry = findLibraryBook(result.items, id);
+          if (savedEntry) readingVersion.current = savedEntry.version;
+        } catch {
+          // A failed lookup is not authority to overwrite an existing position.
+          // The ordinary version check still rejects stale writes.
+          if (canceled || accountRef.current.user?.id !== restoreUser) return;
+        }
+      }
       let cfi =
         new URLSearchParams(window.location.search).get("cfi") ||
-        (!previewMode ? findLibraryBook(accountRef.current.library, id)?.cfi : undefined);
+        (!previewMode ? savedEntry?.cfi : undefined);
       if (!previewMode && !accountRef.current.user && privateReaderOwner()) {
         const local = await cachedReaderPosition(privateReaderOwner(), id);
         if (local) {

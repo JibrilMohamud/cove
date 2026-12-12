@@ -86,14 +86,16 @@ jobs:
         run: npm run build
   live-public-acceptance:
     # The activation workflow publishes six verified private snapshots before
-    # enabling US reads. Only then check the user-visible routes. Never mark
-    # a failed release as healthy, and retain an independent scheduled check.
+    # enabling US reads. Main pushes also observe the already deployed public
+    # Cloudflare routes; they do not certify the pushed source as deployed.
+    # Preserve the independent scheduled and successful-rollout checks.
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main') ||
       github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

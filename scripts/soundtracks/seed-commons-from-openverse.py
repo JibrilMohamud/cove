@@ -12,7 +12,7 @@ import pathlib
 import re
 import urllib.request
 
-ORIGIN = "https://cove-puce-theta.vercel.app"
+ORIGIN = "https://www.covereads.com"
 API = ORIGIN + "/api/fore/admin/soundtracks/seed-commons"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -63,7 +63,7 @@ def submit(titles,token,opener=None):
     content=json.dumps({"titles":titles}).encode()
     request=urllib.request.Request(API,method="POST",data=content,
         headers={"Authorization":"Bearer "+token,"Content-Type":"application/json",
-                 "User-Agent":"CoveLicensedMusicSeed/1.0 (https://cove-puce-theta.vercel.app/help)"})
+                 "User-Agent":"CoveLicensedMusicSeed/1.0 (https://www.covereads.com/help)"})
     client=opener or urllib.request.build_opener(NoRedirect)
     with client.open(request,timeout=120) as response:
         if response.status!=200:

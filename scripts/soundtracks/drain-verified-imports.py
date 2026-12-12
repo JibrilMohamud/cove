@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-ORIGIN = "https://cove-puce-theta.vercel.app"
+ORIGIN = "https://www.covereads.com"
 IMPORT_PATH = "/api/fore/admin/soundtracks/import-next"
 MEDIA_PREFIX = "/api/fore/soundtracks/recordings/"
 MAX_ATTEMPTS = 12

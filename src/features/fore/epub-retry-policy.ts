@@ -8,7 +8,10 @@ export function hasEpubDownloadWindow(deadlineMs: number, nowMs = Date.now()) {
 }
 
 export function planEpubRetry(message: string, attempts: number, nowMs = Date.now()) {
-  const deterministicOversize = /file is too large|epub limit is 25 mb/i.test(message);
+  const deterministicOversize =
+    /file is too large|file exceeds the size limit|epub limit is 25 mb|exceeds the 60 MiB reading download limit/i.test(
+      message,
+    );
   const persistentMissingAsset =
     /(?:epub|html) source returned 404/i.test(message) && attempts >= 3;
   // A transient network timeout can be caused by the scheduler's own deadline.
