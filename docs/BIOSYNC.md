@@ -64,3 +64,13 @@ duration and monotonic ordering without adjusting the engine's timestamps.
 
 Tests: `npm run test:biosync-chunks` and
 `python3 -m unittest scripts.audio_pipeline.tests.test_hosted_chunks`.
+
+## Hosting retirement and portable audio execution
+
+Production application domains are native Cloudflare Worker custom domains. The legacy Vercel HTTP producer and Queue subscriber are retired. The ordinary Python direct worker remains provider-neutral, using the canonical Cloudflare backend and its existing authenticated admission, durable D1 leases and immutable R2 publication. The protected BioSync canary workflow uses the separate Cloudflare owner transport; no Vercel queue or service is needed for it.
+
+General audio ingestion compute remains **paused**. No new compute provider is activated by this change. A future approved private Python compute host may invoke the direct adapter or the budget-gated CLI below, with existing scoped service credentials supplied through its secret store. Do not expose the private adapter as a public unauthenticated service. Do not switch compute mode to budgeted until a real owner-backed end-to-end job has passed. Existing audiobook playback is separate from new ingestion and alignment jobs.
+
+```sh
+python -m scripts.audio_pipeline.run_worker --kind track --max-jobs 1 --minutes 4
+````

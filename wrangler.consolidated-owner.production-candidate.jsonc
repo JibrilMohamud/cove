@@ -96,8 +96,6 @@
     "COVE_OPS_TELEMETRY_MODE": "analytics-engine",
     "COVE_PUBLIC_ANON_HTTP_TELEMETRY": "1",
     "FORE_ASSETS_PER_MINUTE": "32",
-    "FORE_AUDIO_ALIGN_DIRECT_URL": "https://cove-3v6omsilq-jibrilmohamuds-projects.vercel.app",
-    "FORE_AUDIO_TRACK_DIRECT_URL": "https://cove-3v6omsilq-jibrilmohamuds-projects.vercel.app",
     "FORE_AUDIO_COMPUTE_MODE": "paused",
     "FORE_AUDIO_MIN_INTERVAL_SECONDS": "86400",
     "FORE_AUDIO_MONTHLY_SECONDS": "3600",
@@ -106,7 +104,7 @@
     "FORE_CATALOG_PAGES_PER_TICK": "5",
     "FORE_DEFAULT_TERRITORY": "US",
     "FORE_ENVIRONMENT": "production",
-    "FORE_PUBLIC_URL": "https://cove-puce-theta.vercel.app"
+    "FORE_PUBLIC_URL": "https://www.covereads.com"
   },
   "secrets": {
     "required": [
