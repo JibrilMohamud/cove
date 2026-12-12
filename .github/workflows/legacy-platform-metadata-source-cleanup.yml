@@ -7,6 +7,7 @@ on:
       - ".openai/**"
       - "config/integrations/**"
       - "scripts/stage-sites.mjs"
+      - "scripts/legacy-sites-metadata.mjs"
       - "scripts/check-legacy-platform-metadata.mjs"
       - "COVE_SETUP.md"
       - "docs/operations/legacy-platform-metadata.md"
@@ -16,6 +17,7 @@ on:
     paths:
       - "config/integrations/**"
       - "scripts/stage-sites.mjs"
+      - "scripts/legacy-sites-metadata.mjs"
       - "scripts/check-legacy-platform-metadata.mjs"
       - ".github/workflows/legacy-platform-metadata-source-cleanup.yml"
 
