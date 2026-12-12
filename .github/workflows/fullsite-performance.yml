@@ -59,14 +59,13 @@ jobs:
 
   public-browser-baseline:
     needs: preflight
-    # A green preflight / skipped probe is NOT production performance approval.
-    # A real manual dispatch probes the pinned storefront, not unpromoted main.
-    # A main push with automatic Vercel builds deliberately disabled cannot
-    # wait for a deployment that must not exist. Keep exact-SHA waits if the
-    # explicit production Git deployment setting is enabled again.
-    if: github.event_name != 'pull_request' && needs.preflight.outputs.should_probe == 'true'
+    # Preflight is not production approval. Only an explicit dispatch measures
+    # the currently deployed Cloudflare storefront, not an unpromoted main SHA.
+    if: github.event_name == 'workflow_dispatch' && needs.preflight.outputs.should_probe == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      COVE_PUBLIC_URL: https://www.covereads.com
     steps:
       - uses: actions/checkout@v6
         with:
@@ -75,16 +74,6 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Wait for this exact production deployment when main auto-builds are enabled
-        if: github.event_name == 'push'
-        run: node scripts/wait-vercel-production.mjs
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Require matching production persistence deployment
-        if: github.event_name == 'push'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/wait-persistence-backend-production.mjs
       - name: Require a real, live-rights-backed guest catalog before browser timings
         run: node scripts/wait-live-storefront-catalog.mjs
       - name: Inventory and measure guest HTTP routes

@@ -1,6 +1,6 @@
 # Cove production persistence backend.
 # Non-secret resource identifiers are intentionally committed.
-# Secrets remain in Cloudflare/Vercel secret stores and must never be added here.
+# Secrets remain in the respective Cloudflare and private compute secret stores and must never be added here.
 name = "cove-persistence-backend"
 main = "backend-dist/worker.js"
 compatibility_date = "2026-10-09"
@@ -55,8 +55,8 @@ dataset = "cove_sounds_funnel"
 
 [vars]
 
-# Canonical verified Cove Vercel production origin.
-FORE_PUBLIC_URL = "https://cove-puce-theta.vercel.app"
+# Canonical Cove Cloudflare custom domain.
+FORE_PUBLIC_URL = "https://www.covereads.com"
 FORE_ENVIRONMENT = "production"
 FORE_DEFAULT_TERRITORY = "US"
 FORE_CATALOG_PAGES_PER_TICK = "5"
@@ -74,13 +74,13 @@ crons = ["* * * * *", "*/5 * * * *", "*/10 * * * *", "7-57/10 * * * *", "23 * * 
 #   backend origin: https://cove-persistence-backend.cove-jibrilmohamud.workers.dev
 #
 # Production authentication:
-#   - Vercel stores FORE_BACKEND_TOKEN. The Worker verifies the matching
+#   - The authorized private caller stores FORE_BACKEND_TOKEN. The Worker verifies the matching
 #     SHA-256 fingerprint from its private FORE_BACKEND_TOKEN_SHA256 secret, not
 #     a per-request D1 lookup. The authoritative digest is maintained in D1
 #     cove_runtime_config and must be securely resynchronized on rotation.
 #     Neither Worker nor Git stores the plaintext gateway credential.
 #   - Cloudflare stores FORE_INGESTION_SIGNING_KEY (P-256 private JWK).
-#   - Vercel stores the matching FORE_INGESTION_VERIFY_JWK public key.
-#   - Vercel stores the scoped FORE_SERVICE_TOKEN used by the audio pipeline; D1
+#   - The authorized private caller stores the matching FORE_INGESTION_VERIFY_JWK public key.
+#   - The authorized private audio compute host stores the scoped FORE_SERVICE_TOKEN used by the audio pipeline; D1
 #     stores only its service-principal credential digest and scopes.
 # Provider secrets (Supabase, Stripe, etc.) remain in their platform secret stores.

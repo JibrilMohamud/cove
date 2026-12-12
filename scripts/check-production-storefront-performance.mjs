@@ -193,9 +193,7 @@ export function evaluateProbes(results, failures) {
 }
 
 async function main() {
-  const origin = productionOrigin(
-    process.env.COVE_PUBLIC_URL || "https://cove-puce-theta.vercel.app",
-  );
+  const origin = productionOrigin(process.env.COVE_PUBLIC_URL || "https://www.covereads.com");
   const results = [];
   const failures = [];
   for (const { language, sample, sequence } of probeSequence()) {

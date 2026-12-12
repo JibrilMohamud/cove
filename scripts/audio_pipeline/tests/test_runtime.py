@@ -308,7 +308,27 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIs(response.json()["ok"], True)
         self.assertIs(response.json()["persistenceBackend"], True)
-        self.assertIn(response.json()["executionMode"], {"direct", "queue"})
+        self.assertEqual(response.json()["executionMode"], "direct")
+        self.assertIs(response.json()["queueProducer"], False)
+
+    def test_retired_queue_cannot_execute_or_reserve(self):
+        with patch.object(service, "pipeline_config") as config, patch.object(
+            service, "execute_pipeline"
+        ) as execute:
+            response = TestClient(service.app).post("/run", json={"execution_mode": "queue"})
+        self.assertEqual(response.status_code, 410)
+        config.assert_not_called()
+        execute.assert_not_called()
+
+    def test_direct_adapter_preserves_budget_denial(self):
+        with patch.object(service, "pipeline_config", return_value={"configured": True}), patch.object(
+            service, "execute_pipeline", return_value=False
+        ) as execute:
+            response = TestClient(service.app).post("/run", json={"execution_mode": "direct"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["executed"], False)
+        self.assertEqual(response.json()["skipped"], "audio-compute-budget")
+        execute.assert_called_once()
 
     def test_health_fails_closed_when_credentials_are_missing(self):
         with patch.object(service, "pipeline_config", side_effect=RuntimeError("missing private config")):

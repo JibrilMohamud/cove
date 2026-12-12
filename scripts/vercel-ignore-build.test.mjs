@@ -98,20 +98,10 @@ test("missing or shallow git history fails open rather than skipping an unbuilt 
   assert.equal(shouldBuildService("audio", "preview", changedSinceLastSuccess({})), true);
 });
 
-test("automatic main builds and diagnostics/docs previews are disabled without disabling other previews or service builds", () => {
+test("retired Vercel configuration disables all Git builds and removes service deployment hooks", () => {
   const cfg = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
-  assert.deepEqual(cfg.git.deploymentEnabled, {
-    main: false,
-    "diagnostics/**": false,
-    "docs/**": false,
-  });
-  assert.equal(
-    cfg.git.deploymentEnabled["*"],
-    undefined,
-    "other preview branches must remain eligible",
-  );
-  assert.equal(cfg.services.app.ignoreCommand, "node scripts/vercel-ignore-build.mjs app");
-  assert.equal(cfg.services.audio_pipeline.ignoreCommand, "node vercel-ignore-build.mjs audio");
-  assert.equal(cfg.services.app.framework, "tanstack-start");
-  assert.equal(cfg.services.audio_pipeline.framework, "fastapi");
+  assert.equal(cfg.git.deploymentEnabled, false, "All main and preview builds must be disabled");
+  for (const key of ["services", "rewrites", "crons", "functions", "ignoreCommand"]) {
+    assert.equal(cfg[key], undefined, "Retired Vercel deployment must not define " + key);
+  }
 });
