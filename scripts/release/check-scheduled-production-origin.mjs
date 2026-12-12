@@ -51,10 +51,7 @@ const clients = [
 for (const path of clients) {
   const content = readFileSync(path, "utf8");
   assert.ok(hasCanonicalOrigin(content), path + ": missing canonical production origin");
-  assert.ok(
-    !sourceUrls(content).some(retiredHost),
-    path + ": retired production origin",
-  );
+  assert.ok(!sourceUrls(content).some(retiredHost), path + ": retired production origin");
 }
 for (const path of [
   ".github/workflows/bootstrap-soundtrack-source-release.yml",
