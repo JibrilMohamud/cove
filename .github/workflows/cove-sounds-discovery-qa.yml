@@ -27,6 +27,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "docs/architecture/release-deployment.json"
       - "src/features/fore/CoveSounds.tsx"
       - "src/features/fore/cove-sounds-snapshot.server.ts"
       - "src/features/fore/cove-sounds-analytics.server.ts"

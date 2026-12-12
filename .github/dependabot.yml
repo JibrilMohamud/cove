@@ -4,8 +4,9 @@ updates:
     directory: /
     schedule: {interval: weekly}
     open-pull-requests-limit: 10
-    # Keep API-breaking major upgrades isolated and reviewable; Dependabot must
-    # never roll dozens of incompatible majors into one production change.
+    # Routine automation handles compatible version updates. Breaking major
+    # upgrades require a deliberate compatibility migration. Security updates
+    # remain independently enabled.
     groups:
       production-dependencies:
         dependency-type: production
@@ -13,17 +14,15 @@ updates:
       development-dependencies:
         dependency-type: development
         update-types: ["minor", "patch"]
-    # typescript-eslint@8 requires TS <6.1: do not propose TS 7 before the
-    # compiler, lint parser, router tooling and production build support it.
     ignore:
-      # These exact browser-tool releases crash Firefox in the scoped WCAG scan.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # These browser-tool upgrades failed pinned-browser or Firefox WCAG QA.
       # Later versions remain eligible for a separately validated upgrade.
       - dependency-name: "@axe-core/playwright"
-        versions: ["4.14.1"]
+        versions: ["4.14.0", "4.14.1"]
       - dependency-name: "@playwright/test"
-        versions: ["1.65.2"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-major"]
+        versions: ["1.65.1", "1.65.2"]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: monthly}

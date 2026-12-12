@@ -46,7 +46,7 @@ for (const path of workerDeployPaths) {
     const detached=path.endsWith("strangler-stage-core-deploy.yml")||path.endsWith("cloudflare-paired-release-freeze.yml");
     const native=path.endsWith("cloudflare-native-ssr-staging.yml");
     const production=path.endsWith("deploy-locked-fast-storefront-gateway.yml");
-    const expected=(production||native)?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":(rollback||detached)
+    const expected=native?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_NATIVE_SSR_STAGE_MAINTENANCE_TOKEN }}":production?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}":(rollback||detached)
       ?"CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}"
       :scopedWorkerSecret;
     assertScopedStageWorkerWorkflow(source,expected);
@@ -153,7 +153,7 @@ test("disabled production legal owner uses three distinct non-D1 principals",()=
 
 test("native admission and deploy jobs independently require their protected environment",()=>{
  const source=readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml","utf8");
- const expected="CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}";
+ const expected="CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_NATIVE_SSR_STAGE_MAINTENANCE_TOKEN }}";
  const marker="environment: cove-production-release-audit";
  const positions=[...source.matchAll(new RegExp(marker,"g"))].map(x=>x.index);
  assert.equal(positions.length,2);
@@ -161,4 +161,16 @@ test("native admission and deploy jobs independently require their protected env
    const mutation=source.slice(0,at)+source.slice(at).replace(marker,"environment: bypass");
    assert.throws(()=>assertScopedStageWorkerWorkflow(mutation,expected),/protected environment/);
  }
+});
+
+test("the two live stage campaigns never share a mutable production credential",()=>{
+  for(const [file,secret] of [
+    ["cloudflare-native-ssr-staging","COVE_CF_NATIVE_SSR_STAGE_MAINTENANCE_TOKEN"],
+    ["cove-protected-canonical-phase-staging","COVE_CF_CANONICAL_PHASE_STAGE_MAINTENANCE_TOKEN"],
+  ]){
+    const workflow=readFileSync(".github/workflows/"+file+".yml","utf8");
+    assert.ok(workflow.includes("secrets."+secret));
+    assert.doesNotMatch(workflow,/secrets\.COVE_CF_PROD_MAINTENANCE_TOKEN\b/);
+    assertScopedStageWorkerWorkflow(workflow,"CLOUDFLARE_API_TOKEN: ${{ secrets."+secret+" }}");
+  }
 });

@@ -9,6 +9,16 @@ on:
       - "wrangler.frontend.production.toml"
       - ".github/workflows/cloudflare-full-app-candidate.yml"
   workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      confirm_frontend_upload:
+        description: Upload an immutable frontend version with zero customer traffic
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -44,12 +54,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   candidate-deploy:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 986 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/catalog-cover-and-detail-first-open'
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_frontend_upload == true &&
+      inputs.reviewed_main_sha == github.sha
     needs: build
+    environment: cove-production-release-audit
+    concurrency:
+      group: cove-production-frontend-version-upload
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,15 +75,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Require exact reviewed source
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
+        run: test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with:
           name: cloudflare-full-application
           path: .output
       - run: cd .output && sha256sum --check --quiet native-app.sha256
-      - name: Install pinned Wrangler before deployment
-        run: npm exec --yes --package=wrangler@4.151.0 -- wrangler --version
-      - name: Deploy isolated candidate with scoped Worker credential
+      - name: Verify independent exact-Worker temporary deployment principal
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_FULL_APP_DEPLOY_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: node scripts/release/verify-temporary-worker-maintenance.mjs full-app
+      - name: Upload immutable frontend version only (no deployment)
         env:
           COVE_CF_FULL_APP_DEPLOY_TOKEN: ${{ secrets.COVE_CF_FULL_APP_DEPLOY_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+          COVE_REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
+          COVE_CONFIRM_FRONTEND_UPLOAD: ${{ inputs.confirm_frontend_upload }}
         run: node scripts/release/native-app-candidate-deploy.mjs

@@ -5,10 +5,10 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "96d56efa-20e2-4175-a0b8-9e2f34b1c1ad",
+    "version": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "30391a46110814c1530c2a43fe79c38fa9878500993b0b47331cb221ed855f58"
+    "moduleSha256": "3fc3f1adabe9c725b71bc9730afa064cd09bde6cdfb6550f50f6912b407cd3de"
   },
   "gateway": {
     "script": "cove-persistence-backend",
@@ -45,7 +45,10 @@
   "previewIsolation": {
     "coveScripts": 474,
     "versionPreviewsDisabled": true,
-    "customDomains": ["api.covereads.com", "ssr-canary.covereads.com"],
+    "customDomains": [
+      "api.covereads.com",
+      "ssr-canary.covereads.com"
+    ],
     "customDomainPreviewsDisabled": true
   },
   "schedules": [
@@ -74,5 +77,18 @@
     "versionPreviewIsolationVerified": true,
     "observedAt": "2026-11-29T18:35:21Z",
     "refreshKeepsIdenticalBindingAuthority": true
+  },
+  "runtimeRefresh": {
+    "sourceSha": "57bfe7a117d68fa3f877dd604581069d61a93c05",
+    "testedPullRequest": 993,
+    "ownerBuildRunId": 48953413315,
+    "initialCutoverOwnerVersion": "96d56efa-20e2-4175-a0b8-9e2f34b1c1ad",
+    "initialCutoverOwnerModuleSha256": "30391a46110814c1530c2a43fe79c38fa9878500993b0b47331cb221ed855f58",
+    "previousServingOwnerVersion": "2b0628d1-1403-4b5b-8698-c437e744a4a4",
+    "rollbackRetained": true,
+    "rollbackRehearsalVerified": false,
+    "bindingCountPreserved": 51,
+    "liveReadinessProducts": 82247,
+    "publicHomepageVerified": true
   }
 }

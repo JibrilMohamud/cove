@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { candidateDeploymentEnvironment } from "./native-app-authorization.mjs";
+import { verifyMaintenance } from "./verify-temporary-worker-maintenance.mjs";
 
 const env = candidateDeploymentEnvironment(process.env);
+await verifyMaintenance("full-app", {
+  ...process.env,
+  COVE_CF_PROD_MAINTENANCE_TOKEN: env.CLOUDFLARE_API_TOKEN,
+});
 const result = spawnSync(
   "npm",
   [
@@ -10,7 +15,10 @@ const result = spawnSync(
     "--package=wrangler@4.151.0",
     "--",
     "wrangler",
-    "deploy",
+    "versions",
+    "upload",
+    "--message",
+    "Reviewed Cove frontend " + env.GITHUB_SHA,
     "--config",
     "wrangler.frontend.production.toml",
   ],

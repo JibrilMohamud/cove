@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "docs/architecture/release-deployment.json"
       - ".github/workflows/production-offline-verifier.yml"
       - "scripts/check-production-epub-verifier.mjs"
       - "src/features/fore/offline-epub-pin.ts"

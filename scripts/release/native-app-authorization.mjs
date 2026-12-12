@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 
-// Only the isolated candidate deployment may consume the repository secret.
+// Only a protected, exact-main, zero-traffic version upload may consume this credential.
 export function candidateDeploymentEnvironment(env) {
   assert.equal(env.GITHUB_REPOSITORY, "JibrilMohamud/cove");
-  assert.equal(env.GITHUB_REF, "refs/pull/986/merge");
-  assert.equal(env.GITHUB_HEAD_REF, "fix/catalog-cover-and-detail-first-open");
-  assert.equal(env.GITHUB_BASE_REF, "main");
-  assert.equal(env.GITHUB_EVENT_NAME, "pull_request");
+  assert.equal(env.GITHUB_REF, "refs/heads/main");
+  assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
+  assert.match(env.GITHUB_SHA || "", /^[a-f0-9]{40}$/);
+  assert.equal(env.COVE_REVIEWED_MAIN_SHA, env.GITHUB_SHA);
+  assert.equal(env.COVE_CONFIRM_FRONTEND_UPLOAD, "true");
   const token = env.COVE_CF_FULL_APP_DEPLOY_TOKEN?.trim();
   assert.ok(
     token,

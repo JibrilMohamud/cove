@@ -4,10 +4,11 @@ import { candidateDeploymentEnvironment } from "./native-app-authorization.mjs";
 
 const fixture = {
   GITHUB_REPOSITORY: "JibrilMohamud/cove",
-  GITHUB_REF: "refs/pull/986/merge",
-  GITHUB_HEAD_REF: "fix/catalog-cover-and-detail-first-open",
-  GITHUB_BASE_REF: "main",
-  GITHUB_EVENT_NAME: "pull_request",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_EVENT_NAME: "workflow_dispatch",
+  GITHUB_SHA: "a".repeat(40),
+  COVE_REVIEWED_MAIN_SHA: "a".repeat(40),
+  COVE_CONFIRM_FRONTEND_UPLOAD: "true",
   COVE_CF_FULL_APP_DEPLOY_TOKEN: "fixture-deployment-token-12345",
 };
 test("passes only the scoped deployment credential to Wrangler", () => {
@@ -26,8 +27,9 @@ test("rejects every unexpected deployment context", () => {
   for (const key of [
     "GITHUB_REPOSITORY",
     "GITHUB_REF",
-    "GITHUB_HEAD_REF",
-    "GITHUB_BASE_REF",
+    "GITHUB_SHA",
+    "COVE_REVIEWED_MAIN_SHA",
+    "COVE_CONFIRM_FRONTEND_UPLOAD",
     "GITHUB_EVENT_NAME",
   ]) {
     assert.throws(() => candidateDeploymentEnvironment({ ...fixture, [key]: "unexpected" }));
@@ -44,5 +46,15 @@ test("distinguishes malformed values from missing secrets", () => {
   assert.throws(
     () => candidateDeploymentEnvironment({ ...fixture, COVE_CF_FULL_APP_DEPLOY_TOKEN: "short" }),
     /contains an invalid token value/,
+  );
+});
+
+test("no PR context can use the retired one-off frontend deployment", () => {
+  assert.throws(() =>
+    candidateDeploymentEnvironment({
+      ...fixture,
+      GITHUB_REF: "refs/pull/986/merge",
+      GITHUB_EVENT_NAME: "pull_request",
+    }),
   );
 });
