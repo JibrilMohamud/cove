@@ -204,7 +204,7 @@ test("immutable version evidence uses expiring exact-Worker maintenance, not met
   );
   assert.match(
     postflight,
-    /COVE_CF_PROD_MAINTENANCE_TOKEN: \$\{\{ secrets\.COVE_CF_PROD_MAINTENANCE_TOKEN \}\}/,
+    /COVE_CF_PROD_MAINTENANCE_TOKEN: \$\{\{ secrets\.COVE_CF_CANONICAL_PHASE_STAGE_MAINTENANCE_TOKEN \}\}/,
   );
   assert.match(
     postflight,
