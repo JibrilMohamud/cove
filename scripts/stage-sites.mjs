@@ -1,5 +1,6 @@
 import { build } from "esbuild";
-import { cp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { legacySitesHosting } from "./legacy-sites-metadata.mjs";
 
 if (process.env.COVE_CLOUDFLARE_SSR_PILOT === "1") await import("./build-native-ssr-ingress.mjs");
 
@@ -31,7 +32,7 @@ if (process.env.VERCEL) {
   });
   await cp(".output/public", "dist/client", { recursive: true });
   await mkdir("dist/.openai", { recursive: true });
-  await cp("config/integrations/openai-sites-hosting.json", "dist/.openai/hosting.json");
+  await writeFile("dist/.openai/hosting.json", JSON.stringify(legacySitesHosting, null, 2) + "\n");
   await cp("drizzle", "dist/.openai/drizzle", { recursive: true });
   console.log("Cove Worker, assets, and D1 migrations staged.");
 }

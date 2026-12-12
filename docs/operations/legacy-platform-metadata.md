@@ -1,16 +1,19 @@
-# Legacy platform metadata after root-folder cleanup
+# Legacy platform metadata after source-folder cleanup
 
-Cove intentionally no longer tracks the source root folders `.lovable/` or `.openai/`.
+Cove no longer tracks the source directories `.lovable/`, `.openai/` or
+`config/integrations/`.
 
-| Former tracked path | Preserved source metadata |
-| --- | --- |
-| `.lovable/project.json` | `config/integrations/lovable-project.json` |
-| `.openai/hosting.json` | `config/integrations/openai-sites-hosting.json` |
+The existing Sites packaging identity is preserved in
+`scripts/legacy-sites-metadata.mjs` (project ID unchanged; D1 binding `DB`,
+R2 binding `BUCKET`). The build writes it directly into the generated
+`dist/.openai/hosting.json` and stages `dist/.openai/drizzle/`. The generated
+directory is ignored by Git and does not restore any deleted source folder.
 
-These files preserve the original contents, without changing the existing Sites project ID or its `DB` (D1) and `BUCKET` (R2) binding names.
+The former Lovable template was `tanstack_start_ts_current` with revision
+`tanstack_start_ts_current-219b062142fe` (schema version 1). It is retained
+here as historical documentation, not as an active integration config.
+An external Lovable editor may require separate project reassociation.
+Existing runtime/editor dependencies and `AGENTS.md` remain unchanged.
 
-**Build compatibility:** `npm run build` invokes `scripts/stage-sites.mjs`, which reads the relocated Sites config and still writes `dist/.openai/hosting.json` and `dist/.openai/drizzle/`. This **generated** directory is part of the legacy Sites deployment artifact and is ignored by Git. It is not a tracked source folder. The build now works without either deleted source folder.
-
-**Lovable caveat:** the original Lovable template/revision metadata is preserved, but an external Lovable editor integration may expect `.lovable/project.json` at its previous path. Relocating that file alone does not guarantee editor synchronization or project linking. `AGENTS.md`, `@lovable.dev/vite-tanstack-config` and editor-only telemetry are left intact because they are unrelated runtime/integration dependencies. Recheck/reassociate an actively used Lovable project with the provider if necessary.
-
-This cleanup does not create a new hosting project, alter Cloudflare or Vercel deployments, edit DNS, change API credentials or enable payments. Do not assume that the existence of legacy Sites metadata is production readiness.
+This source cleanup does not deploy an application, alter production
+Cloudflare or Vercel routing, change credentials, or enable payments.

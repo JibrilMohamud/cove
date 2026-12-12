@@ -11,7 +11,7 @@ const parserRequire = createRequire(require.resolve("@typescript-eslint/typescri
 const { minimatch } = parserRequire("minimatch");
 
 test("the reviewed minimatch upgrade is scoped to the TypeScript parser", () => {
-  assert.equal(parserRequire("minimatch/package.json").version, "11.0.9");
+  assert.equal(parserRequire("minimatch/package.json").version, "11.0.12");
   assert.equal(require("minimatch/package.json").version, "3.1.5");
   for (const [file, pattern, expected] of [
     [".config.js", "*.js", true],

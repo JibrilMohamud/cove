@@ -124,7 +124,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "drizzle-orm": "0.45.4",
     "embla-carousel-react": "^8.6.0",
     "epubjs": "0.3.93",
@@ -174,7 +174,7 @@
     "@xmldom/xmldom": "0.8.15",
     "zod": "^4.6.7",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.12"
     },
     "@esbuild-kit/core-utils": {
       "esbuild": "0.25.12"
