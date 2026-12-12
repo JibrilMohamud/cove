@@ -25,12 +25,12 @@ export function quarantineLegacyAudioRoute(request: Request) {
   const url = new URL(request.url), path = url.pathname, method = request.method;
   if (path === "/api/fore/audiobooks")
     return method === "GET" && [...url.searchParams.keys()].every((k) => ["bookId","search","narration","page","sort"].includes(k));
-  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}\\/alignment\\/[A-Za-z0-9_-]{1,100}$/.test(path))
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}\/alignment\/[A-Za-z0-9_-]{1,100}$/.test(path))
     return ["GET","HEAD"].includes(method) && [...url.searchParams.keys()].every((k) => k === "sha") && (!url.search || /^[a-f0-9]{64}$/.test(url.searchParams.get("sha") || ""));
   if (url.search) return false;
-  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}$/.test(path)) return method === "GET";
-  if (/^\\/api\\/fore\\/audio\\/pg-[1-9][0-9]{0,8}\\/(?:tracks\\/[A-Za-z0-9_-]{1,100}|text)$/.test(path)) return ["GET","HEAD"].includes(method);
-  return ["GET","PUT"].includes(method) && /^\\/api\\/fore\\/(?:audio\\/pg-[1-9][0-9]{0,8}\\/playback|biosync\\/[1-9][0-9]{0,8})$/.test(path);
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}$/.test(path)) return method === "GET";
+  if (/^\/api\/fore\/audio\/pg-[1-9][0-9]{0,8}\/(?:tracks\/[A-Za-z0-9_-]{1,100}|text)$/.test(path)) return ["GET","HEAD"].includes(method);
+  return ["GET","PUT"].includes(method) && /^\/api\/fore\/(?:audio\/pg-[1-9][0-9]{0,8}\/playback|biosync\/[1-9][0-9]{0,8})$/.test(path);
 }
 export function bindProductionQuarantineBusinessDb<T extends object>(db: T, env: QuarantineEnv): T {
   if (
