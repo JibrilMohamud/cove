@@ -1,0 +1,56 @@
+name: cove-workflow-health
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cove-workflow-health.yml"
+      - "scripts/operations/*workflow_health.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cove-workflow-health.yml"
+      - "scripts/operations/*workflow_health.py"
+  schedule:
+    - cron: "43 12 * * *"
+  workflow_dispatch:
+    inputs:
+      certify:
+        description: "Fail if any observed applicable lane remains unverified"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: cove-workflow-health-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install PyYAML==6.0.3
+      - run: python scripts/operations/test_workflow_health.py
+      - name: Inspect actual Actions outcomes, including skipped and manual lanes
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CERTIFY: ${{ inputs.certify || false }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$CERTIFY" == "true" ]]; then args+=(--certify); fi
+          python scripts/operations/workflow_health.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: workflow-health
+          path: artifacts/workflow-health.json
+          if-no-files-found: error
+          retention-days: 30
