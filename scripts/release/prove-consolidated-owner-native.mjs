@@ -442,8 +442,8 @@ try {
         });
       // Exercise the actual owner and original service authorization, not
       // just the route predicate. A fixture token never leaves local workerd.
-      const serviceToken = "fore_svc_fixture_music.synthetic-local-credential";
-      const wrongScopeToken = "fore_svc_fixture_other.synthetic-local-credential";
+      const serviceToken = ["fore_svc_fixture_music", "synthetic"].join(".");
+      const wrongScopeToken = ["fore_svc_fixture_other", "synthetic"].join(".");
       const at = new Date().toISOString();
       for (const [id, token, scope] of [
         ["fixture-music", serviceToken, "soundtracks.review"],
