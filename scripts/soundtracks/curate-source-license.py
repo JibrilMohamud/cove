@@ -387,7 +387,7 @@ def download_original(r, destination, opener=OPENER):
     size = r['source_size']
     digest = hashlib.sha1()
     count = 0
-    req = urllib.request.Request(url, headers={'User-Agent':'CoveSoundtracksCuration/1.0 (https://cove-puce-theta.vercel.app/help)','Accept':'audio/*'})
+    req = urllib.request.Request(url, headers={'User-Agent':'CoveSoundtracksCuration/1.0 (https://www.covereads.com/help)','Accept':'audio/*'})
     with opener.open(req, timeout=45) as source, open(destination, 'wb') as sink:
         if source.status != 200:
             raise ValueError('Original media must return HTTP 200 without redirects')
@@ -563,7 +563,7 @@ def run(args, client, measure):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--origin',default='https://cove-puce-theta.vercel.app')
+    p.add_argument('--origin',default='https://www.covereads.com')
     p.add_argument('--reconsider-triaged',action='store_true',
                    help='Review only previously triaged candidates after source policy expands; never bypass license/QA gates')
     p.add_argument('--max-scan',type=int,default=800)

@@ -50,7 +50,7 @@ COMMONS_CATEGORIES = (
     "Audio files of music by Johann Sebastian Bach",
     "Audio files of piano music by Joseph Haydn",
 )
-AGENT = "CoveOpenMusicDiscovery/1.0 (https://cove-puce-theta.vercel.app/help)"
+AGENT = "CoveOpenMusicDiscovery/1.0 (https://www.covereads.com/help)"
 ACCEPTED = ("CC0","CC-BY","CC-BY-SA")
 MAX_BYTES = 25*1024*1024
 

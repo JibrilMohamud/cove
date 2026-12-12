@@ -16,5 +16,5 @@ jobs:
           node-version: 22
       - name: Check production public verifier matches bundled trust anchor
         env:
-          COVE_PUBLIC_URL: https://cove-puce-theta.vercel.app
+          COVE_PUBLIC_URL: https://www.covereads.com
         run: node scripts/check-production-epub-verifier.mjs
