@@ -8,7 +8,7 @@ const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
 const browser = readFileSync("scripts/performance/fullsite-browser.mjs", "utf8");
 
 test("disabled main auto-deployment must not wait for a nonexistent production SHA", () => {
-  assert.equal(vercel.git.deploymentEnabled.main, false);
+  assert.equal(vercel.git.deploymentEnabled, false);
   assert.equal(shouldRunProductionProbe("push", vercel), false);
   assert.equal(shouldRunProductionProbe("workflow_dispatch", vercel), true);
   assert.equal(shouldRunProductionProbe("push", { git: { deploymentEnabled: {} } }), true);
@@ -21,18 +21,28 @@ test("fullsite push still executes offline acceptance assertions but skips live 
   assert.match(workflow, /steps\.mode\.outputs\.should_probe/);
   assert.match(workflow, /node scripts\/production-storefront-run-mode\.mjs/);
   assert.match(workflow, /needs\.preflight\.outputs\.should_probe == 'true'/);
-  assert.match(workflow, /github\.event_name != 'pull_request'/);
+  assert.match(workflow, /if: github\.event_name == 'workflow_dispatch'/);
 });
 
-test("approved live run retains exact-SHA Vercel, Worker, and rights-backed catalog guards", () => {
+test("manual live measurement targets Cloudflare and retains rights-backed catalog guards", () => {
   const probe = workflow.split("  public-browser-baseline:\n")[1];
   assert.ok(probe, "Required real browser job missing");
-  assert.match(probe, /node scripts\/wait-vercel-production\.mjs/);
-  assert.match(probe, /node scripts\/wait-persistence-backend-production\.mjs/);
+  assert.match(probe, /COVE_PUBLIC_URL: https:\/\/www\.covereads\.com/);
+  assert.doesNotMatch(probe, /wait-vercel-production|vercel\.app/);
+  for (const file of [
+    "scripts/performance/fullsite-browser.mjs",
+    "scripts/performance/route-inventory.mjs",
+    "scripts/wait-live-storefront-catalog.mjs",
+  ]) {
+    const source = readFileSync(file, "utf8");
+    assert.match(source, /https:\/\/www\.covereads\.com/);
+    assert.doesNotMatch(source, /cove-puce-theta\.vercel\.app/);
+  }
   assert.match(probe, /node scripts\/wait-live-storefront-catalog\.mjs/);
   assert.match(probe, /node scripts\/performance\/route-inventory\.mjs/);
   assert.match(probe, /node scripts\/performance\/fullsite-browser\.mjs/);
-  assert.match(probe, /if: github\.event_name == 'push'/);
+  assert.match(probe, /if: github\.event_name == 'workflow_dispatch'/);
+  assert.doesNotMatch(probe, /if: github\.event_name == 'push'/);
   assert.match(
     browser,
     /if \(results\.some\(\(r\) => r\.failure \|\| r\.pageErrors\.length\)\) process\.exitCode = 1/,

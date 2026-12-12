@@ -3,9 +3,7 @@ import path from "node:path";
 import { chromium, devices } from "@playwright/test";
 import { productionOrigin, percentile } from "../check-production-storefront-performance.mjs";
 
-const origin = productionOrigin(
-  process.env.COVE_PUBLIC_URL || "https://cove-puce-theta.vercel.app",
-);
+const origin = productionOrigin(process.env.COVE_PUBLIC_URL || "https://www.covereads.com");
 const output = "artifacts/fullsite-performance";
 await fs.mkdir(output, { recursive: true });
 const browser = await chromium.launch();

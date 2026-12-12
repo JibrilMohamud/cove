@@ -95,7 +95,7 @@ export async function waitForLiveCatalog({
 }
 
 async function main() {
-  const origin = process.env.COVE_PUBLIC_URL || "https://cove-puce-theta.vercel.app";
+  const origin = process.env.COVE_PUBLIC_URL || "https://www.covereads.com";
   const requiredStreak = Number(process.env.COVE_CATALOG_CONSECUTIVE_SUCCESSES || "1");
   const attempts = Number(process.env.COVE_CATALOG_READINESS_ATTEMPTS || "5");
   const result = await waitForLiveCatalog({
