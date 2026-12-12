@@ -1,6 +1,14 @@
 name: production-offline-verifier
 on:
   workflow_dispatch:
+  # A change to the verifier or this workflow warrants an immediate live read
+  # on trusted main, independent of the next scheduled verification.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/production-offline-verifier.yml"
+      - "scripts/check-production-epub-verifier.mjs"
+      - "src/features/fore/offline-epub-pin.ts"
   schedule:
     - cron: "19 9 * * *"
 permissions:
