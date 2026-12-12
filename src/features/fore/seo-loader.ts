@@ -121,7 +121,7 @@ export const loadSiteSeo = createServerFn({ method: "GET" }).handler(
 );
 
 export const loadBookSeo = createServerFn({ method: "GET" })
-  .inputValidator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
+  .validator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
@@ -281,7 +281,7 @@ export const loadBookSeo = createServerFn({ method: "GET" })
   });
 
 export const loadAuthorSeo = createServerFn({ method: "GET" })
-  .inputValidator((value) => z.object({ ref: z.string().min(1).max(200) }).parse(value))
+  .validator((value) => z.object({ ref: z.string().min(1).max(200) }).parse(value))
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
@@ -334,7 +334,7 @@ export const loadAuthorSeo = createServerFn({ method: "GET" })
   });
 
 export const loadCategorySeo = createServerFn({ method: "GET" })
-  .inputValidator((value) => z.object({ path: z.string().min(1).max(500) }).parse(value))
+  .validator((value) => z.object({ path: z.string().min(1).max(500) }).parse(value))
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
@@ -394,7 +394,7 @@ export const loadCategorySeo = createServerFn({ method: "GET" })
   });
 
 export const loadWorkSeo = createServerFn({ method: "GET" })
-  .inputValidator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
+  .validator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const origin = seoOrigin(),
       result: any = await publicFetch(`/api/fore/works/${encodeURIComponent(data.id)}`);
@@ -469,7 +469,7 @@ export const loadWorkSeo = createServerFn({ method: "GET" })
   });
 
 export const loadEditionSeo = createServerFn({ method: "GET" })
-  .inputValidator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
+  .validator((value) => z.object({ id: z.string().min(1).max(200) }).parse(value))
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const origin = seoOrigin(),
       r: any = await publicFetch(`/api/fore/editions/${encodeURIComponent(data.id)}/resolve`);
