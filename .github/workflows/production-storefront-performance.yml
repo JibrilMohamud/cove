@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "scripts/check-production-storefront-performance*.mjs"
-      - "scripts/wait-vercel-production*.mjs"
       - "scripts/wait-persistence-backend-production*.mjs"
       - "scripts/production-storefront-run-mode*.mjs"
       - ".github/workflows/production-storefront-performance.yml"
@@ -23,7 +22,6 @@ on:
     branches: [main]
     paths:
       - "scripts/check-production-storefront-performance*.mjs"
-      - "scripts/wait-vercel-production*.mjs"
       - "scripts/wait-persistence-backend-production*.mjs"
       - "scripts/production-storefront-run-mode*.mjs"
       - ".github/workflows/production-storefront-performance.yml"
@@ -65,7 +63,7 @@ jobs:
         with:
           node-version: 22
       - name: Validate probe calculations, SSR assertions, and push eligibility
-        run: node --test scripts/check-production-storefront-performance.test.mjs scripts/wait-vercel-production.test.mjs scripts/wait-persistence-backend-production.test.mjs scripts/production-storefront-run-mode.test.mjs
+        run: node --test scripts/check-production-storefront-performance.test.mjs scripts/wait-persistence-backend-production.test.mjs scripts/production-storefront-run-mode.test.mjs
       - id: mode
         name: Skip public probe when main intentionally has no automatic deployment
         run: node scripts/production-storefront-run-mode.mjs
@@ -81,11 +79,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Wait for pushed commit to reach Vercel production
-        if: github.event_name == 'push'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/wait-vercel-production.mjs
       - name: Require matching production persistence Worker deployment
         if: github.event_name == 'push'
         env:
@@ -94,7 +87,7 @@ jobs:
       - name: Measure public production homepage
         if: github.event_name != 'pull_request'
         env:
-          COVE_PUBLIC_URL: https://cove-puce-theta.vercel.app
+          COVE_PUBLIC_URL: https://www.covereads.com
         run: node scripts/check-production-storefront-performance.mjs
       - name: Preserve aggregate measurements
         if: github.event_name != 'pull_request' && always()
