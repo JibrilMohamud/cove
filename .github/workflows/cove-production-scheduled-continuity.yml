@@ -9,6 +9,13 @@ on:
       - "scripts/audio_pipeline/test_biosync_owner_cutover.py"
       - "scripts/audio_pipeline/biosync_production_owner_transport.py"
       - "scripts/release/check-production-cron-continuity.mjs"
+      - "scripts/release/check-scheduled-production-origin.mjs"
+      - "scripts/check-production-epub-verifier.mjs"
+      - "scripts/soundtracks/**"
+      - ".github/workflows/production-offline-verifier.yml"
+      - ".github/workflows/production-storefront-performance.yml"
+      - ".github/workflows/bootstrap-soundtrack-source-release.yml"
+      - ".github/workflows/reconsider-triaged-soundtracks.yml"
       - ".github/workflows/cove-production-scheduled-continuity.yml"
   push:
     branches: [main]
@@ -20,6 +27,13 @@ on:
       - "scripts/audio_pipeline/test_biosync_owner_cutover.py"
       - "scripts/audio_pipeline/biosync_production_owner_transport.py"
       - "scripts/release/check-production-cron-continuity.mjs"
+      - "scripts/release/check-scheduled-production-origin.mjs"
+      - "scripts/check-production-epub-verifier.mjs"
+      - "scripts/soundtracks/**"
+      - ".github/workflows/production-offline-verifier.yml"
+      - ".github/workflows/production-storefront-performance.yml"
+      - ".github/workflows/bootstrap-soundtrack-source-release.yml"
+      - ".github/workflows/reconsider-triaged-soundtracks.yml"
       - ".github/workflows/cove-production-scheduled-continuity.yml"
   workflow_dispatch:
 
@@ -43,3 +57,6 @@ jobs:
       - run: python3 -m unittest scripts.audio_pipeline.test_biosync_owner_cutover scripts.audio_pipeline.test_biosync_production_owner_transport
       - name: Reject skipped scheduled publication and missing business crons
         run: node scripts/release/check-production-cron-continuity.mjs --self-test
+
+      - name: Reject retired hosting dependencies in scheduled production clients
+        run: node scripts/release/check-scheduled-production-origin.mjs

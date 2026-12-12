@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-ORIGIN='https://cove-puce-theta.vercel.app'
+ORIGIN='https://www.covereads.com'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 OPENER=urllib.request.build_opener(NoRedirect)

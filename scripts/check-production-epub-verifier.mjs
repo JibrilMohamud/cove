@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 // It never requests or displays the sensitive private signing secret.
 const url = new URL(
   "/api/fore/offline-epub/verification-key",
-  process.env.COVE_PUBLIC_URL || "https://cove-puce-theta.vercel.app",
+  process.env.COVE_PUBLIC_URL || "https://www.covereads.com",
 );
 assert.equal(url.protocol, "https:", "Production verification requires HTTPS");
 
