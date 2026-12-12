@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const origin = "https://www.covereads.com";
-const oldHost = "cove-puce-theta" + ".vercel.app";
+const retiredHost = (url) => url.hostname === "vercel.app" || url.hostname.endsWith(".vercel.app");
 
 function sourceUrls(source) {
   const urls = [];
@@ -40,6 +40,7 @@ const clients = [
   ".github/workflows/production-offline-verifier.yml",
   ".github/workflows/production-storefront-performance.yml",
   "scripts/check-production-epub-verifier.mjs",
+  "scripts/staging/check-cove-sounds-public.mjs",
   "scripts/soundtracks/curate-source-license.py",
   "scripts/soundtracks/drain-verified-imports.py",
   "scripts/soundtracks/run-profiles.py",
@@ -51,7 +52,7 @@ for (const path of clients) {
   const content = readFileSync(path, "utf8");
   assert.ok(hasCanonicalOrigin(content), path + ": missing canonical production origin");
   assert.ok(
-    !sourceUrls(content).some((url) => url.hostname === oldHost),
+    !sourceUrls(content).some(retiredHost),
     path + ": retired production origin",
   );
 }
