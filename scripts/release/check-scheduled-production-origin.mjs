@@ -3,6 +3,39 @@ import { readFileSync } from "node:fs";
 
 const origin = "https://www.covereads.com";
 const oldHost = "cove-puce-theta" + ".vercel.app";
+
+function sourceUrls(source) {
+  const urls = [];
+  for (const [candidate] of source.matchAll(/\bhttps?:\/\/[^\s"'<>]+/g)) {
+    try {
+      urls.push(new URL(candidate));
+    } catch {
+      // Source may contain a placeholder or a partial URL template.
+    }
+  }
+  return urls;
+}
+
+function hasCanonicalOrigin(source) {
+  return sourceUrls(source).some(
+    (url) => url.origin === origin && url.username === "" && url.password === "",
+  );
+}
+
+// Reject lookalikes, credentials and embedded URL strings rather than testing substrings.
+assert.ok(hasCanonicalOrigin(`COVE_PUBLIC_URL: ${origin}`));
+assert.ok(hasCanonicalOrigin(`ORIGIN = "${origin}/help"`));
+for (const deceptive of [
+  `${origin}.example`,
+  `${origin}@example.com`,
+  `https://user@www.covereads.com`,
+  `https://example.com/?next=${origin}`,
+  `https://example.com/${origin}`,
+  `http://www.covereads.com`,
+  `${origin}:8443`,
+]) {
+  assert.ok(!hasCanonicalOrigin(deceptive), "Noncanonical URL must not pass the guard");
+}
 const clients = [
   ".github/workflows/production-offline-verifier.yml",
   ".github/workflows/production-storefront-performance.yml",
@@ -16,8 +49,11 @@ const clients = [
 ];
 for (const path of clients) {
   const content = readFileSync(path, "utf8");
-  assert.ok(content.includes(origin), path + ": missing canonical production origin");
-  assert.ok(!content.includes(oldHost), path + ": retired production origin");
+  assert.ok(hasCanonicalOrigin(content), path + ": missing canonical production origin");
+  assert.ok(
+    !sourceUrls(content).some((url) => url.hostname === oldHost),
+    path + ": retired production origin",
+  );
 }
 for (const path of [
   ".github/workflows/bootstrap-soundtrack-source-release.yml",
@@ -25,10 +61,19 @@ for (const path of [
 ]) {
   const workflow = readFileSync(path, "utf8");
   assert.match(workflow, /^  schedule:/m, path + ": scheduled publication removed");
-  assert.match(workflow, /secrets\.COVE_SOUNDTRACK_REVIEW_TOKEN/, path + ": scoped credential removed");
+  assert.match(
+    workflow,
+    /secrets\.COVE_SOUNDTRACK_REVIEW_TOKEN/,
+    path + ": scoped credential removed",
+  );
   assert.match(workflow, /--apply --approve-source-license/, path + ": real curation removed");
   assert.match(workflow, /drain-verified-imports\.py/, path + ": verified import removed");
   assert.ok(!workflow.includes("wait-vercel-production.mjs"), path + ": obsolete deployment wait");
-  assert.ok(!workflow.includes("workflows: [deploy-persistence-backend]"), path + ": retired deployment trigger");
+  assert.ok(
+    !workflow.includes("workflows: [deploy-persistence-backend]"),
+    path + ": retired deployment trigger",
+  );
 }
-console.log("PASS: scheduled production clients use the canonical Cloudflare origin; publication and scoped credentials retained.");
+console.log(
+  "PASS: scheduled production clients use the canonical Cloudflare origin; publication and scoped credentials retained.",
+);
