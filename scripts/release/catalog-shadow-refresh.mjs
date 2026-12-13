@@ -221,8 +221,12 @@ export async function refreshCatalogShadow(
           },
         ],
       });
-      if (result.some((x) => x.meta?.changes !== 1)) throw Error("catalog_shadow_candidate_race");
+      // D1 may include trigger side effects in the INSERT change count.
+      if (!(result[0].meta?.changes >= 1) || result[1].meta?.changes !== 1)
+        throw Error("catalog_shadow_candidate_race");
       row = await status();
+      if (row.candidate_generation !== generation || !same(row, "candidate", before.value))
+        throw Error("catalog_shadow_candidate_race");
     }
     const generation = row.candidate_generation;
     const progress = await read(
