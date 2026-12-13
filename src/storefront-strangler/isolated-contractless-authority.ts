@@ -86,16 +86,16 @@ export async function authorizeDetachedContractlessPrefix(
     .bind(territory, JSON.stringify(ids), currency, currency, territory)
     .all<PrimaryStorefrontAuthorityRow>();
   if (diagnostics) {
-    const meta = result.meta as
-      | {
-          duration?: number;
-          timings?: { sql_duration_ms?: number };
-          rows_read?: number;
-          total_attempts?: number;
-          served_by_primary?: boolean;
-          served_by_region?: string;
-        }
-      | undefined;
+    const { meta } = result as {
+      meta?: {
+        duration?: number;
+        timings?: { sql_duration_ms?: number };
+        rows_read?: number;
+        total_attempts?: number;
+        served_by_primary?: boolean;
+        served_by_region?: string;
+      };
+    };
     for (const [key, value] of Object.entries({
       sqlDurationMs: meta?.timings?.sql_duration_ms ?? meta?.duration,
       rowsRead: meta?.rows_read,
