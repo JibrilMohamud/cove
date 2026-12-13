@@ -18,7 +18,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cove-exclusive-real-primary-cold-acceptance
+  group: ${{ github.event_name == 'pull_request' && format('cove-snapshot-pr-{0}', github.event.pull_request.number) || 'cove-exclusive-real-primary-cold-acceptance' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   source-contract:
