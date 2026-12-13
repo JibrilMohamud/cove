@@ -98,11 +98,24 @@ try {
     formats: { "image/jpeg": "https://example.com/edition.jpg" },
   };
   assert.equal(stranglerCover(coverFixture), "/covers/thumbs/1342.webp");
-  assert.equal(stranglerCover({ ...coverFixture, editionId: "ed_other_1342" }), coverFixture.formats["image/jpeg"]);
-  assert.equal(stranglerCover({ ...coverFixture, uploaded: true }), coverFixture.formats["image/jpeg"]);
-  assert.equal(stranglerCover({
-    ...coverFixture, formats: { ...coverFixture.formats, "image/webp": "https://covers.covereads.com/epub/1342.webp" },
-  }), "https://covers.covereads.com/epub/1342.webp");
+  assert.equal(
+    stranglerCover({ ...coverFixture, editionId: "ed_other_1342" }),
+    coverFixture.formats["image/jpeg"],
+  );
+  assert.equal(
+    stranglerCover({ ...coverFixture, uploaded: true }),
+    coverFixture.formats["image/jpeg"],
+  );
+  assert.equal(
+    stranglerCover({
+      ...coverFixture,
+      formats: {
+        ...coverFixture.formats,
+        "image/webp": "https://covers.covereads.com/epub/1342.webp",
+      },
+    }),
+    "https://covers.covereads.com/epub/1342.webp",
+  );
   const { signFastCountryClaim } = await import(path.join(root, "fast-country.js"));
   const { produceHomepagePresentation } = await import(path.join(root, "homepage-presentation.js"));
   let delegated = 0;
@@ -446,11 +459,34 @@ try {
   assert.match(phase.headers.get("server-timing"), /cove_backend_lean;dur=0/);
   assert.match(phase.headers.get("server-timing"), /cove_ssr_local_rights;dur=0/);
   assert.match(await phase.text(), /class="book-card"/);
-  assert.equal(await maybeCanonicalPhaseFirstPaint(new Request("https://www.covereads.com"), phaseEnv, performance.now()), null);
-  assert.equal((await maybeCanonicalPhaseFirstPaint(phaseRequest, { ...phaseEnv, DB: env.DB }, performance.now())).status, 503);
-  assert.equal(await maybeCanonicalPhaseFirstPaint(new Request(phaseOrigin, {
-    headers: { ...Object.fromEntries(phaseRequest.headers), cookie: "fore-auth=session" },
-  }), phaseEnv, performance.now()), null);
+  assert.equal(
+    await maybeCanonicalPhaseFirstPaint(
+      new Request("https://www.covereads.com"),
+      phaseEnv,
+      performance.now(),
+    ),
+    null,
+  );
+  assert.equal(
+    (
+      await maybeCanonicalPhaseFirstPaint(
+        phaseRequest,
+        { ...phaseEnv, DB: env.DB },
+        performance.now(),
+      )
+    ).status,
+    503,
+  );
+  assert.equal(
+    await maybeCanonicalPhaseFirstPaint(
+      new Request(phaseOrigin, {
+        headers: { ...Object.fromEntries(phaseRequest.headers), cookie: "fore-auth=session" },
+      }),
+      phaseEnv,
+      performance.now(),
+    ),
+    null,
+  );
   const first = firstBootstrap.catalog.results[0];
   await env.DB.prepare("UPDATE products SET storefront_status='inactive' WHERE id=?")
     .bind(first.productId)

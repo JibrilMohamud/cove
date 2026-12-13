@@ -138,7 +138,12 @@ async function openUser(email, password) {
     });
     report.browserIngressPreparations.push(preparation);
     console.log("QA_BROWSER_INGRESS_READY", JSON.stringify(preparation));
-    await assertCommerceAuthProviderReady({ page, origin: origin.href, headers: qaIngressHeaders(), instance: q.COVE_QA_INGRESS_INSTANCE });
+    await assertCommerceAuthProviderReady({
+      page,
+      origin: origin.href,
+      headers: qaIngressHeaders(),
+      instance: q.COVE_QA_INGRESS_INSTANCE,
+    });
   } else {
     const navigated = await page.goto(origin.href, { waitUntil: "domcontentloaded" });
     assert.equal(navigated.status(), 200, "QA preview must be browser-accessible");
@@ -156,11 +161,7 @@ async function openUser(email, password) {
     login.finalPath === "/api/fore/auth/login" ? "expected-route" : "unexpected-route",
     login.redirected === true ? "redirected" : "direct",
   );
-  assert.equal(
-    login.status,
-    200,
-    commerceLoginFailure(login.status),
-  );
+  assert.equal(login.status, 200, commerceLoginFailure(login.status));
   assert.equal(login.data.signedIn, true);
   assert.notEqual(login.data.mfaRequired, true, "MFA QA login requires a genuine second factor");
   return page;

@@ -175,7 +175,8 @@ export default {
         new URL(request.url).origin ===
           "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev"
       ) {
-        const { maybeCanonicalPhaseFirstPaint } = await import("./lib/canonical-phase-first-paint.server");
+        const { maybeCanonicalPhaseFirstPaint } =
+          await import("./lib/canonical-phase-first-paint.server");
         const phase = await maybeCanonicalPhaseFirstPaint(
           request,
           runtimeEnv as Parameters<typeof maybeCanonicalPhaseFirstPaint>[1],

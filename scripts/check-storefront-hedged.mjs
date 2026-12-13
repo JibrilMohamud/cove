@@ -92,7 +92,11 @@ try {
     { verifiedLocalCountry: "CA", allowAlternate: false, hedgeAfterMs: 1, timeoutMs: 500 },
   );
   assert.ok(localOnly);
-  assert.equal(localDuplicateCalls, 0, "Local authority must not duplicate an in-flight primary read");
+  assert.equal(
+    localDuplicateCalls,
+    0,
+    "Local authority must not duplicate an in-flight primary read",
+  );
   assert.equal(
     await hedgedStorefrontBootstrap(
       new Request("https://cove.test/api/fore/storefront/bootstrap"),

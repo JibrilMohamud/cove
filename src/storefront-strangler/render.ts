@@ -44,15 +44,15 @@ export function stranglerCover(book: CatalogBook) {
   const ownerPath = book.publicProductId
     ? "/api/fore/books/" + encodeURIComponent(book.publicProductId) + "/cover"
     : "";
-  const ownerCover = canonical && ownerPath
-    ? supplied.find((url) => url === ownerPath)
-    : undefined;
+  const ownerCover = canonical && ownerPath ? supplied.find((url) => url === ownerPath) : undefined;
   const original =
-    [extracted, bundled, ownerCover, legacy ? `/covers/${ref}.jpg` : "", ...supplied]
-      .find((url) => !!url && (/^\/(?!\/)/.test(url) || /^https:\/\//i.test(url))) || "";
-  const raw = (canonical || legacy) && /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
-    ? original.replace(/\/([0-9]+)\.(jpg|png)$/, "/thumbs/$1.webp")
-    : original;
+    [extracted, bundled, ownerCover, legacy ? `/covers/${ref}.jpg` : "", ...supplied].find(
+      (url) => !!url && (/^\/(?!\/)/.test(url) || /^https:\/\//i.test(url)),
+    ) || "";
+  const raw =
+    (canonical || legacy) && /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
+      ? original.replace(/\/([0-9]+)\.(jpg|png)$/, "/thumbs/$1.webp")
+      : original;
   // Metadata never becomes executable markup, even on an isolated experiment.
   if (/^\/(?!\/)/.test(raw) || /^https:\/\//i.test(raw)) return raw;
   return "";
