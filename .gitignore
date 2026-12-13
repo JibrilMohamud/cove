@@ -54,3 +54,4 @@ artifacts/browser-qa/
 /wrangler.owned-*.run.json
 /.owned-*-secrets.json
 /.owned-rollback.json
+public/covers/thumbs/

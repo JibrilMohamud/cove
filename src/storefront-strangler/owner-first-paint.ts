@@ -125,8 +125,9 @@ export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetr
     descriptions.set(statement, { sql, values });
     return statement;
   };
-  const base = { prepare: (sql: string) => prepared(sql) };
-  const grouped = withRequestFirstPaintReadBatch(base, async (statements) => {
+  const batch = async (statements: object[]) => {
+    if (!Array.isArray(statements) || statements.length < 1 || statements.length > 16)
+      throw Error("owner_first_paint_batch_bound");
     const session = primary.withSession("first-primary");
     const native = statements.map((statement) => {
       const description = descriptions.get(statement);
@@ -139,12 +140,15 @@ export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetr
     // Validate the complete receipt set before resolving either queued read.
     results.forEach(verify);
     return results;
-  });
+  };
+  const base = { prepare: (sql: string) => prepared(sql), batch };
+  const grouped = withRequestFirstPaintReadBatch(base, batch);
   return Object.freeze({
     prepare: (sql: string) => grouped.prepare(sql),
-    batch: async () => {
-      throw Error("owner_first_paint_batch_denied");
-    },
+    // Cookie-based localization has a second, explicit read batch. Admit only
+    // statements prepared by this request's read-only facade, with the same
+    // primary/zero-change receipts as automatic first-paint batching.
+    batch,
   });
 }
 export async function readOwnerFirstPaint(
