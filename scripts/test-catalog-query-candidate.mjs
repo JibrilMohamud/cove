@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
-import {copyCatalogQueryTick,queryTables,candidatePageSql} from "./catalog-query-candidate.mjs";
+import {copyCatalogQueryTick,queryTables,candidatePageSql} from "./release/catalog-query-candidate.mjs";
 const schema=readFileSync("infra/catalog-query/0001_candidate.sql","utf8");
 function adapter(db){
   function prepare(sql,args=[]){

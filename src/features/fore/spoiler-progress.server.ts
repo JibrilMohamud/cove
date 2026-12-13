@@ -113,18 +113,28 @@ async function alignedAudioProgress(
     if (Number.isFinite(value) && value >= 0 && value <= 1)
       progress.set(userId, Math.max(progress.get(userId) ?? 0, value));
   };
-  const editions = (
-    await db
+  // The canonical EPUB and the legacy audio metadata live in separate databases.
+  const currentEpub = () =>
+    db
       .prepare(
-        `SELECT a.id,a.alignment_json,a.tracks_json
+        `SELECT p.id,p.source_external_id,av.id asset_version_id,av.sha256
       FROM products p JOIN digital_assets da ON da.edition_id=p.edition_id AND da.kind='epub'
       JOIN asset_versions av ON av.id=da.current_version_id
-      JOIN audio_editions a ON a.book_id IN (p.id,p.source_external_id) AND a.epub_sha256=av.sha256
       WHERE p.id=? AND p.source_name='gutenberg'`,
       )
       .bind(ebookProductId)
-      .all<{ id: string; alignment_json: string | null; tracks_json: string }>()
-  ).results;
+      .first<{ id: string; source_external_id: string; asset_version_id: string; sha256: string }>();
+  const epub = await currentEpub();
+  const editions = epub
+    ? (
+        await db
+          .prepare(
+            "SELECT id,alignment_json,tracks_json FROM audio_editions WHERE book_id IN (?,?) AND epub_sha256=?",
+          )
+          .bind(epub.id, epub.source_external_id, epub.sha256)
+          .all<{ id: string; alignment_json: string | null; tracks_json: string }>()
+      ).results
+    : [];
   const metadata = new Map<
     string,
     {
@@ -151,29 +161,55 @@ async function alignedAudioProgress(
       // Word-only, stale or unverified timing cannot imply a text percentage.
     }
   }
-  if (metadata.size) {
-    const legacy = (
-      await db
-        .prepare(
-          `SELECT a.id edition_id,saved.user_id,saved.track_id,saved.seconds,saved.audio_sha256
-        FROM products p JOIN digital_assets da ON da.edition_id=p.edition_id AND da.kind='epub'
-        JOIN asset_versions av ON av.id=da.current_version_id
-        JOIN audio_editions a ON a.book_id IN (p.id,p.source_external_id) AND a.epub_sha256=av.sha256
-        JOIN (SELECT user_id,edition_id,track_id,seconds,NULL epub_sha256,NULL audio_sha256 FROM playback WHERE ${savedFilter}
-          UNION ALL SELECT user_id,edition_id,track_id,seconds,epub_sha256,audio_sha256 FROM biosync_positions WHERE ${savedFilter}) saved
-          ON saved.edition_id=a.id AND (saved.epub_sha256 IS NULL OR saved.epub_sha256=av.sha256)
-        WHERE p.id=? AND p.source_name='gutenberg'`,
-        )
-        .bind(scopeId, scopeId, ebookProductId)
-        .all<{
-          edition_id: string;
-          user_id: string;
-          audio_sha256: string | null;
-          track_id: string;
-          seconds: number;
-        }>()
-    ).results;
+  if (metadata.size && epub) {
+    const activeMembers = async () =>
+      "groupId" in scope
+        ? (
+            await db
+              .prepare("SELECT user_id FROM reading_group_members WHERE group_id=? AND status='active'")
+              .bind(scope.groupId)
+              .all<{ user_id: string }>()
+          ).results.map((row) => row.user_id)
+        : [scope.userId];
+    type Saved = {
+      edition_id: string;
+      user_id: string;
+      audio_sha256: string | null;
+      track_id: string;
+      seconds: number;
+    };
+    const users = await activeMembers();
+    const editionIds = [...metadata.keys()];
+    const legacy: Saved[] = [];
+    for (let u = 0; u < users.length; u += 100) {
+      for (let e = 0; e < editionIds.length; e += 100) {
+        const userJson = JSON.stringify(users.slice(u, u + 100));
+        const editionJson = JSON.stringify(editionIds.slice(e, e + 100));
+        const [playback, biosync] = await Promise.all([
+          db
+            .prepare(
+              "SELECT edition_id,user_id,track_id,seconds,NULL audio_sha256 FROM playback WHERE user_id IN (SELECT value FROM json_each(?)) AND edition_id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(userJson, editionJson)
+            .all<Saved>(),
+          db
+            .prepare(
+              "SELECT edition_id,user_id,track_id,seconds,audio_sha256 FROM biosync_positions WHERE user_id IN (SELECT value FROM json_each(?)) AND edition_id IN (SELECT value FROM json_each(?)) AND epub_sha256=?",
+            )
+            .bind(userJson, editionJson, epub.sha256)
+            .all<Saved>(),
+        ]);
+        legacy.push(...playback.results, ...biosync.results);
+      }
+    }
+    // A publication replacement or membership revocation during the
+    // cross-database read must not unlock previously unavailable spoilers.
+    const [latest, currentMembers] = await Promise.all([currentEpub(), activeMembers()]);
+    const allowed = new Set(currentMembers);
+    if (latest?.asset_version_id !== epub.asset_version_id || latest.sha256 !== epub.sha256)
+      legacy.length = 0;
     for (const row of legacy) {
+      if (!allowed.has(row.user_id)) continue;
       const edition = metadata.get(row.edition_id);
       const track = edition?.tracks.find((t) => t.id === row.track_id);
       if (
