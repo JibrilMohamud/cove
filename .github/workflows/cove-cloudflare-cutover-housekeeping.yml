@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Dispatch exact reviewed main to the existing protected staging workflows
+      - name: Dispatch exact reviewed main to protected staging and frontend candidate workflows
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -64,3 +64,33 @@ jobs:
           }
           dispatch cloudflare-native-ssr-staging.yml confirm_isolated_stage_only
           dispatch cove-protected-canonical-phase-staging.yml confirm_isolated_readonly_only
+          # Upload only: the protected candidate workflow cannot promote traffic.
+          dispatch cloudflare-full-app-candidate.yml confirm_frontend_upload
+  request-current-verification:
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Request fresh current-main production verifier and inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api repos/JibrilMohamud/cove/commits/main --jq .sha)" = "$GITHUB_SHA"
+          for file in production-offline-verifier.yml cove-workflow-health.yml; do
+            endpoint="repos/JibrilMohamud/cove/actions/workflows/$file"
+            test "$(gh api "$endpoint" --jq .state)" = active
+            count="$(gh api "$endpoint/runs?event=workflow_dispatch&branch=main&head_sha=$GITHUB_SHA&per_page=1" --jq .total_count)"
+            if [[ "$count" != 0 ]]; then continue; fi
+            if [[ "$file" == cove-workflow-health.yml ]]; then
+              jq -n '{ref:"main",inputs:{certify:"false"}}' | gh api --method POST "$endpoint/dispatches" --input -
+            else
+              jq -n '{ref:"main"}' | gh api --method POST "$endpoint/dispatches" --input -
+            fi
+          done
+
