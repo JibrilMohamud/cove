@@ -1319,6 +1319,7 @@ export function StorePage({
   // SSR already includes 24 *fresh, canonical rights-checked* book cards.
   // Avoid an immediate, heavyweight full-catalog read during critical paint:
   // the live API still re-authorizes every product detail, checkout and EPUB.
+  const queryClient = useQueryClient();
   const result = useQuery<CatalogResponse>({
     queryKey: [
       "catalog",
