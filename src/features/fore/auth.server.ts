@@ -455,7 +455,11 @@ export async function createAuth(request: Request, env: CoveEnv) {
       )
         throw new ApiError(404, "Not found.");
       const result = configured
-        ? await probeAuthProviderSettings(env.SUPABASE_URL!, env.SUPABASE_PUBLISHABLE_KEY!, transport)
+        ? await probeAuthProviderSettings(
+            env.SUPABASE_URL!,
+            env.SUPABASE_PUBLISHABLE_KEY!,
+            transport,
+          )
         : { available: false, reason: "configuration_missing", providerStatus: 0 };
       return Response.json(result, {
         status: result.available ? 200 : 503,

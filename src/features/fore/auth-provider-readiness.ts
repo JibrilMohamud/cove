@@ -22,9 +22,17 @@ export async function probeAuthProviderSettings(
   try {
     const data = await response.json();
     if (typeof data?.mailer_autoconfirm !== "boolean")
-      return { available: false, reason: "provider_contract_invalid", providerStatus: response.status };
+      return {
+        available: false,
+        reason: "provider_contract_invalid",
+        providerStatus: response.status,
+      };
     return { available: true, reason: "ready", providerStatus: response.status };
   } catch {
-    return { available: false, reason: "provider_contract_invalid", providerStatus: response.status };
+    return {
+      available: false,
+      reason: "provider_contract_invalid",
+      providerStatus: response.status,
+    };
   }
 }

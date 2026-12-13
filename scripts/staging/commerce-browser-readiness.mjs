@@ -189,7 +189,12 @@ export async function assertCommerceAuthProviderReady({ page, origin, headers, i
     const providerStatus =
       Number.isInteger(status) && (status === 0 || (status >= 100 && status <= 599)) ? status : 0;
     throw new Error(
-      commerceLoginFailure(response.status()) + " (" + reason + ", upstream=" + providerStatus + ")",
+      commerceLoginFailure(response.status()) +
+        " (" +
+        reason +
+        ", upstream=" +
+        providerStatus +
+        ")",
     );
   }
   assert.equal(result?.available, true, "Authentication provider readiness unavailable");
