@@ -1,22 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { transform } from "esbuild";
+import { build } from "esbuild";
 
-// Exercise the REAL implementation with a fake D1: no production mutations.
-const source = readFileSync("src/features/fore/operations.server.ts", "utf8");
-const start = source.indexOf("export async function recordHttpRequest(");
-const end = source.indexOf("\nexport async function recordErrorEvent(", start);
-assert.ok(start >= 0 && end > start);
-const isolatedSource = `
-const now = () => "2026-11-14T22:00:00.000Z";
-const id = () => "synthetic-audit-id";
-const isPrimaryD1Overload = error => error?.code === 7429;
-const dispatchQaOperationalWrite = () => null;
-${source.slice(start, end)}
-`;
-const { code } = await transform(isolatedSource, { loader: "ts", format: "esm" });
+// Exercise the REAL implementation and its persistence helper with fake D1.
+// Bundling preserves the production overload classifier, optional buffer
+// enrollment and every audit statement. No queue or production mutations.
+const bundle = await build({
+  entryPoints: ["src/features/fore/operations.server.ts"],
+  bundle: true,
+  write: false,
+  format: "esm",
+  platform: "node",
+});
 const { recordHttpRequest } = await import(
-  "data:text/javascript;base64," + Buffer.from(code).toString("base64")
+  "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
 const trace = {
   startedMs: Date.now() - 17,
@@ -73,7 +69,12 @@ try {
       table,
     );
   prepared = [];
-  await recordHttpRequest(makeDb(new Error("not 7429")), trace, request, response);
+  await recordHttpRequest(
+    makeDb(new Error("unrelated database failure")),
+    trace,
+    request,
+    response,
+  );
   assert.deepEqual(JSON.parse(warnings[1]), {
     event: "ops_http_audit_write_failed",
     statusClass: "5xx",

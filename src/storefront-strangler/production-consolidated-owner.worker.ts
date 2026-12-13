@@ -69,6 +69,12 @@ import legacyLegal, {
 } from "./legal-authority.worker";
 import backend, { type BackendEnv } from "../persistence-backend.worker";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
+import {
+  bindHttpAuditBuffer,
+  consumeBufferedHttpAudits,
+  type HttpAuditMessageBatch,
+  type HttpAuditQueue,
+} from "../features/fore/operations.server";
 import { bindPublicationOwner } from "./publication-owner-routing.server";
 import { attestDisabledOwnerFromBackend } from "./production-disabled-owner-attestation";
 import { publishCheckedBiosyncOwned } from "./owner-biosync-checked-publication.stage";
@@ -128,6 +134,8 @@ type Env = LegalEnv &
     COVE_PRODUCTION_LITERARY_BUDGET_CRON_ENABLED?: string;
     COVE_PRODUCTION_LITERARY_BUDGET_RELEASE_SHA?: string;
     COVE_SOUNDS_SOURCE_READER_SECRET?: string;
+    COVE_OPS_HTTP_BUFFER_ENABLED?: string;
+    OPS_HTTP_BUFFER?: HttpAuditQueue;
   };
 function maintenanceEnrollmentEnv(env: Env): Env {
   return productionQuarantineConfigured(env) ? { ...env, COVE_RIGHTS_OWNER_ENABLED: "0" } : env;
@@ -194,6 +202,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
           "COVE_PUBLICATION_SOURCE_READER_SECRET",
           "COVE_SOUNDS_SOURCE_READER_SECRET",
           "COVE_BIOSYNC_CLIENT_TOKEN_SHA256",
+          "OPS_HTTP_BUFFER",
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
@@ -205,6 +214,8 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
     currency: "USD",
   });
   if (productionQuarantineConfigured(env)) bindProductionQuarantineBusinessDb(db, env);
+  if (env.COVE_OPS_HTTP_BUFFER_ENABLED === "1" && env.OPS_HTTP_BUFFER)
+    bindHttpAuditBuffer(db, env.OPS_HTTP_BUFFER);
   return {
     ...bindings,
     DB: db,
@@ -1082,6 +1093,15 @@ export default {
       return env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT).fetch(request);
     }
     return legacyLegal.fetch(request, env);
+  },
+  async queue(batch: HttpAuditMessageBatch, env: Env) {
+    if (
+      !productionOwnerConfigured(env) ||
+      env.COVE_OPS_HTTP_BUFFER_ENABLED !== "1" ||
+      !env.PRIMARY_DB
+    )
+      throw Error("ops_http_audit_owner_not_enrolled");
+    await consumeBufferedHttpAudits(nativeFencedBusinessDb(env.PRIMARY_DB), batch);
   },
   async scheduled(controller: { cron: string; scheduledTime: number }, env: Env) {
     if ([LITERARY_BUDGET_CRON, LITERARY_BUDGET_PROBE_CRON].includes(controller.cron)) {
