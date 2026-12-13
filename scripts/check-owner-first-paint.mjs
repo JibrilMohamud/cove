@@ -14,6 +14,7 @@ try {
       contents: `export * from './src/storefront-strangler/owner-first-paint';
     export * from './src/lib/owner-first-paint-client';
     export * from './src/storefront-strangler/owner-first-paint-html';
+    export {resolveStorefrontContext} from './src/features/fore/localization.server';
     export {serveLeanAnonymousBootstrap} from './src/features/fore/storefront-anonymous-bootstrap.server';`,
       resolveDir: process.cwd(),
       loader: "ts",
@@ -129,6 +130,25 @@ try {
     assert.equal(reads, before);
   }
   const facade = p.ownerFirstPaintReadDb(db);
+  for (const cookie of ["cove-theme=dark", "fore-locale=es-ES", "fore-currency=USD"]) {
+    const context = await p.resolveStorefrontContext(
+      p.ownerFirstPaintReadDb(db),
+      new Request(request, { headers: { ...Object.fromEntries(request.headers), cookie } }),
+      null,
+      "US",
+      true,
+    );
+    assert.equal(context.rightsCountry, "US", "Cookie localization retains network rights");
+    assert.equal(context.currency, "USD");
+    assert.ok(context.paymentMethods.length > 0);
+  }
+  await assert.rejects(() => facade.batch([local.DB.prepare("SELECT 1")]), /foreign_statement/);
+  await assert.rejects(() => facade.batch([{}]), /foreign_statement/);
+  const anotherRequest = p.ownerFirstPaintReadDb(db);
+  await assert.rejects(
+    () => facade.batch([anotherRequest.prepare("SELECT 1")]),
+    /foreign_statement/,
+  );
   for (const sql of [
     "DELETE FROM products",
     "SELECT 1; DELETE FROM products",

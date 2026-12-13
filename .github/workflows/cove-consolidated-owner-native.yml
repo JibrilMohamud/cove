@@ -5,6 +5,12 @@ on:
       - "src/storefront-strangler/consolidated-*-qa.worker.ts"
       - "src/storefront-strangler/legal-authority.worker.ts"
       - "src/storefront-strangler/production-*.ts"
+      - "src/storefront-strangler/owner-first-paint*.ts"
+      - "src/storefront-strangler/render.ts"
+      - "scripts/check-owner-first-paint.mjs"
+      - "scripts/release/build-production-consolidation.mjs"
+      - "package.json"
+      - "package-lock.json"
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "src/storefront-strangler/owner-refund-*.ts"
       - "src/storefront-strangler/paid-order-revocation.server.ts"
@@ -34,6 +40,8 @@ jobs:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
+      - name: Verify primary read receipts and cookie-based storefront localization
+        run: node scripts/check-owner-first-paint.mjs
       - name: Prove native authenticated reader, account, catalog, operational rows and all seven schedules
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs'
@@ -46,3 +54,14 @@ jobs:
       - name: Prove production refund retries and ledger rows after complete quarantine
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/test-native-owner-commerce.mjs --production-quarantine'
+      - name: Build exact tested owner for immutable version upload
+        run: |
+          node scripts/release/build-production-consolidation.mjs
+          cd .output/production-consolidation
+          sha256sum *.mjs > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-production-owner
+          path: .output/production-consolidation
+          if-no-files-found: error
+          retention-days: 14

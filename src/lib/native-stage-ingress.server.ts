@@ -30,7 +30,9 @@ const origin = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.d
 // Public static cover bytes are already in the reviewed stage asset bundle.
 // Do not send the bearer to production, relax CORP, or proxy arbitrary URLs.
 export function stageStaticCoverPath(value: string | null): string | null {
-  return /^https:\/\/www\.covereads\.com\/covers\/[0-9]+\.(?:jpg|png)$/.test(value || "")
+  return /^https:\/\/www\.covereads\.com\/covers\/(?:[0-9]+\.(?:jpg|png)|thumbs\/[0-9]+\.webp)$/.test(
+    value || "",
+  )
     ? value!.slice("https://www.covereads.com".length)
     : null;
 }

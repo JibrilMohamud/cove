@@ -27,13 +27,16 @@ export function stranglerBookPath(book: CatalogBook) {
 }
 export function stranglerCover(book: CatalogBook) {
   const ref = String(book.sourceExternalId ?? book.id);
-  const raw =
+  const original =
     (staticCoverPaths as Record<string, string>)[ref] ||
     (localCovers.has(ref) ? `/covers/${ref}.jpg` : "") ||
     book.formats?.["image/jpeg"] ||
     book.formats?.["image/png"] ||
     book.formats?.["image/webp"] ||
     "";
+  const raw = /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
+    ? original.replace(/\/([0-9]+)\.(jpg|png)$/, "/thumbs/$1.webp")
+    : original;
   // Metadata never becomes executable markup, even on an isolated experiment.
   if (/^\/(?!\/)/.test(raw) || /^https:\/\//i.test(raw)) return raw;
   return "";

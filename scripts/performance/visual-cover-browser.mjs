@@ -75,7 +75,7 @@ try {
         status: 200,
         contentType: fixture.contentType,
         body:
-          broken && fixture === fixtures.values().next().value
+          broken && fixture.editionId === fixtures.values().next().value.editionId
             ? Buffer.from("invalid JPEG")
             : fixture.body,
       });
