@@ -3,6 +3,7 @@ import syncWorker, { shadowBindingAdapter } from "./release/catalog-shadow-sync.
 import {
   refreshCatalogShadow,
   readFreshShadowPopular,
+  readRevisionShadowPopular,
   SOURCE_ID,
   REVISION_SQL,
   DELTA_SQL,
@@ -39,6 +40,24 @@ function fixture() {
     INSERT INTO asset_versions VALUES ('cover1','https://www.gutenberg.org/cache/epub/1/pg1.cover.medium.jpg'),('cover2','https://private.invalid/epub');
     INSERT INTO contributors VALUES ('a','Author');
     INSERT INTO edition_contributors VALUES ('ed_gutenberg_1','a','author');
+    ALTER TABLE products ADD COLUMN sku TEXT;
+    UPDATE products SET sku=id;
+    CREATE UNIQUE INDEX test_product_sku ON products(sku);
+    CREATE UNIQUE INDEX test_product_public ON products(public_id);
+    CREATE UNIQUE INDEX test_product_source ON products(source_name,source_external_id);
+    CREATE UNIQUE INDEX test_edition_public ON editions(public_id);
+    CREATE UNIQUE INDEX test_doc_external ON catalog_search_documents(external_book_id);
+    ALTER TABLE digital_assets ADD COLUMN id TEXT;
+    UPDATE digital_assets SET id=edition_id||kind;
+    CREATE UNIQUE INDEX test_asset_id ON digital_assets(id);
+    CREATE UNIQUE INDEX test_asset_kind ON digital_assets(edition_id,kind);
+    ALTER TABLE asset_versions ADD COLUMN asset_id TEXT;
+    ALTER TABLE asset_versions ADD COLUMN version_number INTEGER DEFAULT 1;
+    UPDATE asset_versions SET asset_id=id;
+    CREATE UNIQUE INDEX test_version_id ON asset_versions(id);
+    CREATE UNIQUE INDEX test_version_asset ON asset_versions(asset_id,version_number);
+    ALTER TABLE contributors ADD COLUMN slug TEXT DEFAULT '';
+    CREATE UNIQUE INDEX test_contributor_slug ON contributors(slug) WHERE slug<>'';
   `);
   target
     .prepare(
@@ -437,4 +456,80 @@ test("coalesced deltas patch the verified generation, including deletion and rel
     assert.equal(next.generation, initial.generation);
     assert.equal((await readFreshShadowPopular(f.db, "AU", 1, 60)).results[0].title, "AU " + i);
   }
+});
+
+test("replacement of a product journals both old and new rowids", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const before = await tick();
+  assert.equal(before.state, "published");
+  f.source.exec(`
+    INSERT OR REPLACE INTO products(id,public_id,source_name,format,storefront_status,edition_id,source_external_id,sku)
+    VALUES('prd_gutenberg_1','new-public','gutenberg','ebook','active','ed_gutenberg_1','1','prd_gutenberg_1')
+  `);
+  const dirty = f.source.prepare(DELTA_SQL).all(before.revision);
+  assert.equal(dirty.length, 2);
+  assert.equal(dirty[0].source_rowid, null);
+  const next = await tick();
+  assert.equal(next.state, "patched");
+  const result = await readFreshShadowPopular(f.db, "US", 1, 60);
+  assert.equal(result.count, 2);
+  assert.equal(result.results[0].id, "new-public");
+  assert.equal(result.results.filter((book) => book.productId === "prd_gutenberg_1").length, 1);
+});
+
+test("generation retention leaves active, candidate and manually named generations intact", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const active = await tick();
+  for (const name of ["sync-abandoned", "sync-candidate", "manual-benchmark"]) {
+    f.target
+      .prepare(
+        "INSERT INTO cove_catalog_shadow_progress(generation,state,created_at) VALUES(?,'building',1)",
+      )
+      .run(name);
+    f.target
+      .prepare(
+        "INSERT INTO cove_catalog_shadow_rows SELECT ?,source_rowid,product_id,market,visible,title,language,popularity,external_id,payload FROM cove_catalog_shadow_rows WHERE generation=?",
+      )
+      .run(name, active.generation);
+  }
+  f.target.exec(
+    "UPDATE cove_catalog_shadow_control SET candidate_generation='sync-candidate' WHERE singleton=1",
+  );
+  assert.equal((await tick()).state, "fresh");
+  const generations = f.target
+    .prepare("SELECT generation FROM cove_catalog_shadow_progress ORDER BY generation")
+    .all()
+    .map((row) => row.generation);
+  assert.ok(!generations.includes("sync-abandoned"));
+  assert.ok(generations.includes(active.generation));
+  assert.ok(generations.includes("sync-candidate"));
+  assert.ok(generations.includes("manual-benchmark"));
+  assert.equal((await readFreshShadowPopular(f.db, "US", 1, 60)).count, 2);
+});
+
+test("revision-pinned presentation is independent of cron age but not a cleared pointer", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  let time = Date.now();
+  const clock = () => time;
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", clock });
+  await tick();
+  const active = await tick();
+  assert.equal(active.state, "published");
+  time += MAX_AGE_MS + 1;
+  await assert.rejects(readFreshShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
+  const pinned = await readRevisionShadowPopular(f.db, "US", 1, 24, clock);
+  assert.equal(pinned.generation, active.generation);
+  assert.equal(pinned.sourceRevision, active.revision);
+  f.target.exec("UPDATE cove_catalog_shadow_control SET checked_at=0");
+  await assert.rejects(readRevisionShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
 });

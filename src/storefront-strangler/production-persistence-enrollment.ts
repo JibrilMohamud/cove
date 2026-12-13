@@ -54,6 +54,9 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   COVE_RIGHTS_OWNER_PRIMARY_ID?:string;
   COVE_RIGHTS_OWNER_TEST_EXPIRES_AT?:string;
   COVE_RIGHTS_OWNER_SECRET?:string;
+  COVE_CATALOG_SHADOW_SERVING_ENABLED?:string;
+  CATALOG_SHADOW_READER?:Port;
+  CATALOG_SHADOW_PROBE_TOKEN?:string;
   PRIMARY_DB?:BackendEnv["DB"];
   LITERARY_CONTENT_DB?:BackendEnv["DB"];
   LEGAL_AUTHORITY?:{getByName(name:string):Port};
@@ -62,6 +65,17 @@ export const noStore={"cache-control":"no-store","x-content-type-options":"nosni
 export const refuse=(status=503)=>new Response(null,{status,headers:noStore});
 export const hashConfigured=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const native=(x:unknown)=>!!x&&typeof x==="object"&&typeof (x as {prepare?:unknown}).prepare==="function";
+// Workers RPC service proxies expose arbitrary method names, including
+// prepare(). Classify the one reviewed fetch-only presentation port before
+// inspecting native D1 shape. The deployment receipt separately verifies the
+// provider's service binding type and exact destination; a D1 has no fetch().
+function allowedProductionBinding(key:string,value:unknown,env:ProductionPersistenceEnv){
+  if(key==="CATALOG_SHADOW_READER")
+    return !!value&&typeof value==="object"&&typeof (value as Port).fetch==="function"&&
+      ["0","1"].includes(env.COVE_CATALOG_SHADOW_SERVING_ENABLED||"")&&
+      hashConfigured(env.CATALOG_SHADOW_PROBE_TOKEN);
+  return !native(value)||["PRIMARY_DB","LITERARY_CONTENT_DB"].includes(key);
+}
 export async function checkToken(value:string,expected:unknown){
   if(!hashConfigured(expected)||value.length<24||value.length>4096)return false;
   const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
@@ -89,7 +103,7 @@ export function productionPersistenceEnrolled(env:ProductionPersistenceEnv){
     native(env.LITERARY_CONTENT_DB)&&env.PRIMARY_DB!==env.LITERARY_CONTENT_DB&&
     typeof env.LEGAL_AUTHORITY?.getByName==="function"&&
     Object.entries(env).every(([key,value])=>
-      (!native(value)||["PRIMARY_DB","LITERARY_CONTENT_DB"].includes(key))&&
+      allowedProductionBinding(key,value,env)&&
       (!key.startsWith("COVE_QA_")||value===undefined||value==="0"))&&
     [undefined,"0"].includes(env.COVE_PUBLICATION_COMMANDS_ENABLED)&&
     [undefined,"0"].includes(env.COVE_OWNER_EXCLUSIVE_WRITER_FENCE)&&
