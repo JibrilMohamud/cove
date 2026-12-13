@@ -1,3 +1,4 @@
+import { legacyAudioOwnerDb } from "./production-audio-domain.mjs";
 /* Existing production source-backed public-domain recovery, reconciled from version 43d5f2dd. */
 import { baselineClock } from "./current-legal-owner-baseline";
 import { marketIsWithdrawn } from "./market-authority-core";
@@ -426,7 +427,7 @@ export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw:
   const input = raw as { territory?: string; editionId?: string; bookId?: string; text?: boolean };
   if (!input || input.territory !== "US" || marketIsWithdrawn(sql, "US")) return [];
   const clock = baselineClock(sql);
-  const { results } = await recoveryDb(env)
+  const { results } = await legacyAudioOwnerDb(env)
     .prepare(
       "SELECT id,gutenberg_id,book_id,source_url FROM audio_editions WHERE rights=? AND (? IS NULL OR id=?) AND (? IS NULL OR book_id=?) LIMIT 501",
     )

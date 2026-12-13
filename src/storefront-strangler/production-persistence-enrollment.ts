@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier -- production role and route boundary */
 import { PRODUCTION_LEGAL_PRIMARY } from "./production-disabled-owner-attestation";
 import type { BackendEnv } from "../persistence-backend.worker";
+import { LEGACY_AUDIO_DB_ID } from "./production-audio-domain.mjs";
 
 export const PRODUCTION_PRIMARY=PRODUCTION_LEGAL_PRIMARY;
 export const PRODUCTION_OWNER_OBJECT="cove-staged-legal-global-v1";
@@ -57,6 +58,9 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   COVE_CATALOG_SHADOW_SERVING_ENABLED?:string;
   CATALOG_SHADOW_READER?:Port;
   CATALOG_SHADOW_PROBE_TOKEN?:string;
+  COVE_LEGACY_AUDIO_ENABLED?:string;
+  COVE_LEGACY_AUDIO_DB_ID?:string;
+  LEGACY_AUDIO_DB?:BackendEnv["DB"];
   PRIMARY_DB?:BackendEnv["DB"];
   LITERARY_CONTENT_DB?:BackendEnv["DB"];
   LEGAL_AUTHORITY?:{getByName(name:string):Port};
@@ -70,6 +74,10 @@ const native=(x:unknown)=>!!x&&typeof x==="object"&&typeof (x as {prepare?:unkno
 // inspecting native D1 shape. The deployment receipt separately verifies the
 // provider's service binding type and exact destination; a D1 has no fetch().
 function allowedProductionBinding(key:string,value:unknown,env:ProductionPersistenceEnv){
+  if(key==="LEGACY_AUDIO_DB")
+    return env.COVE_LEGACY_AUDIO_ENABLED==="1"&&env.COVE_LEGACY_AUDIO_DB_ID===LEGACY_AUDIO_DB_ID&&
+      native(value)&&typeof (value as BackendEnv["DB"]).batch==="function"&&
+      value!==env.PRIMARY_DB&&value!==env.LITERARY_CONTENT_DB;
   if(key==="CATALOG_SHADOW_READER")
     return !!value&&typeof value==="object"&&typeof (value as Port).fetch==="function"&&
       ["0","1"].includes(env.COVE_CATALOG_SHADOW_SERVING_ENABLED||"")&&
@@ -101,6 +109,8 @@ export function productionPersistenceEnrolled(env:ProductionPersistenceEnv){
     !env.FORE_BACKEND_TOKEN&&
     native(env.PRIMARY_DB)&&typeof env.PRIMARY_DB?.batch==="function"&&
     native(env.LITERARY_CONTENT_DB)&&env.PRIMARY_DB!==env.LITERARY_CONTENT_DB&&
+    ([undefined,"0"].includes(env.COVE_LEGACY_AUDIO_ENABLED)||
+      (env.COVE_LEGACY_AUDIO_ENABLED==="1"&&!!env.LEGACY_AUDIO_DB&&allowedProductionBinding("LEGACY_AUDIO_DB",env.LEGACY_AUDIO_DB,env)))&&
     typeof env.LEGAL_AUTHORITY?.getByName==="function"&&
     Object.entries(env).every(([key,value])=>
       allowedProductionBinding(key,value,env)&&
