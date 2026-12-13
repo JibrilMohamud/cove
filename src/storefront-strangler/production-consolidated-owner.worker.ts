@@ -48,7 +48,7 @@ import { readCatalogShadowSource } from "./catalog-shadow-source.mjs";
 import { productionRecoveryFirstPaint } from "./production-recovery-first-paint";
 import {
   quarantineAccountResponse,
-  quarantineCatalogReplicaResponse,
+  quarantineCatalogPresentationResponse,
   quarantineUnavailable,
 } from "./production-quarantine-metadata";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
@@ -778,7 +778,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return await recoveryCatalog(
             env,
             request,
-            await quarantineCatalogReplicaResponse(request, env.PRIMARY_DB),
+            await quarantineCatalogPresentationResponse(request, env),
           );
         } catch (error) {
           if (error instanceof Error && "status" in error && error.status === 429)
