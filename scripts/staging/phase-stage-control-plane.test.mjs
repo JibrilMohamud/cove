@@ -381,6 +381,9 @@ test("control-plane diagnostics cannot disclose provider data or accept a failed
     protectedStageFailureCategory(new ProtectedStageGateError(sensitive)),
     "unknown_control_plane_failure",
   );
-  assert.equal(protectedStageFailureCategory(new Error(sensitive)), "unknown_control_plane_failure");
+  assert.equal(
+    protectedStageFailureCategory(new Error(sensitive)),
+    "unknown_control_plane_failure",
+  );
   assert.equal(await requireGate("production_metadata_unavailable", () => true), true);
 });
