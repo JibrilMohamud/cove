@@ -1,6 +1,8 @@
-import type {
-  CatalogDB,
-  PrimaryStorefrontAuthorityRow,
+import {
+  recordFirstPaintD1Metrics,
+  type CatalogDB,
+  type FirstPaintD1QueryMetrics,
+  type PrimaryStorefrontAuthorityRow,
 } from "../features/fore/catalog-model.server";
 
 /** A conservative subset of the frozen snapshot's retail membership view.
@@ -13,13 +15,28 @@ export async function authorizeIsolatedContractlessPrefix(
   territory: string,
   currency: string,
 ) {
+  if (ids.some((id) => !/^prd_gutenberg_[1-9][0-9]{0,8}$/.test(id)))
+    throw Error("Invalid isolated authorization prefix");
+  return authorizeDetachedContractlessPrefix(db, ids, territory, currency);
+}
+
+/** Same conservative SQL for the detached synthetic capacity fixture.
+ * Synthetic IDs need not have the real-catalog Gutenberg ID spelling.
+ * Only the caller with the exact isolated environment may select this path. */
+export async function authorizeDetachedContractlessPrefix(
+  db: CatalogDB,
+  ids: string[],
+  territory: string,
+  currency: string,
+  diagnostics?: FirstPaintD1QueryMetrics,
+) {
   if (
     !/^[A-Z]{2}$/.test(territory) ||
     !/^[A-Z]{3}$/.test(currency) ||
     !ids.length ||
     ids.length > 25 ||
     new Set(ids).size !== ids.length ||
-    ids.some((id) => !/^prd_gutenberg_[1-9][0-9]{0,8}$/.test(id))
+    ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9_-]{1,159}$/.test(id))
   )
     throw Error("Invalid isolated authorization prefix");
   const result = await db
@@ -69,5 +86,6 @@ export async function authorizeIsolatedContractlessPrefix(
     )
     .bind(territory, JSON.stringify(ids), currency, currency, territory)
     .all<PrimaryStorefrontAuthorityRow>();
+  if (diagnostics) recordFirstPaintD1Metrics(result, diagnostics);
   return result.results;
 }

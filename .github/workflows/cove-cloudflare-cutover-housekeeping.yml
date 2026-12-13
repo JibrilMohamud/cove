@@ -64,6 +64,7 @@ jobs:
           }
           # Re-exercise the actual native stage after the cover/proof repair.
           dispatch cloudflare-native-ssr-staging.yml confirm_isolated_stage_only
+          dispatch strangler-hosted-capacity-evaluation.yml confirm_protected_cloudflare_action
   request-current-verification:
     if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

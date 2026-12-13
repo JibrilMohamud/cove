@@ -487,7 +487,7 @@ export async function authorizeStorefrontPresentationIds(
   return result.results;
 }
 
-function recordFirstPaintD1Metrics(result: unknown, diagnostics: FirstPaintD1QueryMetrics) {
+export function recordFirstPaintD1Metrics(result: unknown, diagnostics: FirstPaintD1QueryMetrics) {
   const meta = (
     result as {
       meta?: {

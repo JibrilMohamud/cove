@@ -10,6 +10,9 @@ on:
       - "scripts/staging/assert-strangler-capacity-evidence.mjs"
       - "scripts/staging/verify-literary-postpublication-readonly.mjs"
       - "src/storefront-strangler/worker.ts"
+      - "src/storefront-strangler/isolated-contractless-authority.ts"
+      - "src/storefront-strangler/bootstrap-optimized.server.ts"
+      - "src/features/fore/catalog-model.server.ts"
       - "scripts/staging/wait-strangler-secret-deployment.mjs"
       - ".github/workflows/strangler-hosted-capacity-evaluation.yml"
       - "scripts/staging/seed-strangler-v2-capacity.mjs"
@@ -81,6 +84,7 @@ jobs:
           node scripts/check-storefront-strangler.mjs
           node scripts/check-storefront-prepared-catalog.mjs
           node scripts/check-storefront-v2-primary-prefix.mjs
+          node scripts/check-isolated-homepage-authority.mjs
           node --test scripts/staging/strangler-capacity-transport-contract.test.mjs
 
   protected-staging-only:
