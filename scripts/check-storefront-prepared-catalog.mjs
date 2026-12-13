@@ -75,11 +75,15 @@ try {
   assert.match(producerRankedCandidateSql, /possible_country_allow AS MATERIALIZED/);
   assert.match(producerRankedCandidateSql, /rgt.territory_code IN \(\?,\?,\?,\?\)/);
   assert.match(producerRankedCandidateSql, /INDEXED BY idx_rights_grant_territories_lookup/);
-  assert.match(producerRankedCandidateSql, /CROSS JOIN catalog_search_documents/);
+  assert.match(producerRankedCandidateSql, /possible_currency AS MATERIALIZED/);
+  assert.match(producerRankedCandidateSql, /ranked AS MATERIALIZED/);
+  assert.match(producerRankedCandidateSql, /FROM catalog_search_documents d INDEXED BY idx_search_popular_stable/);
+  assert.match(producerRankedCandidateSql, /CROSS JOIN possible_currency currency_gate/);
+  assert.match(producerRankedCandidateSql, /CROSS JOIN ranked/);
   assert.match(producerRankedCandidateSql, /FROM retail_product_availability_rows rpa/);
   const plan = await db
     .prepare("EXPLAIN QUERY PLAN " + producerRankedCandidateSql)
-    .bind(...indexedCountrySpellings("ZZ"), "USD", "ZZ", 128)
+    .bind(...indexedCountrySpellings("ZZ"), "USD", "USD", "ZZ", 128)
     .all();
   assert.ok(
     plan.results.some((row) =>
@@ -93,7 +97,7 @@ try {
     const prior = await db.prepare(originalRankedSql).bind(currency, country, 128).all();
     const indexed = await db
       .prepare(producerRankedCandidateSql)
-      .bind(...indexedCountrySpellings(country), currency, country, 128)
+      .bind(...indexedCountrySpellings(country), currency, currency, country, 128)
       .all();
     assert.deepEqual(
       indexed.results.map((row) => String(row.product_id)),
@@ -102,6 +106,19 @@ try {
     );
     return indexed.results.length;
   }
+  // The outer gates must not force a whole-catalog sort. Only the materialized
+  // bounded result may be sorted; the inner ranked scan uses the stable index.
+  const rankingPlan = await db
+    .prepare("EXPLAIN QUERY PLAN " + producerRankedCandidateSql)
+    .bind(...indexedCountrySpellings("US"), "USD", "USD", "US", 128)
+    .all();
+  const details = rankingPlan.results.map((row) => String(row.detail));
+  const rankedAt = details.findIndex((line) => line.includes("MATERIALIZE ranked"));
+  const sortedAt = details.findIndex((line) => line.includes("USE TEMP B-TREE FOR ORDER BY"));
+  assert.ok(rankedAt >= 0);
+  assert.ok(details.some((line) => line.includes("SCAN d USING INDEX idx_search_popular_stable")));
+  assert.ok(sortedAt < 0 || sortedAt > details.findIndex((line) => line.includes("SCAN ranked")));
+  assert.equal(await assertCandidateQueryParity("US", "ZZZ"), 0, "Absent currency is empty");
   const env = {
     ...localBindings(root),
     DB: db,

@@ -9,7 +9,7 @@ const bundle = await build({
   format: "esm",
   platform: "node",
 });
-const { quarantineCatalogResponse } = await import(
+const { quarantineCatalogResponse, quarantineCatalogReplicaResponse } = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
 const db = new DatabaseSync(":memory:");
@@ -54,6 +54,11 @@ const get = (page, preview = false, country = "US") =>
     preview,
   );
 assert.equal((await (await get(1, true)).json()).countPending, true);
+const deferred = await (await get("2&deferCount=1")).json();
+assert.equal(deferred.countPending, true);
+assert.equal(deferred.results.length, 24);
+assert.equal(deferred.results[0].id, "p25");
+assert.ok(!deferred.next.includes("deferCount"));
 assert.equal(totals, 0);
 for (const page of [1, 2, 501, 1000, 1001, 1002]) {
   const body = await (await get(page)).json();
@@ -64,6 +69,61 @@ for (const page of [1, 2, 501, 1000, 1001, 1002]) {
 }
 assert.equal((await get(5000)).status, 400);
 assert.equal((await (await get(1, false, "DE")).json()).count, 0);
+// The public projection may use a replica, but never issues a write or an
+// authoritative capability. Page and exact count use the SAME session.
+let sessions = 0;
+let receiptMode = "replica";
+const native = {
+  withSession(mode) {
+    assert.equal(mode, "first-unconstrained");
+    sessions++;
+    return {
+      prepare(sql) {
+        assert.match(sql, /^SELECT /);
+        const stmt = db.prepare(sql);
+        return {
+          bind(...args) {
+            return {
+              async all() {
+                return {
+                  success: true,
+                  results: stmt.all(...args),
+                  meta: {
+                    served_by_primary: receiptMode === "primary" ? true : false,
+                    changes: receiptMode === "write" ? 1 : 0,
+                    rows_written: 0,
+                    ...(receiptMode === "missing" ? { served_by_primary: undefined } : {}),
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  },
+};
+const replicaRequest = new Request("https://fixture.invalid/api/fore/catalog?page=2", {
+  headers: { "x-cove-client-country": "US" },
+});
+const projected = await (await quarantineCatalogReplicaResponse(replicaRequest, native)).json();
+assert.equal(sessions, 1);
+assert.deepEqual(projected, await (await get(2)).json());
+assert.ok(projected.results.every((book) => !book.offer && !book.downloadable));
+assert.ok(projected.results.every((book) => book.readingAvailability.state === "unavailable"));
+receiptMode = "primary";
+assert.equal((await (await quarantineCatalogReplicaResponse(replicaRequest, native)).json()).count, 24002);
+for (const mode of ["missing", "write"]) {
+  receiptMode = mode;
+  await assert.rejects(
+    quarantineCatalogReplicaResponse(replicaRequest, native),
+    /recovery_catalog_read_receipt_unverified/,
+  );
+}
+await assert.rejects(
+  quarantineCatalogReplicaResponse(replicaRequest, adapter),
+  /recovery_catalog_replica_session_unavailable/,
+);
 const thin = readFileSync("src/storefront-strangler/experience.ts", "utf8");
 assert.ok(thin.includes('"/?page=2"'));
 assert.doesNotMatch(thin, /"\/store[?"]/);

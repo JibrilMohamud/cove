@@ -47,7 +47,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { productionRecoveryFirstPaint } from "./production-recovery-first-paint";
 import {
   quarantineAccountResponse,
-  quarantineCatalogResponse,
+  quarantineCatalogReplicaResponse,
   quarantineUnavailable,
 } from "./production-quarantine-metadata";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
@@ -764,7 +764,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return await recoveryCatalog(
             env,
             request,
-            await quarantineCatalogResponse(request, business.DB),
+            await quarantineCatalogReplicaResponse(request, env.PRIMARY_DB),
           );
         } catch (error) {
           if (error instanceof Error && "status" in error && error.status === 429)

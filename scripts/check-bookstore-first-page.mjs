@@ -68,7 +68,14 @@ try {
   assert.match(store, /sort === "popular"/);
   assert.match(store, /observer\.observe\(discoveryAnchor\.current\)/);
   assert.match(store, /\(merch\.isSuccess \|\| merch\.isError\)/);
-  assert.match(store, /queryFn: \(\{ signal \}\) =>\s*api\("\/catalog\?" \+ params/);
+  assert.match(store, /queryFn: \(\{ signal, queryKey \}\) => \{/);
+  assert.ok(store.includes("queryClient.getQueryData<CatalogResponse>(queryKey)"));
+  assert.ok(store.includes("const defer = !current && !fullCatalogRequested;"));
+  assert.ok(
+    store.includes(
+      'return api("/catalog?" + params + (defer ? "&deferCount=1" : ""), "GET", undefined, {',
+    ),
+  );
   // Fast preview cannot authorize purchases. Existing retail and media
   // handlers must remain separate, and the full catalog is still requested.
   assert.doesNotMatch(
