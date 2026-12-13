@@ -1,3 +1,4 @@
+import { refreshCatalogShadow, readFreshShadowPopular, SOURCE_ID, REVISION_SQL, MAX_AGE_MS } from "./release/catalog-shadow-refresh.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -154,4 +155,87 @@ test("closed projection excludes arbitrary source capability fields", () => {
   assert.ok(!("offer" in data));
   assert.ok(!("object_key" in data));
   assert.equal(data.visible, 1);
+});
+
+test("revision fence publishes only a fully verified generation, then heartbeats without recopying", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  let now = Date.now();
+  const clock = () => now;
+  const read = () => readFreshShadowPopular(f.db, "US", 1, 60, clock);
+  const tick = (request = f.request) => refreshCatalogShadow(request, { account: "fixture", pages: 1, clock });
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "building");
+  assert.equal((await tick()).state, "copied");
+  assert.equal((await tick()).state, "copied");
+  const published = await tick();
+  assert.equal(published.state, "published");
+  assert.equal(published.rows, 4);
+  assert.equal((await read()).count, 2);
+  now += 60_000;
+  const heartbeat = await tick();
+  assert.equal(heartbeat.state, "fresh");
+  assert.equal(heartbeat.generation, published.generation);
+  now += MAX_AGE_MS + 1;
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "fresh");
+
+  f.source.exec("UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'");
+  assert.equal((await tick()).state, "building");
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  // A source change inside a copy/verification tick cannot advance the head.
+  let changed = false;
+  const racing = async (req) => {
+    if (!changed && req.path.includes(SOURCE_ID) && req.body.sql !== REVISION_SQL) {
+      changed = true;
+      f.source.exec("UPDATE editions SET title='Changed title' WHERE id='ed_gutenberg_2'");
+    }
+    return f.request(req);
+  };
+  assert.equal((await tick(racing)).state, "source_changed");
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  for (let i = 0; i < 3; i++) await tick();
+  const replacement = await tick();
+  assert.equal(replacement.state, "published");
+  assert.notEqual(replacement.generation, published.generation);
+  const data = await read();
+  assert.equal(data.count, 1);
+  assert.equal(data.results[0].title, "Changed title");
+  assert.equal(data.results[0].downloadable, false);
+
+  const unreachable = async (req) => {
+    if (req.path.includes(SOURCE_ID)) throw Error("source_unavailable");
+    return f.request(req);
+  };
+  await assert.rejects(tick(unreachable), /source_unavailable/);
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "fresh");
+  f.target.prepare("UPDATE cove_catalog_shadow_control SET lease_until=? WHERE singleton=1").run(now + 30_000);
+  assert.equal((await tick()).state, "busy");
+});
+
+test("every current shadow dependency advances its transactional source revision", () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  const revision = () => f.source.prepare(REVISION_SQL).get().revision;
+  const updates = [
+    "UPDATE products SET public_id='changed' WHERE id='prd_gutenberg_1'",
+    "UPDATE editions SET language='fr' WHERE id='ed_gutenberg_1'",
+    "UPDATE catalog_search_documents SET fore_bestseller_score=2 WHERE product_id='prd_gutenberg_1'",
+    "UPDATE digital_assets SET current_version_id='cover2' WHERE edition_id='ed_gutenberg_1'",
+    "UPDATE asset_versions SET source_url='https://example.invalid' WHERE id='cover1'",
+    "UPDATE edition_contributors SET role='editor' WHERE edition_id='ed_gutenberg_1'",
+    "UPDATE contributors SET name='Renamed' WHERE id='a'",
+  ];
+  for (const sql of updates) {
+    const before = revision();
+    f.source.exec(sql);
+    assert.equal(revision(), before + 1);
+  }
+  const before = revision();
+  f.source.exec("BEGIN; UPDATE products SET public_id='rollback' WHERE id='prd_gutenberg_1'; ROLLBACK;");
+  assert.equal(revision(), before);
+  f.source.exec("UPDATE products SET public_id=public_id WHERE id='prd_gutenberg_1'");
+  assert.equal(revision(), before);
 });
