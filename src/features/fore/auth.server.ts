@@ -524,6 +524,14 @@ export async function createAuth(request: Request, env: CoveEnv) {
         email,
         password: input.password,
       });
+      // A provider outage is not a rejected password. Preserve account
+      // enumeration protections, but never blame credentials for transport,
+      // rate-limit or gateway failures, and never replay a password submission.
+      if (error && (error.status === 0 || error.status === 429 || error.status >= 500))
+        throw new ApiError(
+          503,
+          "Account sign-in is temporarily unavailable. Please try again later.",
+        );
       if (error || !data.user?.email_confirmed_at)
         throw new ApiError(
           401,

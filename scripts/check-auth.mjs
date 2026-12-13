@@ -118,6 +118,30 @@ try {
     null,
     "The verified provider must ignore spoofed legacy identities",
   );
+  for (const status of [526, 503, 429, 400]) {
+    let loginAttempts = 0;
+    globalThis.fetch = async (input) => {
+      assert.equal(new URL(String(input)).pathname, "/auth/v1/token");
+      loginAttempts++;
+      return status === 526
+        ? new Response("Invalid SSL certificate", { status })
+        : Response.json(
+            { error_code: "invalid_credentials", message: "Provider detail must stay private" },
+            { status },
+          );
+    };
+    const login = await request(env, "/auth/login", {
+      login: "reader@example.com",
+      password: "fixture-password",
+    });
+    assert.equal(
+      login.status,
+      status === 400 ? 401 : 503,
+      "Provider failures must be distinct from rejected credentials",
+    );
+    assert.equal(loginAttempts, 1, "Never automatically replay a password submission");
+    assert.ok(!JSON.stringify(login.data).includes("Provider detail"));
+  }
   const unsafe = localBindings(folder);
   Object.assign(unsafe, {
     FORE_AUTH_MODE: "supabase",
