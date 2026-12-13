@@ -343,8 +343,7 @@ async function readPinnedShadowPopular(db, market, page, limit, clock, requireFr
     (requireFreshHeartbeat && age > MAX_AGE_MS)
   )
     throw Error("catalog_shadow_stale");
-  if (!Number.isSafeInteger(head.total) || head.total < 0)
-    throw Error("shadow_invalid_receipt");
+  if (!Number.isSafeInteger(head.total) || head.total < 0) throw Error("shadow_invalid_receipt");
   const rows = data.results.filter((row) => row.payload !== null);
   if (rows.length !== Math.min(limit, Math.max(0, head.total - offset)))
     throw Error("shadow_invalid_receipt");

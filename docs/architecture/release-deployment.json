@@ -166,13 +166,13 @@
     },
     "sync": {
       "script": "cove-catalog-shadow-sync",
-      "version": "0ed5c387-0578-44a4-ac79-835d90806abd",
+      "version": "53e575aa-aa3b-4013-9e1a-60acb773e558",
       "targetDb": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd",
       "sourceEntrypoint": "CoveCatalogShadowSource",
       "cron": "* * * * *",
       "primaryBound": false,
       "previewsDisabled": true,
-      "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152",
+      "sourceSha": "3af606adf954d5a14dcaff6932e1e03a98f93fc8",
       "initialCopiedRows": 10000,
       "firstCopyTransport": "bounded administrative bootstrap",
       "scheduledExecutionVerified": true,
@@ -183,8 +183,8 @@
       "script": "cove-catalog-shadow-reader",
       "primaryBound": false,
       "previewsDisabled": true,
-      "version": "5b40fcc6-1618-4ccd-b1b8-0b80f567ed9e",
-      "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152"
+      "version": "b0a43ffe-3564-4a4c-8d12-dec5583b17f5",
+      "sourceSha": "3af606adf954d5a14dcaff6932e1e03a98f93fc8"
     },
     "customerServingEnabled": true,
     "activeGenerationVerified": true,
@@ -235,7 +235,23 @@
       }
     ],
     "fullSearchFilterFacetParityVerified": false,
-    "protectedLoadAcceptanceVerified": false
+    "protectedLoadAcceptanceVerified": false,
+    "atomicPageRead": {
+      "migration": "infra/publication-source/0004_catalog_shadow_totals.sql",
+      "hostedSourceAndTargetVerified": true,
+      "productionParityCases": 7,
+      "exactCountsMatched": true,
+      "firstPage": {
+        "previousRowsRead": 77680,
+        "rowsRead": 77,
+        "previousSqlMs": 18.4878,
+        "sqlMs": 1.3284
+      },
+      "sourceSha": "3af606adf954d5a14dcaff6932e1e03a98f93fc8",
+      "observedAt": "2026-12-13T20:07:59.130Z",
+      "readerRollbackVersion": "5b40fcc6-1618-4ccd-b1b8-0b80f567ed9e",
+      "syncPreviousVersion": "0ed5c387-0578-44a4-ac79-835d90806abd"
+    }
   },
   "previousOwnerMaintenanceRefresh": {
     "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4",

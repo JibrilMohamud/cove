@@ -566,14 +566,22 @@ test("pinned page and exact totals share one read and reject replacement writes"
       ),
     /shadow row replacement denied/,
   );
-  f.source.exec("UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'");
+  f.source.exec(
+    "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'",
+  );
   assert.equal((await tick()).state, "patched");
   assert.equal((await readFreshShadowPopular(db, "US", 1, 60)).count, 1);
   const totals = f.target
-    .prepare("SELECT market,total FROM cove_catalog_shadow_totals WHERE generation=? ORDER BY market")
+    .prepare(
+      "SELECT market,total FROM cove_catalog_shadow_totals WHERE generation=? ORDER BY market",
+    )
     .all(active.generation);
   assert.deepEqual(
     totals.map((row) => [row.market, row.total]),
-    [["AU", 1], ["OTHER", 0], ["US", 1]],
+    [
+      ["AU", 1],
+      ["OTHER", 0],
+      ["US", 1],
+    ],
   );
 });
