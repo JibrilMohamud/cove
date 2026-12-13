@@ -4,6 +4,7 @@ import type { CoveEnv } from "./api.server";
 import { ApiError, json, readBody, rateLimit, now } from "./service";
 import { emitNotification } from "./notifications.server";
 import { assessAccountTakeoverRisk } from "./risk-tax.server";
+import { probeAuthProviderSettings } from "./auth-provider-readiness";
 export type CoveIdentity = {
   id: string;
   email: string;
@@ -453,28 +454,17 @@ export async function createAuth(request: Request, env: CoveEnv) {
         env.COVE_LEGAL_WRITER_PRIMARY_ID !== "f9354381-bd9f-496b-bd05-d6f62a32ec0c"
       )
         throw new ApiError(404, "Not found.");
-      if (!configured) throw new ApiError(503, AUTH_UNAVAILABLE);
-      try {
-        // Always a fresh GET from this Worker, not a cached configuration
-        // read, and never a replay of a password or session mutation.
-        const response = await transport(
-          env.SUPABASE_URL!.replace(/\/$/, "") + "/auth/v1/settings",
-          {
-            headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
-            signal: AbortSignal.timeout(8000),
-            redirect: "error",
-          },
-        );
-        if (!response.ok) throw new Error("Provider unavailable");
-        const data = await response.json();
-        if (!data || typeof data.mailer_autoconfirm !== "boolean")
-          throw new Error("Provider settings unavailable");
-        return new Response(JSON.stringify({ available: true }), {
-          headers: { "content-type": "application/json", "cache-control": "no-store" },
-        });
-      } catch {
-        throw new ApiError(503, AUTH_UNAVAILABLE);
-      }
+      const result = configured
+        ? await probeAuthProviderSettings(
+            env.SUPABASE_URL!,
+            env.SUPABASE_PUBLISHABLE_KEY!,
+            transport,
+          )
+        : { available: false, reason: "configuration_missing", providerStatus: 0 };
+      return Response.json(result, {
+        status: result.available ? 200 : 503,
+        headers: { "cache-control": "no-store" },
+      });
     }
     if (!client)
       throw new ApiError(503, "Account sign-in is being set up. Please try again later.");

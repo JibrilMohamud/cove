@@ -138,20 +138,66 @@ async function get(token, path, missing = false) {
 
 const script = (name) => "/accounts/" + ACCOUNT + "/workers/scripts/" + name;
 
+const failureCategories = new Set([
+  "production_metadata_unavailable",
+  "production_gateway_pin_mismatch",
+  "production_owner_pin_mismatch",
+  "production_readonly_pin_mismatch",
+  "production_owner_mode_mismatch",
+  "stage_credential_policy_unverified",
+  "stage_parked_state_unverified",
+  "stage_live_state_unverified",
+  "stage_postflight_unverified",
+]);
+
+export class ProtectedStageGateError extends Error {
+  constructor(category) {
+    super("Protected stage control-plane gate failed closed");
+    this.category = category;
+  }
+}
+
+export function protectedStageFailureCategory(error) {
+  return error instanceof ProtectedStageGateError && failureCategories.has(error.category)
+    ? error.category
+    : "unknown_control_plane_failure";
+}
+
+export async function requireGate(category, check) {
+  try {
+    return await check();
+  } catch {
+    // Never attach the raw provider response, assertion actual/expected or token.
+    throw new ProtectedStageGateError(category);
+  }
+}
+
 async function pinnedProduction(metadata) {
-  const [production, owner, ownerDeployment, privateRead] = await Promise.all([
-    get(metadata, script("cove-persistence-backend") + "/deployments"),
-    get(metadata, script("cove-legal-authority-production") + "/settings"),
-    get(metadata, script("cove-legal-authority-production") + "/deployments"),
-    get(metadata, script("cove-canonical-d1-readonly") + "/deployments"),
-  ]);
-  assertPinnedDeployment(production, PRODUCTION_PERSISTENCE_VERSION);
-  assertPinnedDeployment(ownerDeployment, PRODUCTION_LEGAL_OWNER_VERSION);
-  assertPinnedDeployment(privateRead, PRIVATE_READ_VERSION);
-  assert.equal(
-    owner?.bindings?.find((binding) => binding.name === "COVE_RIGHTS_OWNER_ENABLED")?.text,
-    releaseDeployment.owner.enabled ? "1" : "0",
-    "Production legal owner changed",
+  const [production, owner, ownerDeployment, privateRead] = await requireGate(
+    "production_metadata_unavailable",
+    () =>
+      Promise.all([
+        get(metadata, script("cove-persistence-backend") + "/deployments"),
+        get(metadata, script("cove-legal-authority-production") + "/settings"),
+        get(metadata, script("cove-legal-authority-production") + "/deployments"),
+        get(metadata, script("cove-canonical-d1-readonly") + "/deployments"),
+      ]),
+  );
+  await requireGate("production_gateway_pin_mismatch", () =>
+    assertPinnedDeployment(production, PRODUCTION_PERSISTENCE_VERSION),
+  );
+  await requireGate("production_owner_pin_mismatch", () =>
+    assertPinnedDeployment(ownerDeployment, PRODUCTION_LEGAL_OWNER_VERSION),
+  );
+  await requireGate("production_readonly_pin_mismatch", () =>
+    assertPinnedDeployment(privateRead, PRIVATE_READ_VERSION),
+  );
+  await requireGate("production_owner_mode_mismatch", () =>
+    assert.equal(
+      owner?.bindings?.find((binding) => binding.name === "COVE_RIGHTS_OWNER_ENABLED")?.text,
+      releaseDeployment.owner.enabled ? "1" : "0",
+      "Production legal owner changed",
+    ),
   );
 }
 
@@ -315,17 +361,21 @@ export async function inspectProtectedStage(command) {
   const metadata = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
   await pinnedProduction(metadata);
   if (command === "preflight") {
-    await tokenPreflight();
-    await stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN);
+    await requireGate("stage_credential_policy_unverified", tokenPreflight);
+    await requireGate("stage_parked_state_unverified", () =>
+      stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN),
+    );
   } else if (command === "stage") {
-    await verifyStage(metadata);
+    await requireGate("stage_live_state_unverified", () => verifyStage(metadata));
   } else {
     // Restoration writes can return before the control-plane read replicas
     // agree. Preserve all parked/production assertions; only boundedly retry
     // an already-restored version/subdomain that has not converged yet.
-    await verifyParkedPostflight(() =>
-      stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN),
-    );
+    await requireGate("stage_postflight_unverified", async () => {
+      await verifyParkedPostflight(() =>
+        stageParked(metadata, process.env.COVE_CF_PROD_MAINTENANCE_TOKEN),
+      );
+    });
   }
   return {
     command,
@@ -339,9 +389,9 @@ if (process.argv[1]?.endsWith("phase-stage-control-plane.mjs")) {
   const command = process.argv[2];
   inspectProtectedStage(command)
     .then((result) => console.log(JSON.stringify(result)))
-    .catch(() => {
-      // No API body, credential, caller value or error text in protected logs.
-      console.error("Protected stage control-plane gate failed closed");
+    .catch((error) => {
+      // Only fixed categories, never an API body, credential or assertion value.
+      console.error("PHASE_STAGE_GATE_FAILURE=" + protectedStageFailureCategory(error));
       process.exitCode = 1;
     });
 }

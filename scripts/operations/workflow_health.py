@@ -20,6 +20,12 @@ PROTECTED_JOBS = {
     "cloudflare-native-ssr-staging.yml": ("deploy-staging", "licensed-acceptance"),
     "cove-protected-canonical-phase-staging.yml": ("protected_cold_and_concurrency",),
     "cloudflare-full-app-candidate.yml": ("candidate-deploy",),
+    "cove-commerce-private-qa-deploy.yml": ("private-commerce", "authenticated-commerce"),
+    "isolated-music-high-throughput-qa.yml": (
+        "licensed-source-intake", "isolated-full-decode-qa",
+        "isolated-acoustic-analysis (0)", "isolated-acoustic-analysis (1)",
+        "isolated-acoustic-analysis (2)", "isolated-acoustic-analysis (3)",
+    ),
 }
 OPTIONAL_SCHEDULE = {"isolated-music-high-throughput-qa.yml"}
 SELF = "cove-workflow-health.yml"
@@ -133,7 +139,9 @@ def inspect_lane(api, workflow, event, branch):
     response = api.get("/actions/workflows/" + str(workflow["id"]) + "/runs", **query)
     run = next(iter(response["workflow_runs"]), None)
     file = Path(workflow["path"]).name
-    required = PROTECTED_JOBS.get(file, ()) if event == "workflow_dispatch" else ()
+    required = PROTECTED_JOBS.get(file, ()) if (
+        event == "workflow_dispatch" or (event == "schedule" and file in OPTIONAL_SCHEDULE)
+    ) else ()
     jobs = []
     if run and run["status"] == "completed" and (required or event == "schedule"):
         jobs = api.pages("/actions/runs/" + str(run["id"]) + "/jobs", "jobs", filter="latest")
@@ -179,7 +187,7 @@ def build_report(api):
         lanes = list(pool.map(lambda pair: inspect_lane(api, *pair), tasks))
         pr_results = list(pool.map(lambda pr: inspect_pr(api, pr),
                                    (pr for pr in prs if not pr["draft"])))
-    exceptions = [r for r in lanes if r["status"] not in ("PASSED", "OPTIONAL_SKIPPED")]
+    exceptions = [r for r in lanes if r["status"] != "PASSED"]
     for row in catalog:
         if row["retired"] and row["state"] != "disabled_manually":
             exceptions.append({"path": row["path"], "status": "RETIREMENT_NOT_VERIFIED"})

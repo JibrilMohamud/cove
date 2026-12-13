@@ -10,6 +10,9 @@ import {
   PARKED_SSR_VERSION,
   parkedPostflightRetryReason,
   verifyParkedPostflight,
+  requireGate,
+  protectedStageFailureCategory,
+  ProtectedStageGateError,
 } from "./phase-stage-control-plane.mjs";
 
 const account = "com.cloudflare.api.account.d26430caa63ec55f6612e32f36aca5e9";
@@ -359,4 +362,28 @@ test("production pin check occurs outside the stage-only postflight convergence 
     source,
     /await pinnedProduction\(metadata\);[\s\S]*?await verifyParkedPostflight\(\(\) =>\s*stageParked\(metadata, process\.env\.COVE_CF_PROD_MAINTENANCE_TOKEN\)/,
   );
+});
+
+test("control-plane diagnostics cannot disclose provider data or accept a failed gate", async () => {
+  const sensitive = "test-only-sensitive-provider-response";
+  await assert.rejects(
+    requireGate("production_owner_pin_mismatch", () => {
+      throw new Error(sensitive);
+    }),
+    (error) => {
+      assert.equal(protectedStageFailureCategory(error), "production_owner_pin_mismatch");
+      assert.ok(!String(error).includes(sensitive));
+      assert.equal(error.cause, undefined);
+      return true;
+    },
+  );
+  assert.equal(
+    protectedStageFailureCategory(new ProtectedStageGateError(sensitive)),
+    "unknown_control_plane_failure",
+  );
+  assert.equal(
+    protectedStageFailureCategory(new Error(sensitive)),
+    "unknown_control_plane_failure",
+  );
+  assert.equal(await requireGate("production_metadata_unavailable", () => true), true);
 });
