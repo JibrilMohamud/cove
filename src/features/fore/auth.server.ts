@@ -35,8 +35,81 @@ const passwordSchema = z
   .string()
   .min(12, "Use at least 12 characters.")
   .max(128, "Use at most 128 characters.");
+// Preserve privacy and fail closed for every authentication operation, rather
+// than treating an upstream transport failure as rejected credentials.
+const AUTH_UNAVAILABLE = "Account sign-in is temporarily unavailable. Please try again later.";
+function requireProviderAvailable(
+  error: { status?: number; name?: string } | null | undefined,
+  message = AUTH_UNAVAILABLE,
+  preserveRateLimit = false,
+) {
+  if (!error) return;
+  const status = error.status;
+  if (status === 429 && preserveRateLimit) throw new ApiError(429, message);
+  if (
+    status === 0 ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === "number" && status >= 500) ||
+    error.name === "AuthRetryableFetchError"
+  )
+    throw new ApiError(503, message);
+}
+function safeRay(value: string | null) {
+  return value && /^[a-f0-9]{16}(?:-[A-Z]{3})?$/i.test(value) ? value : null;
+}
+function providerTransport(request: Request, configuredUrl: string): typeof fetch {
+  const provider = new URL(configuredUrl);
+  return async (input, init) => {
+    const target = new URL(
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+    );
+    // Fixed labels only: never serialize raw paths, query strings, provider
+    // error text, bodies, credentials, cookies or account identifiers.
+    const path = target.pathname.split("/")[3] || "";
+    const grant = target.searchParams.get("grant_type") || "";
+    let operation = "other";
+    if (path === "token")
+      operation = ["password", "refresh_token", "pkce"].includes(grant) ? grant : "token";
+    else if (
+      [
+        "settings",
+        "signup",
+        "verify",
+        "recover",
+        "resend",
+        "user",
+        "logout",
+        "factors",
+        "passkeys",
+      ].includes(path)
+    )
+      operation = path;
+    const started = performance.now();
+    const report = (status: number, response: Response | null) => {
+      console.warn({
+        event: "cove_auth_provider_transport_failure",
+        operation,
+        providerHost: provider.hostname,
+        status,
+        upstreamRay: safeRay(response?.headers.get("cf-ray") || null),
+        ingressRay: safeRay(request.headers.get("cf-ray")),
+        elapsedMs: Math.round(performance.now() - started),
+      });
+    };
+    try {
+      const response = await fetch(input, init);
+      if (response.status >= 500 || response.status === 429 || response.status === 408)
+        report(response.status, response);
+      return response;
+    } catch (error) {
+      report(0, null);
+      throw error;
+    }
+  };
+}
 const providerSettings = new Map<string, { until: number; confirmation: boolean }>();
-async function requireEmailConfirmation(env: CoveEnv) {
+async function requireEmailConfirmation(env: CoveEnv, transport: typeof fetch) {
   const key = env.SUPABASE_URL!,
     cached = providerSettings.get(key);
   if (cached && cached.until > Date.now()) {
@@ -46,7 +119,7 @@ async function requireEmailConfirmation(env: CoveEnv) {
   }
   let settings: any;
   try {
-    const response = await fetch(key.replace(/\/$/, "") + "/auth/v1/settings", {
+    const response = await transport(key.replace(/\/$/, "") + "/auth/v1/settings", {
       headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
       signal: AbortSignal.timeout(8000),
     });
@@ -65,8 +138,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
     url = new URL(request.url);
   const configured =
     env.FORE_AUTH_MODE === "supabase" && !!env.SUPABASE_URL && !!env.SUPABASE_PUBLISHABLE_KEY;
+  const transport = configured ? providerTransport(request, env.SUPABASE_URL!) : fetch;
   const client = configured
     ? createServerClient(env.SUPABASE_URL!, env.SUPABASE_PUBLISHABLE_KEY!, {
+        global: { fetch: transport },
         auth: { experimental: { passkey: true } },
         cookieOptions: {
           name: "fore-auth",
@@ -98,6 +173,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
       return checked;
     }
     const { data, error } = await client.auth.getUser();
+    requireProviderAvailable(error);
     // Read the verified provider record, never a browser-supplied session/user object.
     checked = !error && data.user?.email_confirmed_at && data.user.email ? data.user : null;
     return checked;
@@ -380,6 +456,8 @@ export async function createAuth(request: Request, env: CoveEnv) {
       if (!u) throw new ApiError(401, "Sign in to manage account security.");
       const assurance = await client.auth.mfa.getAuthenticatorAssuranceLevel();
       const factors = await client.auth.mfa.listFactors();
+      requireProviderAvailable(assurance.error);
+      requireProviderAvailable(factors.error);
       let passkeys: any[] = [];
       try {
         const result = await (client.auth as any).passkey.list();
@@ -409,6 +487,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
           queryParams: { prompt: "select_account" },
         },
       });
+      requireProviderAvailable(error);
       if (error || !data.url) throw new ApiError(502, "Google sign-in could not be started.");
       return new Response(null, {
         status: 303,
@@ -435,6 +514,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         tokenHash && tokenType
           ? await client.auth.verifyOtp({ token_hash: tokenHash, type: tokenType })
           : await client.auth.exchangeCodeForSession(code!);
+      requireProviderAvailable(error);
       if (error || !data.user?.email_confirmed_at)
         return new Response(null, {
           status: 303,
@@ -463,7 +543,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
           acceptTerms: z.literal(true),
         })
         .parse(await readBody(request, 5000));
-      await requireEmailConfirmation(env);
+      await requireEmailConfirmation(env, transport);
       if (
         await env.DB.prepare("SELECT 1 FROM auth_accounts WHERE username=?")
           .bind(input.username)
@@ -478,9 +558,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
           data: { username: input.username },
         },
       });
+      requireProviderAvailable(error, AUTH_UNAVAILABLE, true);
       if (error)
         throw new ApiError(
-          error.status === 429 ? 429 : 400,
+          400,
           error.code === "weak_password"
             ? "Choose a stronger password."
             : "We could not create the account. Check your details or try signing in.",
@@ -524,14 +605,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         email,
         password: input.password,
       });
-      // A provider outage is not a rejected password. Preserve account
-      // enumeration protections, but never blame credentials for transport,
-      // rate-limit or gateway failures, and never replay a password submission.
-      if (error && (error.status === 0 || error.status === 429 || error.status >= 500))
-        throw new ApiError(
-          503,
-          "Account sign-in is temporarily unavailable. Please try again later.",
-        );
+      requireProviderAvailable(error);
       if (error || !data.user?.email_confirmed_at)
         throw new ApiError(
           401,
@@ -559,6 +633,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         token: p.code,
         type: "signup",
       });
+      requireProviderAvailable(error);
       if (error || !data.user?.email_confirmed_at)
         throw new ApiError(
           400,
@@ -580,11 +655,11 @@ export async function createAuth(request: Request, env: CoveEnv) {
           : await client.auth.resetPasswordForEmail(p.email, {
               redirectTo: callback + "?flow=recovery",
             });
-      if (result.error && (result.error.status === 429 || Number(result.error.status) >= 500))
-        throw new ApiError(
-          result.error.status === 429 ? 429 : 503,
-          "Email delivery is temporarily unavailable. Please try again later.",
-        );
+      requireProviderAvailable(
+        result.error,
+        "Email delivery is temporarily unavailable. Please try again later.",
+        true,
+      );
       return json({
         message:
           "If the address is eligible, an email will arrive shortly. Check your spam folder too.",
@@ -598,6 +673,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         { email: input.email },
         { emailRedirectTo: callback },
       );
+      requireProviderAvailable(error);
       if (error) throw new ApiError(400, "The email change could not be started.");
       const bound = await bindIdentity(u);
       await securityEvent(bound.id, "email_change_requested", { newEmail: input.email });
@@ -616,8 +692,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
         email: u.email,
         password: input.currentPassword,
       });
+      requireProviderAvailable(reauth.error);
       if (reauth.error) throw new ApiError(401, "Current password is incorrect.");
       const updated = await client.auth.updateUser({ password: input.newPassword });
+      requireProviderAvailable(updated.error);
       if (updated.error) throw new ApiError(400, "The password could not be updated.");
       const bound = await bindIdentity(updated.data.user || u);
       await securityEvent(bound.id, "password_changed", {});
@@ -634,6 +712,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         factorType: "totp",
         friendlyName: input.friendlyName,
       });
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(400, result.error.message || "MFA enrollment failed.");
       const bound = await bindIdentity(u);
       await securityEvent(bound.id, "mfa_enrollment_started", { factorId: result.data.id });
@@ -649,6 +728,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         factorId: input.factorId,
         code: input.code,
       });
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(401, "The authentication code was invalid or expired.");
       const bound = await bindIdentity(u);
       await securityEvent(bound.id, "mfa_verified", { factorId: input.factorId });
@@ -662,6 +742,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         throw new ApiError(403, "Verify MFA before removing a factor.");
       const input = z.object({ factorId: z.string().min(1) }).parse(await readBody(request, 2000));
       const result = await client.auth.mfa.unenroll({ factorId: input.factorId });
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(400, "The MFA factor could not be removed.");
       const bound = await bindIdentity(u);
       await securityEvent(bound.id, "mfa_factor_removed", { factorId: input.factorId });
@@ -671,6 +752,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
       const u = await user();
       if (!u) throw new ApiError(401, "Sign in first.");
       const result = await (client.auth as any).passkey.startRegistration();
+      requireProviderAvailable(result.error);
       if (result.error)
         throw new ApiError(400, result.error.message || "Passkey enrollment could not start.");
       return json(result.data);
@@ -685,6 +767,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         challengeId: input.challengeId,
         credential: input.credential,
       });
+      requireProviderAvailable(result.error);
       if (result.error)
         throw new ApiError(400, result.error.message || "Passkey verification failed.");
       const bound = await bindIdentity(u);
@@ -693,6 +776,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
     }
     if (path === "/auth/passkey/authentication/start") {
       const result = await (client.auth as any).passkey.startAuthentication();
+      requireProviderAvailable(result.error);
       if (result.error)
         throw new ApiError(400, result.error.message || "Passkey sign-in could not start.");
       return json(result.data);
@@ -705,6 +789,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         challengeId: input.challengeId,
         credential: input.credential,
       });
+      requireProviderAvailable(result.error);
       if (result.error || !result.data?.user) throw new ApiError(401, "Passkey sign-in failed.");
       const bound = await bindIdentity(result.data.user);
       await securityEvent(bound.id, "login_succeeded", { provider: "passkey" });
@@ -717,6 +802,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         .object({ passkeyId: z.string().min(1), friendlyName: z.string().trim().min(1).max(120) })
         .parse(await readBody(request, 2000));
       const result = await (client.auth as any).passkey.update(input);
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(400, "Passkey could not be renamed.");
       return json(result.data || { updated: true });
     }
@@ -728,6 +814,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         throw new ApiError(403, "Verify MFA before deleting a passkey.");
       const input = z.object({ passkeyId: z.string().min(1) }).parse(await readBody(request, 2000));
       const result = await (client.auth as any).passkey.delete({ passkeyId: input.passkeyId });
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(400, "Passkey could not be deleted.");
       const bound = await bindIdentity(u);
       await securityEvent(bound.id, "passkey_deleted", { passkeyId: input.passkeyId });
@@ -739,6 +826,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
       const current = await sessionFingerprint();
       const bound = await bindIdentity(u);
       const result = await client.auth.signOut({ scope: "others" });
+      requireProviderAvailable(result.error);
       if (result.error) throw new ApiError(502, "Other provider sessions could not be revoked.");
       await env.DB.prepare(
         "UPDATE account_sessions SET revoked_at=COALESCE(revoked_at,?),revoked_reason='user_signout_others' WHERE user_id=? AND provider_session_id_hash<>? AND revoked_at IS NULL",
@@ -758,6 +846,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         throw new ApiError(401, "Open the password-reset link from your email first.");
       const input = z.object({ password: passwordSchema }).parse(await readBody(request, 2000));
       const { error } = await client.auth.updateUser({ password: input.password });
+      requireProviderAvailable(error);
       if (error)
         throw new ApiError(
           400,
