@@ -40,10 +40,17 @@ try {
   const revoked = new Set();
   let throwPrimary = false;
   const calls = [];
+  const queryKinds = [];
   function db() {
     return {
       prepare(sql) {
-        assert.match(sql, /retail_product_availability_rows/);
+        const contractless = sql.includes("rights_grants complex");
+        if (contractless) {
+          assert.match(sql, /complex\.decision<>'allow'/);
+          assert.match(sql, /complex\.contract_id IS NOT NULL/);
+          assert.match(sql, /rg\.status='active'/);
+        } else assert.match(sql, /retail_product_availability_rows/);
+        queryKinds.push(contractless ? "contractless" : "canonical");
         assert.match(sql, /offers o/);
         return {
           bind(country, jsonIds, currency, expected, territory) {
@@ -140,6 +147,26 @@ try {
   assert.deepEqual(calls, [25, 128]);
   assert.equal(sparse.count, 5);
   assert.equal(sparse.next, null);
+  calls.length = 0;
+  // Exercise the exact synthetic optimization and prove withdrawal fallback
+  // still re-runs the full live canonical view (no cached grants).
+  revoked.clear();
+  queryKinds.length = 0;
+  const optimized = await authorizeHomepagePresentation(primary, p, {}, true);
+  assert.deepEqual(optimized, fast);
+  assert.deepEqual(queryKinds, ["contractless"]);
+  revoked.add(ids[0]);
+  queryKinds.length = 0;
+  assert.deepEqual(await authorizeHomepagePresentation(primary, p, {}, true), withdrawn);
+  assert.deepEqual(queryKinds, ["contractless", "canonical"]);
+  queryKinds.length = 0;
+  await authorizeHomepagePresentation(
+    primary,
+    { ...p, candidates: { ...p.candidates, productIds: ids.slice(0, 25) } },
+    {},
+    true,
+  );
+  assert.deepEqual(queryKinds, ["contractless", "canonical"]);
   calls.length = 0;
   throwPrimary = true;
   await assert.rejects(authorizeHomepagePresentation(primary, p), /authoritative primary failure/);

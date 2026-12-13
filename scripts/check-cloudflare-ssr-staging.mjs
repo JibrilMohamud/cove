@@ -11,7 +11,7 @@ import {
   validateHtml,
   percentile,
   safeProbeTelemetry,
-  nativeFirstPaintProof,
+  nativeLiveRightsProof,
   safeCloudflareRay,
   productionOrigin,
 } from "./check-production-storefront-performance.mjs";
@@ -238,7 +238,7 @@ async function probe(language, sample, sequence) {
   const totalMs = Math.round(performance.now() - started);
   if (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT === "1")
     assert.ok(
-      nativeFirstPaintProof(response.headers),
+      nativeLiveRightsProof(response.headers),
       "Must measure direct native ingress and the deployed split-UI owner",
     );
   const cards = validateHtml(response.status, response.headers.get("content-type") || "", html);
@@ -254,6 +254,7 @@ async function probe(language, sample, sequence) {
   // Stage anonymous SSR is an exact expected use of the lightweight Worker
   // reader. Fail rather than unknowingly measuring a heavyweight API fallback.
   if (
+    process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT !== "1" &&
     !(
       preparedOwned ? /cove_lean;dur=0(?:\.0)?(?:,|$)/ : /cove_backend_lean;dur=0(?:\.0)?(?:,|$)/
     ).test(response.headers.get("server-timing") || "")

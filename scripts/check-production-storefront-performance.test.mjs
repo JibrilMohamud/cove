@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   evaluateProbes,
   nativeFirstPaintProof,
+  nativeLiveRightsProof,
   estimatedOutsideAppTtfbMs,
   percentile,
   probeHomepage,
@@ -253,4 +254,34 @@ test("native architecture proof uses the full wire header and requires all three
     });
     assert.equal(nativeFirstPaintProof(missing), false);
   }
+});
+
+test("native stage requires primary, live calls, local rights and complete recovery evidence", () => {
+  const common = [
+    "cove_native_thin;dur=0",
+    "cove_native_ingress;dur=0",
+    "cove_owner_split_ui;dur=0",
+    "cove_backend_owner_primary;dur=0",
+    "cove_ssr_local_rights;dur=0",
+    "cove_backend_owner_calls;dur=1",
+  ];
+  const recovery = [
+    "cove_backend_recovery_reads;dur=12.2",
+    "cove_backend_recovery_authority;dur=15",
+    "cove_backend_recovery_total;dur=27.2",
+  ];
+  const headers = (parts) => new Headers({ "server-timing": parts.join(", ") });
+  assert.equal(nativeLiveRightsProof(headers([...common, ...recovery])), true);
+  assert.equal(nativeLiveRightsProof(headers([...common, "cove_backend_lean;dur=0"])), true);
+  for (const required of [...common, ...recovery]) {
+    assert.equal(
+      nativeLiveRightsProof(headers([...common, ...recovery].filter((x) => x !== required))),
+      false,
+    );
+  }
+  assert.equal(nativeLiveRightsProof(headers(common)), false);
+  assert.equal(
+    nativeLiveRightsProof(headers([...common, ...recovery, "cove_backend_owner_calls;dur=0"])),
+    false,
+  );
 });

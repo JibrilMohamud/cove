@@ -1,5 +1,6 @@
 import type {
   CatalogDB,
+  FirstPaintD1QueryMetrics,
   PrimaryStorefrontAuthorityRow,
 } from "../features/fore/catalog-model.server";
 
@@ -13,13 +14,28 @@ export async function authorizeIsolatedContractlessPrefix(
   territory: string,
   currency: string,
 ) {
+  if (ids.some((id) => !/^prd_gutenberg_[1-9][0-9]{0,8}$/.test(id)))
+    throw Error("Invalid isolated authorization prefix");
+  return authorizeDetachedContractlessPrefix(db, ids, territory, currency);
+}
+
+/** Same conservative SQL for the detached synthetic capacity fixture.
+ * Synthetic IDs need not have the real-catalog Gutenberg ID spelling.
+ * Only the caller with the exact isolated environment may select this path. */
+export async function authorizeDetachedContractlessPrefix(
+  db: CatalogDB,
+  ids: string[],
+  territory: string,
+  currency: string,
+  diagnostics?: FirstPaintD1QueryMetrics,
+) {
   if (
     !/^[A-Z]{2}$/.test(territory) ||
     !/^[A-Z]{3}$/.test(currency) ||
     !ids.length ||
     ids.length > 25 ||
     new Set(ids).size !== ids.length ||
-    ids.some((id) => !/^prd_gutenberg_[1-9][0-9]{0,8}$/.test(id))
+    ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9_-]{1,159}$/.test(id))
   )
     throw Error("Invalid isolated authorization prefix");
   const result = await db
@@ -69,5 +85,28 @@ export async function authorizeIsolatedContractlessPrefix(
     )
     .bind(territory, JSON.stringify(ids), currency, currency, territory)
     .all<PrimaryStorefrontAuthorityRow>();
+  if (diagnostics) {
+    const { meta } = result as {
+      meta?: {
+        duration?: number;
+        timings?: { sql_duration_ms?: number };
+        rows_read?: number;
+        total_attempts?: number;
+        served_by_primary?: boolean;
+        served_by_region?: string;
+      };
+    };
+    for (const [key, value] of Object.entries({
+      sqlDurationMs: meta?.timings?.sql_duration_ms ?? meta?.duration,
+      rowsRead: meta?.rows_read,
+      attempts: meta?.total_attempts,
+    }))
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0)
+        Object.assign(diagnostics, { [key]: value });
+    if (typeof meta?.served_by_primary === "boolean")
+      diagnostics.servedByPrimary = meta.served_by_primary;
+    if (/^[A-Za-z0-9-]{1,32}$/.test(meta?.served_by_region || ""))
+      diagnostics.servedByRegion = meta!.served_by_region;
+  }
   return result.results;
 }

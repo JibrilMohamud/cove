@@ -98,6 +98,37 @@ export function nativeFirstPaintProof(headers) {
   );
 }
 
+/** Native stage accepts the original lean owner or the source-backed
+ * recovery owner, but only with the same native ingress, split UI, fresh
+ * primary receipt and a positive request-owned D1 call count. */
+export function nativeLiveRightsProof(headers) {
+  if (!nativeFirstPaintProof(headers)) return false;
+  const parts = (headers.get("server-timing") || "").split(",").map((x) => x.trim());
+  const has = (name) => parts.includes(name + ";dur=0") || parts.includes(name + ";dur=0.0");
+  const metric = (name) => {
+    const matches = parts
+      .map((part) => new RegExp("^" + name + ";dur=([0-9]+(?:\\.[0-9]+)?)$").exec(part))
+      .filter(Boolean);
+    return matches.length === 1 ? Number(matches[0][1]) : null;
+  };
+  const calls = metric("cove_backend_owner_calls");
+  if (
+    !has("cove_backend_owner_primary") ||
+    !has("cove_ssr_local_rights") ||
+    !Number.isInteger(calls) ||
+    calls < 1
+  )
+    return false;
+  return (
+    has("cove_backend_lean") ||
+    [
+      "cove_backend_recovery_reads",
+      "cove_backend_recovery_authority",
+      "cove_backend_recovery_total",
+    ].every((name) => metric(name) !== null)
+  );
+}
+
 /** Only allow numeric server timing and known CDN cache labels into diagnostics. */
 export function safeProbeTelemetry(headers, ttfbMs, totalMs) {
   const counters = {};

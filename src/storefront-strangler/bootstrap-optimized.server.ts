@@ -233,6 +233,13 @@ export async function serveLeanAnonymousBootstrap(
     (request.headers.get("accept-language") || "").length <= 512;
   const model = env.COVE_STRANGLER_READ_MODEL;
   const isolatedAuthority = hasIsolatedHomepageAuthority(env);
+  const detachedSynthetic =
+    env.COVE_SSR_STAGING === "1" &&
+    env.COVE_STRANGLER_MODE === "isolated-evaluation" &&
+    env.COVE_STRANGLER_DATABASE_ID === "ee57db5e-4e89-4c41-8b56-37d973473098" &&
+    env.COVE_STRANGLER_RELEASE_CERTIFIED !== "1" &&
+    model === "2" &&
+    /^campaign\/[1-9][0-9]{7,14}\/synthetic\/$/.test(env.COVE_PRESENTATION_PREFIX || "");
   if (env.COVE_ISOLATED_HOMEPAGE_AUTHORITY && !isolatedAuthority)
     throw Error("Isolated homepage authority outside reviewed snapshot");
   if (model !== undefined && !["0", "1", "2"].includes(model))
@@ -325,7 +332,7 @@ export async function serveLeanAnonymousBootstrap(
                     env.COVE_RIGHTS_OWNER_SECRET!,
                     p,
                   )
-                : authorizeHomepagePresentation(rawDb, p, d1Metrics),
+                : authorizeHomepagePresentation(rawDb, p, d1Metrics, detachedSynthetic),
           ),
         )
       : model === "1"

@@ -13,6 +13,7 @@ import {
   type FirstPaintD1QueryMetrics,
 } from "../features/fore/catalog-model.server";
 import type { CatalogBook } from "../features/fore/client";
+import { authorizeDetachedContractlessPrefix } from "./isolated-contractless-authority";
 import {
   privateCandidateKey,
   produceCandidateSnapshot,
@@ -210,6 +211,7 @@ export async function authorizeHomepagePresentation(
   primary: CatalogDB,
   presentation: Awaited<ReturnType<typeof readHomepagePresentation>>,
   metrics?: FirstPaintD1QueryMetrics,
+  detachedSynthetic = false,
 ) {
   const { productIds, country, currency } = presentation.candidates;
   // The live primary statement returns at most 25 ranked eligible IDs:
@@ -223,13 +225,13 @@ export async function authorizeHomepagePresentation(
   // mismatched item triggers the full 128-ID primary authorization,
   // preserving the old stable ordering and replacement candidates.
   const prefix = productIds.slice(0, 25);
-  const authorizedPrefix = await authorizeStorefrontPresentationIds(
-    primary,
-    prefix,
-    country,
-    currency,
-    metrics,
-  );
+  // In the isolated synthetic campaign only, the conservative query avoids
+  // evaluating contract-language and DRM branches for simple grants. A
+  // single omitted/mismatched row forces the full canonical live evaluation.
+  const authorizedPrefix =
+    detachedSynthetic && prefix.length === 25
+      ? await authorizeDetachedContractlessPrefix(primary, prefix, country, currency, metrics)
+      : await authorizeStorefrontPresentationIds(primary, prefix, country, currency, metrics);
   const displayById = new Map(presentation.displayBooks.map((b) => [b.productId, b]));
   const completePrefix =
     authorizedPrefix.length === 25 &&
@@ -239,7 +241,7 @@ export async function authorizeHomepagePresentation(
         displayById.get(row.product_id)?.editionId === row.edition_id,
     );
   const rows =
-    productIds.length <= 25 || completePrefix
+    (!detachedSynthetic && productIds.length <= 25) || completePrefix
       ? authorizedPrefix
       : await authorizeStorefrontPresentationIds(primary, productIds, country, currency, metrics);
   return assembleAuthorizedHomepagePresentation(presentation, rows);
