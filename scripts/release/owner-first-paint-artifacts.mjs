@@ -29,7 +29,46 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  if (receipt.providerBindingsIdentical !== true) {
+  if (receipt.transition === "catalog-shadow-source-only") {
+    assert.equal(receipt.providerBindingsIdentical, false);
+    assert.deepEqual(receipt.addedBindings, [
+      "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
+      "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256",
+    ]);
+    assert.match(receipt.previousServingOwnerVersion || "", /^[a-f0-9-]{36}$/);
+    assert.equal(previousVersion?.id, receipt.previousServingOwnerVersion);
+    const before = previousVersion.resources?.bindings;
+    assert.ok(Array.isArray(before));
+    assert.equal(before.length, receipt.bindingCountPreserved);
+    assert.equal(active.bindings.length, receipt.totalBindingCount);
+    assert.equal(receipt.totalBindingCount, before.length + 2);
+    const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, active.bindings.length);
+    assert.deepEqual(
+      ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name))),
+      ordered(before),
+      "Existing owner binding changed",
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SOURCE_ENABLED"),
+      { name: "COVE_CATALOG_SHADOW_SOURCE_ENABLED", type: "plain_text", text: "1" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"),
+      { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" },
+    );
+    assert.ok(!active.bindings.some((b) => b.name === "CATALOG_SHADOW_READER"));
+    const source = version.resources?.script?.named_handlers?.find(
+      (handler) => handler.name === "CoveCatalogShadowSource",
+    );
+    assert.ok(source?.handlers?.includes("fetch"), "Reviewed catalog source handler missing");
+    assert.equal(manifest.catalogIsolationEnrollment?.customerServingEnabled, false);
+    assert.equal(manifest.catalogIsolationEnrollment?.sync?.primaryBound, false);
+    assert.equal(manifest.catalogIsolationEnrollment?.reader?.primaryBound, false);
+    assert.equal(manifest.catalogIsolationEnrollment?.sourceOnlyOwnerVersion, manifest.owner.version);
+    assert.equal(receipt.queue?.liveDeliveryVerified, true);
+    assert.equal(receipt.queue?.maxConcurrency, 1);
+  } else if (receipt.providerBindingsIdentical !== true) {
     // The sole reviewed non-identical transition adds the durable HTTP audit
     // buffer, never a D1 writer, rights flag or other changed existing binding.
     assert.equal(receipt.providerBindingsIdentical, false);
