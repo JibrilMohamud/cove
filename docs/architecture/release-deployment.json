@@ -8,7 +8,11 @@
     "version": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "3fc3f1adabe9c725b71bc9730afa064cd09bde6cdfb6550f50f6912b407cd3de"
+    "moduleSha256": "3fc3f1adabe9c725b71bc9730afa064cd09bde6cdfb6550f50f6912b407cd3de",
+    "firstPaintProviderIdentity": {
+      "etag": "c9a6bd28d251f4f5f95bfa1ce89487aa9a6b1d8ff2edf967d540367a2726ea58",
+      "sourceSha": "57bfe7a117d68fa3f877dd604581069d61a93c05"
+    }
   },
   "gateway": {
     "script": "cove-persistence-backend",
@@ -90,5 +94,14 @@
     "bindingCountPreserved": 51,
     "liveReadinessProducts": 82247,
     "publicHomepageVerified": true
+  },
+  "frontend": {
+    "script": "cove-app-production",
+    "version": "b6ab53a8-8aa3-44bd-b227-405fdece7630",
+    "sourceSha": "b30d05139b2b21c82a573ea734a82ebbeb84c396",
+    "buildRunId": 49047000794,
+    "rollbackVersion": "1a90e739-df35-4aa6-900c-4562c27ff664",
+    "publicSmokeVerified": true,
+    "primaryBound": false
   }
 }

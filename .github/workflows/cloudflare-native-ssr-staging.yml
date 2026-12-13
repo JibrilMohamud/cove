@@ -12,6 +12,7 @@ on:
       - "scripts/read-active-worker-versions.mjs"
       - "scripts/check-canonical-readonly-rpc.mjs"
       - "scripts/staging/verify-canonical-readonly-service.mjs"
+      - "docs/architecture/release-deployment.json"
       - "scripts/check-cloudflare-native-bindings.mjs"
       - "scripts/check-staging-isolated-ops-metrics.mjs"
       - "src/lib/cove-request-env.server.ts"
@@ -336,10 +337,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
-        run: |
-          node scripts/release/build-owner-first-paint.mjs
-          node scripts/release/owner-first-paint-artifacts.mjs retain
-          node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory --require-split-owner
+        run: node scripts/staging/verify-canonical-readonly-service.mjs --owner-first-paint --require-distinct-inventory --require-reviewed-owner
       - name: Build immutable reviewed production-source staging artifact
         if: steps.geo.outputs.admitted == 'true'
         run: npm run build
@@ -357,7 +355,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
           COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
-        run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory --require-split-owner
+        run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory --require-reviewed-owner
       - name: Independently cold-deploy and strictly benchmark three times
         id: cold
         if: steps.geo.outputs.admitted == 'true'
@@ -414,6 +412,12 @@ jobs:
       - name: Gate concurrent licensed storefront reads (1/4/8/16 in-flight)
         if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
         run: node scripts/performance/cloudflare-concurrency.mjs
+      - name: Recheck exact reviewed owner and private stage read authority after performance probes
+        if: ${{ !cancelled() && steps.geo.outputs.admitted == 'true' && steps.cold.outputs.ready == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_STAGE_DATA_PLANE_READ_TOKEN }}
+          COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+        run: node scripts/staging/verify-canonical-readonly-service.mjs --ssr --require-distinct-inventory --require-reviewed-owner
       - name: Record complete licensed cohort only after every gate succeeds
         if: steps.geo.outputs.admitted == 'true'
         run: node scripts/performance/native-ssr-runner-admission.mjs complete

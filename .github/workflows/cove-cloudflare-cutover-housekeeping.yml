@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Dispatch exact reviewed main to protected staging and frontend candidate workflows
+      - name: Dispatch exact reviewed main to protected staging workflows
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -64,7 +64,8 @@ jobs:
           }
           dispatch cloudflare-native-ssr-staging.yml confirm_isolated_stage_only
           dispatch cove-protected-canonical-phase-staging.yml confirm_isolated_readonly_only
-          # Upload only: the protected candidate workflow cannot promote traffic.
+          # This reviewed revision includes a customer-facing privacy fix.
+          # Upload immutable candidate only; promotion remains separately verified.
           dispatch cloudflare-full-app-candidate.yml confirm_frontend_upload
   request-current-verification:
     if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main'

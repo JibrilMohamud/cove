@@ -970,9 +970,14 @@ function PublicProfile({ ref }: { ref: string }) {
 }
 function Journey({ id }: { id: string }) {
   const ui = useUiText();
+  const { data: account, loading: accountLoading } = useAccount();
+  // The account-keyed locale provider remounts when identity is first
+  // resolved. Do not expose a private editable draft in that transient tree.
+  const viewer = account.user?.id || "guest";
   const q = useQuery<any>({
-    queryKey: ["journey", id],
+    queryKey: ["journey", id, viewer],
     queryFn: () => api(`/social/journeys/${encodeURIComponent(id)}`),
+    enabled: !accountLoading,
   });
   const [member, setMember] = useState<ShareMember | null>(null);
   const [memberConfirmed, setMemberConfirmed] = useState(false);
@@ -986,9 +991,9 @@ function Journey({ id }: { id: string }) {
       member: ShareMember | null;
     }[];
   }>({
-    queryKey: ["journey-recipients", id],
+    queryKey: ["journey-recipients", id, viewer],
     queryFn: () => api(`/social/journeys/${encodeURIComponent(q.data.id)}/recipients`),
-    enabled: !!q.data?.mine,
+    enabled: !accountLoading && !!account.user && !!q.data?.mine,
   });
   async function copyMemberLink(token: string) {
     try {
@@ -1042,6 +1047,7 @@ function Journey({ id }: { id: string }) {
   // The next click can fire before React commits the render from onChange.
   // Do not send the previously rendered audience to the private journey API.
   const latestDraft = useRef<any>(null);
+  const visibilityControl = useRef<HTMLSelectElement>(null);
   const draftSource = useRef<{ id: string; version: number; dirty: boolean } | null>(null);
   const patchDraft = (patch: Record<string, unknown>) => {
     const next = { ...(latestDraft.current ?? draft), ...patch };
@@ -1068,13 +1074,29 @@ function Journey({ id }: { id: string }) {
       };
       draftSource.current = { id: q.data.id, version: Number(q.data.version || 1), dirty: false };
       latestDraft.current = snapshot;
+      // The native audience control owns its draft between authoritative
+      // snapshots. Never let an unrelated React render reset a pending choice.
+      if (visibilityControl.current) visibilityControl.current.value = snapshot.visibility;
       setDraft(snapshot);
     }
   }, [q.data?.id, q.data?.version]);
   async function save() {
-    const submitted = latestDraft.current ?? draft,
+    const pending = latestDraft.current ?? draft,
       source = draftSource.current;
-    if (busy || !submitted || !source || source.id !== q.data.id) return;
+    if (accountLoading || !account.user || busy || !pending || !source || source.id !== q.data.id)
+      return;
+    // Read the visible native control at submit time. Firefox can defer the
+    // select change event until blur; a ref to the React draft alone is not
+    // enough to guarantee that the audience shown is the one being saved.
+    const visibility = visibilityControl.current?.value;
+    if (visibility !== "private" && visibility !== "followers" && visibility !== "public") {
+      toast.error(ui("Reading Journey is unavailable or access was revoked."));
+      return;
+    }
+    const submitted = pending.visibility === visibility ? pending : { ...pending, visibility };
+    latestDraft.current = submitted;
+    source.dirty = true;
+    setDraft(submitted);
     setBusy(true);
     try {
       const saved = await api(`/social/journeys/${source.id}`, "PATCH", {
@@ -1242,6 +1264,7 @@ function Journey({ id }: { id: string }) {
       if ((error as Error).name !== "AbortError") toast.error((error as Error).message);
     }
   }
+  if (accountLoading) return <p className="muted">{ui("Loading Reading Journey…")}</p>;
   if (q.isError)
     return (
       <p role="alert">
@@ -1476,9 +1499,12 @@ function Journey({ id }: { id: string }) {
               <label>
                 {ui("Visibility")}
                 <select
+                  key={j.id}
+                  ref={visibilityControl}
                   aria-label={ui("Journey visibility")}
-                  value={draft.visibility}
-                  onChange={(e) => patchDraft({ visibility: e.target.value })}
+                  defaultValue={draft.visibility}
+                  onInput={(e) => patchDraft({ visibility: e.currentTarget.value })}
+                  onChange={(e) => patchDraft({ visibility: e.currentTarget.value })}
                 >
                   <option value="public">{ui("Public")}</option>
                   <option value="followers">{ui("Followers")}</option>

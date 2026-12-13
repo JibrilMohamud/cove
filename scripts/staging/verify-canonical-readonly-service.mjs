@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  assertReviewedServingOwner,
   retainedOwnerDirectory,
   splitOwnerBuildMessage,
 } from "../release/owner-first-paint-artifacts.mjs";
 import { readActiveWorkerVersions } from "../read-active-worker-versions.mjs";
+import { releaseDeployment } from "../release/release-deployment.mjs";
 const account = "d26430caa63ec55f6612e32f36aca5e9";
 const token = process.env.CLOUDFLARE_API_TOKEN;
 const inventoryToken = process.env.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN || token;
@@ -26,6 +28,12 @@ const base = "workers/scripts/cove-canonical-d1-readonly";
 const versions = await readActiveWorkerVersions(get, base);
 assert.equal(versions.length, 1);
 const settings = versions[0];
+if (process.argv.includes("--require-reviewed-owner"))
+  assert.equal(
+    settings.versionId,
+    releaseDeployment.readOnly.version,
+    "Reviewed read service drift",
+  );
 assert.ok(!settings.bindings.some((b) => b.type === "d1"), "Read service cannot have native D1");
 assert.deepEqual(settings.bindings.map((b) => b.name).sort(), [
   "D1_READ_API_TOKEN",
@@ -73,6 +81,13 @@ async function verifyFirstPaintOwner() {
     ),
     "Private fetch owner must be independently deployed before staging",
   );
+  if (process.argv.includes("--require-reviewed-owner")) {
+    const version = await get(
+      "workers/scripts/cove-legal-authority-production/versions/" + owner[0].versionId,
+    );
+    assertReviewedServingOwner(owner[0], version, releaseDeployment);
+    console.log("PASS: currently serving reviewed owner version, provider identity and entrypoint");
+  }
   if (process.argv.includes("--require-split-owner")) {
     const version = await get(
       "workers/scripts/cove-legal-authority-production/versions/" + owner[0].versionId,

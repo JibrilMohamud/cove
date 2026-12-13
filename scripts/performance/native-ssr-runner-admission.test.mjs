@@ -69,16 +69,23 @@ test("protected diagnostics require the final settled deployment, not just geogr
   assert.doesNotMatch(stage, /cloudflare-eight-burst-stability\.mjs/);
 });
 
-test("protected owner artifacts are retained before frontend cleanup and verified twice", () => {
+test("protected owner identity is checked before build, after deploy and after probes", () => {
   const source = readFileSync(".github/workflows/cloudflare-native-ssr-staging.yml", "utf8");
   const stage = source.slice(source.indexOf("  deploy-staging:"));
-  const retain = stage.indexOf("node scripts/release/owner-first-paint-artifacts.mjs retain");
   const before = stage.indexOf(
-    "--owner-first-paint --require-distinct-inventory --require-split-owner",
+    "--owner-first-paint --require-distinct-inventory --require-reviewed-owner",
   );
   const build = stage.indexOf("run: npm run build");
-  const after = stage.indexOf("--ssr --require-distinct-inventory --require-split-owner");
-  assert.ok(retain >= 0 && retain < before && before < build && build < after);
+  const command = "--ssr --require-distinct-inventory --require-reviewed-owner";
+  const after = stage.indexOf(command);
+  const postflight = stage.lastIndexOf(command);
+  const deploy = stage.indexOf("run: node scripts/performance/deploy-cloudflare-staging.mjs");
+  const probes = stage.indexOf("run: node scripts/performance/cloudflare-concurrency.mjs");
+  const complete = stage.indexOf(
+    "run: node scripts/performance/native-ssr-runner-admission.mjs complete",
+  );
+  assert.ok(before >= 0 && before < build && build < deploy && deploy < after);
+  assert.ok(after < probes && probes < postflight && postflight < complete);
   const verify = source.slice(source.indexOf("  verify:"), source.indexOf("  admit-campaign:"));
   const proofBefore = verify.indexOf("node scripts/release/owner-first-paint-artifacts.mjs retain");
   const proofBuild = verify.indexOf("run: npm run build");

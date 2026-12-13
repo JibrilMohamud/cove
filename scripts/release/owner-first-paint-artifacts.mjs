@@ -12,6 +12,36 @@ export function retainedOwnerDirectory(env = process.env) {
   return join(env.RUNNER_TEMP, "cove-owner-first-paint");
 }
 
+// This is the exact currently serving owner, NOT evidence that a locally
+// rebuilt split module is byte-for-byte deployed. The existing split-build
+// digest check remains available for candidate module promotion.
+export function assertReviewedServingOwner(active, version, manifest) {
+  assert.equal(manifest.cutoverVerified, true);
+  assert.equal(manifest.owner.enabled, true);
+  assert.equal(active.versionId, manifest.owner.version, "Reviewed owner version drift");
+  assert.equal(active.percentage, 100);
+  assert.equal(version.id, manifest.owner.version);
+  const proof = manifest.owner.firstPaintProviderIdentity;
+  assert.match(proof?.etag || "", /^[a-f0-9]{64}$/);
+  assert.match(proof?.sourceSha || "", /^[a-f0-9]{40}$/);
+  assert.equal(proof.sourceSha, manifest.runtimeRefresh?.sourceSha);
+  assert.equal(
+    version.resources?.script?.etag,
+    proof.etag,
+    "Reviewed owner provider identity drift",
+  );
+  assert.equal(version.annotations?.["workers/commit_sha"], proof.sourceSha);
+  const entrypoint = version.resources?.script?.named_handlers?.find(
+    (handler) => handler.name === "CoveStorefrontReadEntrypoint",
+  );
+  assert.ok(entrypoint?.handlers?.includes("fetch"), "Reviewed owner fetch entrypoint missing");
+  assert.equal(
+    active.bindings.find((binding) => binding.name === "COVE_RIGHTS_OWNER_ENABLED")?.text,
+    "1",
+    "Reviewed owner is disabled",
+  );
+}
+
 export function splitOwnerBuildMessage(directory) {
   const [read, ui] = modules.map((name) =>
     createHash("sha256")

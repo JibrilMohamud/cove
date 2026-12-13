@@ -7,6 +7,7 @@ import {
   retainedOwnerDirectory,
   retainOwnerArtifacts,
   splitOwnerBuildMessage,
+  assertReviewedServingOwner,
 } from "./owner-first-paint-artifacts.mjs";
 
 test("pre-build and post-build owner checks use the same retained module bytes", () => {
@@ -40,4 +41,67 @@ test("pre-build and post-build owner checks use the same retained module bytes",
 test("artifact verification requires an absolute runner directory", () => {
   assert.throws(() => retainedOwnerDirectory({}));
   assert.throws(() => retainedOwnerDirectory({ RUNNER_TEMP: ".output" }));
+});
+
+test("current-owner staging pins provider identity and source, not obsolete split-build label", () => {
+  const id = "a".repeat(8) + "-aaaa-aaaa-aaaa-" + "a".repeat(12);
+  const sourceSha = "b".repeat(40);
+  const etag = "c".repeat(64);
+  const manifest = {
+    cutoverVerified: true,
+    owner: { enabled: true, version: id, firstPaintProviderIdentity: { etag, sourceSha } },
+    runtimeRefresh: { sourceSha },
+  };
+  const active = {
+    versionId: id,
+    percentage: 100,
+    bindings: [{ name: "COVE_RIGHTS_OWNER_ENABLED", text: "1" }],
+  };
+  const version = {
+    id,
+    annotations: { "workers/commit_sha": sourceSha, "workers/message": "unrelated release label" },
+    resources: {
+      script: {
+        etag,
+        named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
+      },
+    },
+  };
+  assert.doesNotThrow(() => assertReviewedServingOwner(active, version, manifest));
+  for (const mutate of [
+    (a, v, m) => {
+      a.versionId = "other";
+    },
+    (a, v, m) => {
+      a.percentage = 99;
+    },
+    (a, v, m) => {
+      a.bindings[0].text = "0";
+    },
+    (a, v, m) => {
+      v.id = "other";
+    },
+    (a, v, m) => {
+      v.resources.script.etag = "d".repeat(64);
+    },
+    (a, v, m) => {
+      v.annotations["workers/commit_sha"] = "d".repeat(40);
+    },
+    (a, v, m) => {
+      v.resources.script.named_handlers = [];
+    },
+    (a, v, m) => {
+      delete m.owner.firstPaintProviderIdentity;
+    },
+    (a, v, m) => {
+      m.runtimeRefresh.sourceSha = "d".repeat(40);
+    },
+    (a, v, m) => {
+      m.cutoverVerified = false;
+    },
+  ]) {
+    const [a, v, m] = structuredClone([active, version, manifest]);
+    mutate(a, v, m);
+    assert.throws(() => assertReviewedServingOwner(a, v, m));
+  }
 });
