@@ -8,7 +8,7 @@ import {
   percentile,
   productionOrigin,
   safeProbeTelemetry,
-  nativeFirstPaintProof,
+  nativeLiveRightsProof,
 } from "../check-production-storefront-performance.mjs";
 
 // Runs AFTER every cold HTTP trial. Browser asset requests must never warm
@@ -168,13 +168,17 @@ try {
         // otherwise accepted wire values). Telemetry must NEVER abort browser
         // hydration checks; parse only the two numeric allowlisted fields.
         try {
-          const headerValues = response.headers();
+          const headerValues = await response.allHeaders();
+          const timings = (await response.headersArray())
+            .filter(({ name }) => name.toLowerCase() === "server-timing")
+            .map(({ value }) => value);
+          if (timings.length) headerValues["server-timing"] = timings.join(", ");
           responseTelemetry = safeProbeTelemetry(
             { get: (name) => headerValues[name.toLowerCase()] ?? null },
             0,
             0,
           );
-          responseTelemetry.nativeFirstPaintProof = nativeFirstPaintProof({
+          responseTelemetry.nativeFirstPaintProof = nativeLiveRightsProof({
             get: (name) => headerValues[name.toLowerCase()] ?? null,
           });
           delete responseTelemetry.ttfbMs;

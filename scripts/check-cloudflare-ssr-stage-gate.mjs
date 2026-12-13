@@ -17,6 +17,27 @@ try {
   const { rejectUnauthenticatedStagingRequest, stageNoStore, isStagingStaticAsset } = await import(
     path.join(dir, "gate.mjs")
   );
+  await build({
+    entryPoints: ["src/lib/native-stage-ingress.server.ts"],
+    bundle: true,
+    platform: "browser",
+    format: "esm",
+    outfile: path.join(dir, "native.mjs"),
+    logLevel: "silent",
+  });
+  const { stageStaticCoverPath } = await import(path.join(dir, "native.mjs"));
+  assert.equal(stageStaticCoverPath("https://www.covereads.com/covers/1.jpg"), "/covers/1.jpg");
+  assert.equal(stageStaticCoverPath("https://www.covereads.com/covers/1000.png"), "/covers/1000.png");
+  for (const url of [
+    "https://covereads.com/covers/1.jpg",
+    "https://www.covereads.com/covers/1.jpg?token=private",
+    "https://www.covereads.com/covers/../private/1.jpg",
+    "https://www.covereads.com/api/fore/books/prd_x/cover",
+    "https://other.example/covers/1.jpg",
+    "https://www.covereads.com/covers/1.epub",
+    null,
+  ])
+    assert.equal(stageStaticCoverPath(url), null);
   const token = "a".repeat(64);
   const env = { COVE_SSR_STAGING: "1", COVE_SSR_STAGING_GATE_KEY: token };
   const request = (headers = {}, method = "GET") =>

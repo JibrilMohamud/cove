@@ -62,9 +62,8 @@ jobs:
               gh api --method POST "$endpoint/dispatches" --input -
             echo "Requested $file at $GITHUB_SHA; existing protected environment and all admission checks still apply."
           }
-          # This change affects only the isolated phase reader. The current
-          # native and frontend campaigns were already dispatched on ddc06bec.
-          dispatch cove-protected-canonical-phase-staging.yml confirm_isolated_readonly_only
+          # Re-exercise the actual native stage after the cover/proof repair.
+          dispatch cloudflare-native-ssr-staging.yml confirm_isolated_stage_only
   request-current-verification:
     if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

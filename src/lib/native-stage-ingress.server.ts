@@ -27,6 +27,37 @@ type StageEnv = OwnerFirstPaintClientEnv & {
 
 const origin = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev";
 
+// Public static cover bytes are already in the reviewed stage asset bundle.
+// Do not send the bearer to production, relax CORP, or proxy arbitrary URLs.
+export function stageStaticCoverPath(value: string | null): string | null {
+  return /^https:\/\/www\.covereads\.com\/covers\/[0-9]+\.(?:jpg|png)$/.test(value || "")
+    ? value!.slice("https://www.covereads.com".length)
+    : null;
+}
+
+type CoverElement = {
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+};
+type CoverRewriter = {
+  on(selector: string, handler: { element(element: CoverElement): void }): CoverRewriter;
+  transform(response: Response): Response;
+};
+
+function stageSameOriginCovers(response: Response): Response {
+  const { HTMLRewriter } = globalThis as unknown as {
+    HTMLRewriter: new () => CoverRewriter;
+  };
+  return new HTMLRewriter()
+    .on("img[src]", {
+      element(element) {
+        const path = stageStaticCoverPath(element.getAttribute("src"));
+        if (path) element.setAttribute("src", path);
+      },
+    })
+    .transform(response);
+}
+
 /** Actual Workers entry before Nitro initializes. No alternative authority,
  * cache, warmup or benchmark-specific response. Non-homepage journeys retain
  * the original native Request and bindings at the framework boundary. */
@@ -65,10 +96,14 @@ export async function nativeStageIngress(
   if (!response) return fallback();
   const secured = seal(response);
   const resultHeaders = new Headers(secured.headers);
-  resultHeaders.append("server-timing", "cove_native_ingress;dur=0");
-  return new Response(secured.body, {
+  resultHeaders.set(
+    "server-timing",
+    [resultHeaders.get("server-timing"), "cove_native_ingress;dur=0"].filter(Boolean).join(", "),
+  );
+  const sealed = new Response(secured.body, {
     status: secured.status,
     statusText: secured.statusText,
     headers: resultHeaders,
   });
+  return sealed.ok ? stageSameOriginCovers(sealed) : sealed;
 }
