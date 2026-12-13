@@ -5,6 +5,9 @@ on:
       - "infra/publication-source/**"
       - "scripts/release/catalog-metadata-shadow*"
       - "scripts/check-catalog-metadata-shadow.mjs"
+      - "scripts/check-catalog-recovery.mjs"
+      - "src/storefront-strangler/production-quarantine-metadata.ts"
+      - "src/storefront-strangler/production-recovery-first-paint.ts"
       - "scripts/release/catalog-shadow-*"
       - "src/storefront-strangler/catalog-shadow-source.*"
       - "src/storefront-strangler/production-consolidated-owner.worker.ts"
@@ -27,4 +30,5 @@ jobs:
       - run: node --test scripts/check-catalog-metadata-shadow.mjs
       - run: npm ci --no-audit --no-fund
       - run: npx esbuild scripts/release/catalog-shadow-sync.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/catalog-shadow-sync.mjs
+      - run: node scripts/check-catalog-recovery.mjs
       - run: node --test scripts/check-ops-http-buffer.mjs
