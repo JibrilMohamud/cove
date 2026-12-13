@@ -1,5 +1,5 @@
 import unittest
-from workflow_health import classify, triggers
+from workflow_health import classify, triggers, event_branches, inspect_lane
 
 
 class WorkflowHealthTests(unittest.TestCase):
@@ -7,6 +7,24 @@ class WorkflowHealthTests(unittest.TestCase):
         self.assertEqual(set(triggers("on: [push, pull_request]\n")), {"push", "pull_request"})
         self.assertEqual(set(triggers("on:\n  schedule:\n    - cron: '0 * * * *'\n  workflow_dispatch:\n")), {"schedule", "workflow_dispatch"})
         self.assertEqual(set(triggers("on: push\n")), {"push"})
+
+    def test_literal_push_branch_filters_are_not_redirected_to_main(self):
+        config = triggers("on:\n  push:\n    branches: [fix/catalog-cover-and-detail-first-open]\n    paths: ['scripts/**']\n")
+        self.assertEqual(event_branches("push", config["push"]), ("fix/catalog-cover-and-detail-first-open",))
+        self.assertEqual(event_branches("push", {"branches": ["main", "release"]}), ("main", "release"))
+        self.assertEqual(event_branches("push", {"branches": ["release/**"]}), (None,))
+        self.assertEqual(event_branches("push", {"tags": ["v*"]}), (None,))
+        self.assertEqual(event_branches("schedule", None), ("main",))
+
+        class FakeApi:
+            def get(self, path, **query):
+                if query != {"event": "push", "per_page": 1, "branch": "fix/catalog-cover-and-detail-first-open"}:
+                    raise AssertionError(query)
+                return {"workflow_runs": [{"status": "completed", "conclusion": "success"}]}
+
+        row = inspect_lane(FakeApi(), {"id": 1, "path": ".github/workflows/cove-epub-cover-backfill.yml"}, "push", "fix/catalog-cover-and-detail-first-open")
+        self.assertEqual(row["status"], "PASSED")
+        self.assertEqual(row["branch"], "fix/catalog-cover-and-detail-first-open")
 
     def test_never_treat_skips_or_pending_as_live_passes(self):
         success = {"status": "completed", "conclusion": "success"}

@@ -19,6 +19,7 @@ MAIN_EVENTS = {"push", "schedule", "workflow_dispatch", "workflow_run"}
 PROTECTED_JOBS = {
     "cloudflare-native-ssr-staging.yml": ("deploy-staging", "licensed-acceptance"),
     "cove-protected-canonical-phase-staging.yml": ("protected_cold_and_concurrency",),
+    "cloudflare-full-app-candidate.yml": ("candidate-deploy",),
 }
 OPTIONAL_SCHEDULE = {"isolated-music-high-throughput-qa.yml"}
 SELF = "cove-workflow-health.yml"
@@ -33,6 +34,22 @@ def triggers(source):
     if not isinstance(value, dict):
         raise ValueError("Missing or invalid workflow triggers")
     return value
+
+
+def event_branches(event, config):
+    """Use literal push branch filters, not an unrelated main run.
+    For wildcard/tag-only filters inspect the latest event across refs.
+    Scheduled/manual main operations retain their reviewed-main lane.
+    """
+    if event == "push" and isinstance(config, dict):
+        branches = config.get("branches")
+        if isinstance(branches, list) and branches:
+            if all(isinstance(b, str) and b and not any(c in b for c in "*?[]!+\\") for b in branches):
+                return tuple(dict.fromkeys(branches))
+            return (None,)
+        if config.get("tags") or config.get("branches-ignore"):
+            return (None,)
+    return ("main",) if event in MAIN_EVENTS else (None,)
 
 
 def classify(run, required_jobs=(), jobs=(), optional=False):
@@ -109,10 +126,10 @@ def run_record(run):
              "conclusion", "run_attempt", "html_url")}
 
 
-def inspect_lane(api, workflow, event):
+def inspect_lane(api, workflow, event, branch):
     query = {"event": event, "per_page": 1}
-    if event in MAIN_EVENTS:
-        query["branch"] = "main"
+    if branch is not None:
+        query["branch"] = branch
     response = api.get("/actions/workflows/" + str(workflow["id"]) + "/runs", **query)
     run = next(iter(response["workflow_runs"]), None)
     file = Path(workflow["path"]).name
@@ -121,7 +138,7 @@ def inspect_lane(api, workflow, event):
     if run and run["status"] == "completed" and (required or event == "schedule"):
         jobs = api.pages("/actions/runs/" + str(run["id"]) + "/jobs", "jobs", filter="latest")
     status = classify(run, required, jobs, event == "schedule" and file in OPTIONAL_SCHEDULE)
-    return {"path": workflow["path"], "event": event, "status": status,
+    return {"path": workflow["path"], "event": event, "branch": branch, "status": status,
             "run": run_record(run), "jobs": [{"name": j["name"], "conclusion": j["conclusion"]}
                                              for j in jobs]}
 
@@ -156,7 +173,7 @@ def build_report(api):
         if state == "active":
             for event in events:
                 if event not in ("pull_request", "workflow_call"):
-                    tasks.append((workflow, event))
+                    tasks.extend((workflow, event, branch) for branch in event_branches(event, events[event]))
     prs = api.pages("/pulls", state="open")
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         lanes = list(pool.map(lambda pair: inspect_lane(api, *pair), tasks))
@@ -183,6 +200,7 @@ def build_report(api):
         "openPullRequests": pr_results, "draftPullRequests": sum(p["draft"] for p in prs),
         "exceptions": exceptions, "allObservedLanesPassed": not exceptions,
         "limits": ["Path-filtered workflows may have older source SHAs.",
+                   "Literal push branches are inspected independently; wildcard/tag lanes use the latest event across refs.",
                    "Latest observed outcomes are not a guarantee against future failures.",
                    "Manual workflows with no run are unverified; optional disabled QA is not a pass.",
                    "Draft PRs and workflow_call are inventoried but not certified as independent runs.",
@@ -209,7 +227,10 @@ def main():
         run = row.get("run") or {}
         name = row.get("path") or ("PR #" + str(row.get("pr")) + " " + row.get("name", ""))
         link = "[run](" + run["html_url"] + ")" if run.get("html_url") else "-"
-        lines.append("| " + name.replace("|", "\\|") + " | " + row.get("event", "-")
+        event = row.get("event", "-")
+        if row.get("branch"):
+            event += " (" + row["branch"] + ")"
+        lines.append("| " + name.replace("|", "\\|") + " | " + event.replace("|", "\\|")
                      + " | " + row["status"] + " | " + link + " |")
     lines.extend(["", "Full inventory, exact run SHAs and job outcomes: workflow-health.json."])
     summary = "\n".join(lines) + "\n"
