@@ -68,6 +68,9 @@ export default {
       throw Error("catalog_shadow_sync_not_enrolled");
     const result = await refreshCatalogShadow(shadowBindingAdapter(env), {
       account: "private-binding",
+      // A rebuild must not monopolize the live primary. Stable generations
+      // read only the revision; rebuild work is at most two 500-row pages per tick.
+      pages: 2,
       deltaEnabled: true,
     });
     console.info(JSON.stringify({ event: "catalog_shadow_sync", ...result }));
