@@ -173,9 +173,16 @@ jobs:
           set -euo pipefail
           failures=0
           for trial in 1 2 3; do
-            KEY="$COVE_STRANGLER_STAGE_KEY"
+            # An identical secret write can be a provider no-op. Each cold trial
+            # must independently deploy a new, masked ingress credential.
+            KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+            echo "::add-mask::$KEY"
+            test "$KEY" != "$COVE_STRANGLER_STAGE_KEY"
             export COVE_STAGE_SECRET_ROTATION_EPOCH_MS="$(node -p 'Date.now()')"
             printf '%s' "$KEY" | npm exec --yes --package=wrangler@4.151.0 -- wrangler secret put COVE_SSR_STAGING_GATE_KEY --config .output/strangler/protected-capacity.stage.jsonc
+            export COVE_STRANGLER_STAGE_KEY="$KEY"
+            echo "COVE_STRANGLER_STAGE_KEY=$KEY" >> "$GITHUB_ENV"
+            unset KEY
             node scripts/staging/wait-strangler-secret-deployment.mjs
             if ! COVE_STRANGLER_MODE=cold node scripts/staging/check-strangler-live-capacity.mjs; then
               failures=$((failures + 1))
