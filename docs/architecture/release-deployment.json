@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "a6be0828-e8e3-47bf-9ebe-15f310dd624c",
+    "version": "5037b1a9-2ee3-41e5-8c9a-8069b006ea20",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "5cc431067c9dc497e86a1b354a86bf4001bf1417ee911491a18a864761ee49e4",
+    "moduleSha256": "6ecb44db7b241d384c26f1995d7cf3bed7cc6fad34dcbfcc5f76fbe59234c10d",
     "firstPaintProviderIdentity": {
-      "etag": "7cca7e64cbe04428612ea3de344dd5b65d840ec7cc28ff7b6edaceccf4a9adab",
-      "sourceSha": "898a4a01ed30029581acc1d716b84758fd062f60"
+      "etag": "07425fa8087ce4234e2c9394b7824baddc2aaf4c445d17014a41c2a83eb0c8e7",
+      "sourceSha": "0a775619390413b9763df10ab93430f4479a78f4"
     }
   },
   "gateway": {
@@ -108,13 +108,13 @@
     "primaryBound": false
   },
   "ownerMaintenanceRefresh": {
-    "sourceSha": "898a4a01ed30029581acc1d716b84758fd062f60",
-    "testedPullRequest": 1017,
-    "ownerBuildRunId": 49072566695,
-    "previousServingOwnerVersion": "6235c210-ea9b-4ef6-bed6-2dd0c2354c06",
+    "sourceSha": "0a775619390413b9763df10ab93430f4479a78f4",
+    "testedPullRequest": 1023,
+    "ownerBuildRunId": 49132504682,
+    "previousServingOwnerVersion": "a6be0828-e8e3-47bf-9ebe-15f310dd624c",
     "bindingCountPreserved": 51,
     "providerBindingsIdentical": true,
-    "providerVersionObservedAt": "2026-12-13T05:52:23.151612Z",
+    "providerVersionObservedAt": "2026-12-13T16:28:59.246Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true
