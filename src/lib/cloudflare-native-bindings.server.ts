@@ -10,6 +10,7 @@ import { nativeAppConfigured } from "./native-app-api";
 // Only the exact live-read native SSR staging Worker may reuse completed
 // public display/market data across its request-local read facades.
 const nativeStagePresentationScope = Object.freeze({});
+const phaseStagePresentationScope = Object.freeze({});
 const presentationScopes = new WeakMap<object, object>();
 export function readonlyPresentationScope(db: object): object {
   return presentationScopes.get(db) ?? db;
@@ -36,6 +37,16 @@ export async function resolveNativeWorkerBindings(
   const current =
     provided && typeof provided === "object" ? (provided as Record<string, unknown>) : {};
   function readonly(worker: Record<string, unknown>) {
+    const scope = (db: object) => {
+      if (worker.COVE_SSR_STAGING === "1") {
+        const origin = new URL(request.url).origin;
+        if (origin === "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev")
+          presentationScopes.set(db, nativeStagePresentationScope);
+        else if (origin === "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev")
+          presentationScopes.set(db, phaseStagePresentationScope);
+      }
+      return db;
+    };
     const stageFetch = worker.COVE_CANONICAL_READONLY_FETCH === "1";
     const rpc = worker.COVE_CANONICAL_READONLY_RPC === "1";
     if (!stageFetch && !rpc) return worker;
@@ -48,17 +59,14 @@ export async function resolveNativeWorkerBindings(
       // credential and provider-primary-only checks are unchanged.
       if (worker.COVE_SSR_STAGING !== "1" || typeof service?.fetch !== "function")
         throw new Error("Invalid staging fetch read bindings");
-      return { ...worker, DB: canonicalReadonlyD1(canonicalReadonlyFetchTransport(service)) };
+      return {
+        ...worker,
+        DB: scope(canonicalReadonlyD1(canonicalReadonlyFetchTransport(service))),
+      };
     }
     if (typeof service?.query !== "function")
       throw new Error("Invalid canonical read-only bindings");
-    const db = canonicalReadonlyD1(service);
-    if (
-      worker.COVE_SSR_STAGING === "1" &&
-      new URL(request.url).origin ===
-        "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev"
-    )
-      presentationScopes.set(db, nativeStagePresentationScope);
+    const db = scope(canonicalReadonlyD1(service));
     return { ...worker, DB: db };
   }
   if (

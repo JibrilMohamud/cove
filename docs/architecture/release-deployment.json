@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
+    "version": "6235c210-ea9b-4ef6-bed6-2dd0c2354c06",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "3fc3f1adabe9c725b71bc9730afa064cd09bde6cdfb6550f50f6912b407cd3de",
+    "moduleSha256": "515054a9a0340a7e9aaee728ede10174a72b83f82722731655cb697ae5432123",
     "firstPaintProviderIdentity": {
-      "etag": "c9a6bd28d251f4f5f95bfa1ce89487aa9a6b1d8ff2edf967d540367a2726ea58",
-      "sourceSha": "57bfe7a117d68fa3f877dd604581069d61a93c05"
+      "etag": "ab15f11809c960bce1355ee255a8bade77b2e6ac1cd5e94d1520696554a3ba0a",
+      "sourceSha": "b849b963bb7403b39b363bd5268207f9e1d08103"
     }
   },
   "gateway": {
@@ -26,7 +26,7 @@
     "version": "f252025f-04c4-4e71-a9e9-134ee3f4c6c3"
   },
   "rollback": {
-    "ownerVersion": "a09b3d1c-34f2-496d-aa3e-f9a1a7637b70",
+    "ownerVersion": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
     "gatewayVersion": "25b6a3be-cff4-4fa9-b8c2-15c205121e8b",
     "providerVerified": true,
     "verifiedAt": "2026-11-29T18:46:19.155Z",
@@ -83,24 +83,27 @@
     "refreshKeepsIdenticalBindingAuthority": true
   },
   "runtimeRefresh": {
-    "sourceSha": "57bfe7a117d68fa3f877dd604581069d61a93c05",
-    "testedPullRequest": 993,
-    "ownerBuildRunId": 48953413315,
+    "sourceSha": "b849b963bb7403b39b363bd5268207f9e1d08103",
+    "testedPullRequest": 1015,
+    "ownerBuildRunId": 49067649118,
     "initialCutoverOwnerVersion": "96d56efa-20e2-4175-a0b8-9e2f34b1c1ad",
     "initialCutoverOwnerModuleSha256": "30391a46110814c1530c2a43fe79c38fa9878500993b0b47331cb221ed855f58",
-    "previousServingOwnerVersion": "2b0628d1-1403-4b5b-8698-c437e744a4a4",
+    "previousServingOwnerVersion": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
     "rollbackRetained": true,
     "rollbackRehearsalVerified": false,
     "bindingCountPreserved": 51,
     "liveReadinessProducts": 82247,
-    "publicHomepageVerified": true
+    "publicHomepageVerified": true,
+    "observedAt": "2026-12-13T04:54:42.630438+00:00",
+    "cookieBootstrapVerified": true,
+    "persuasionReaderVerified": true
   },
   "frontend": {
     "script": "cove-app-production",
-    "version": "b6ab53a8-8aa3-44bd-b227-405fdece7630",
-    "sourceSha": "b30d05139b2b21c82a573ea734a82ebbeb84c396",
-    "buildRunId": 49047000794,
-    "rollbackVersion": "1a90e739-df35-4aa6-900c-4562c27ff664",
+    "version": "96f841cb-72c9-4aaa-bac9-32ca89409d80",
+    "sourceSha": "976b030fb9ed250e2fe4fff9ea30d65181def8e0",
+    "buildRunId": 49068555857,
+    "rollbackVersion": "abe595d0-5c51-4ddb-b1b9-6e18c37aa0d1",
     "publicSmokeVerified": true,
     "primaryBound": false
   }

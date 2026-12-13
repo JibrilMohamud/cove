@@ -9,6 +9,8 @@ on:
       - "scripts/staging/restore-canonical-phase-workers.mjs"
       - "scripts/staging/restore-canonical-phase-workers.test.mjs"
       - "scripts/staging/wait-canonical-phase-stage-version.mjs"
+      - "src/lib/cloudflare-native-bindings.server.ts"
+      - "scripts/check-cloudflare-native-bindings.mjs"
       - "scripts/performance/cloudflare-concurrency.mjs"
       - "scripts/performance/canonical-stage-thresholds.mjs"
       - "scripts/staging/phase-placement-readiness.mjs"
