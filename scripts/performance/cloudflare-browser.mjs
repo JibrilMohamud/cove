@@ -216,7 +216,18 @@ try {
                     : resource.initiatorType === "link"
                       ? "link"
                       : "other";
-              const bucket = acc[category] || { count: 0, lastResponseEndMs: 0 };
+              const bucket = acc[category] || {
+                count: 0,
+                lastResponseEndMs: 0,
+                transferBytes: 0,
+                encodedBodyBytes: 0,
+                maxRequestDelayMs: 0,
+                maxResponseDurationMs: 0,
+              };
+              bucket.transferBytes += resource.transferSize || 0;
+              bucket.encodedBodyBytes += resource.encodedBodySize || 0;
+              bucket.maxRequestDelayMs = Math.max(bucket.maxRequestDelayMs, Math.round(resource.requestStart - resource.startTime));
+              bucket.maxResponseDurationMs = Math.max(bucket.maxResponseDurationMs, Math.round(resource.responseEnd - resource.responseStart));
               bucket.count++;
               bucket.lastResponseEndMs = Math.max(
                 bucket.lastResponseEndMs,
