@@ -1,0 +1,22 @@
+name: Isolated catalog shadow
+on:
+  pull_request:
+    paths:
+      - "infra/publication-source/**"
+      - "scripts/release/catalog-metadata-shadow*"
+      - "scripts/release/catalog-shadow-*"
+      - ".github/workflows/isolated-catalog-shadow.yml"
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node --test scripts/release/catalog-metadata-shadow.test.mjs
