@@ -179,6 +179,20 @@ try {
   });
   assert.equal(readonlyPresentationScope(nonStage.DB), nonStage.DB);
   assert.equal(readonlyPresentationScope(fetched.DB), fetched.DB);
+  const phaseStage = new Request(
+    "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev/",
+  );
+  const phaseA = await resolveNativeWorkerBindings(phaseStage, fetchBinding);
+  const phaseB = await resolveNativeWorkerBindings(phaseStage, fetchBinding);
+  assert.notEqual(phaseA.DB, phaseB.DB, "Fetch transport retains request-owned D1 facades");
+  assert.equal(readonlyPresentationScope(phaseA.DB), readonlyPresentationScope(phaseB.DB));
+  assert.notEqual(readonlyPresentationScope(phaseA.DB), readonlyPresentationScope(a.DB));
+  assert.notEqual(readonlyPresentationScope(phaseA.DB), phaseA.DB);
+  const beforeReads = privateFetchCalls;
+  await phaseA.DB.prepare("SELECT 11").all();
+  await phaseB.DB.prepare("SELECT 11").all();
+  assert.equal(privateFetchCalls, beforeReads + 2, "Public display scope never caches live SQL");
+  await assert.rejects(() => phaseA.DB.prepare("DELETE FROM products").run(), /read-only/);
   console.log("Cloudflare-native D1 binding handoff and legal country isolation: PASS");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
