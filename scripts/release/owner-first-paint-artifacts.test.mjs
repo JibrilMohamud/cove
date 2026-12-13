@@ -145,7 +145,39 @@ test("repository manifest satisfies the same identity contract as the live verif
       id: receipt.previousServingOwnerVersion,
       resources: { bindings: baseline },
     };
-    if (receipt.transition === "catalog-shadow-reader-serving") {
+    if (receipt.transition === "legacy-audio-domain-serving") {
+      baseline[1] = {
+        name: "OPS_HTTP_BUFFER",
+        type: "queue",
+        queue_name: "cove-ops-http-buffer-v1",
+      };
+      baseline[2] = { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" };
+      baseline[3] = {
+        name: "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
+        type: "plain_text",
+        text: "1",
+      };
+      baseline[4] = { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" };
+      baseline[5] = {
+        name: "CATALOG_SHADOW_READER",
+        type: "service",
+        service: "cove-catalog-shadow-reader",
+        environment: "production",
+      };
+      baseline[6] = { name: "CATALOG_SHADOW_PROBE_TOKEN", type: "secret_text" };
+      baseline[7] = {
+        name: "COVE_CATALOG_SHADOW_SERVING_ENABLED",
+        type: "plain_text",
+        text: "1",
+      };
+      const target = releaseDeployment.legacyAudioIsolationEnrollment.targetDb;
+      bindings = [
+        ...baseline,
+        { name: "LEGACY_AUDIO_DB", type: "d1", id: target, database_id: target },
+        { name: "COVE_LEGACY_AUDIO_ENABLED", type: "plain_text", text: "1" },
+        { name: "COVE_LEGACY_AUDIO_DB_ID", type: "plain_text", text: target },
+      ];
+    } else if (receipt.transition === "catalog-shadow-reader-serving") {
       baseline[1] = {
         name: "OPS_HTTP_BUFFER",
         type: "queue",
@@ -242,6 +274,23 @@ test("repository manifest satisfies the same identity contract as the live verif
       assert.throws(() => assertReviewedServingOwner(a, version, m, p));
     }
     assert.throws(() => assertReviewedServingOwner(active, version, releaseDeployment));
+    if (receipt.transition === "legacy-audio-domain-serving") {
+      for (const [name, field, value] of [
+        ["LEGACY_AUDIO_DB", "id", "wrong"],
+        ["LEGACY_AUDIO_DB", "database_id", "wrong"],
+        ["COVE_LEGACY_AUDIO_ENABLED", "text", "0"],
+        ["COVE_LEGACY_AUDIO_DB_ID", "text", "wrong"],
+      ]) {
+        const a = structuredClone(active);
+        a.bindings.find((binding) => binding.name === name)[field] = value;
+        assert.throws(() => assertReviewedServingOwner(a, version, releaseDeployment, previous));
+      }
+      for (const key of ["sourceSealed", "targetActive", "rollbackRequiresReconciliation"]) {
+        const m = structuredClone(releaseDeployment);
+        m.legacyAudioIsolationEnrollment[key] = false;
+        assert.throws(() => assertReviewedServingOwner(active, version, m, previous));
+      }
+    }
     if (receipt.transition === "catalog-shadow-reader-serving") {
       for (const [name, field, value] of [
         ["CATALOG_SHADOW_READER", "service", "wrong"],
