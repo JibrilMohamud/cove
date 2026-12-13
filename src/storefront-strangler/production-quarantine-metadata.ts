@@ -104,6 +104,86 @@ function sourceCover(row: CatalogRow): Record<string, string> {
   return { "image/jpeg": cover };
 }
 const recoveryCatalogRowLimit = 100_000;
+
+/**
+ * Closed, anonymous bibliographic projection. Read replication is advisory:
+ * the provider may choose primary or replica. Both the page and its optional
+ * exact count share one D1 session for sequential consistency. Neither the
+ * native handle nor arbitrary SQL is exposed to another Worker or the browser.
+ * The caller must still obtain fresh owner authorization before adding rights,
+ * download links or offers. Never fall back to an unbounded primary query.
+ */
+export async function quarantineCatalogReplicaResponse(
+  request: Request,
+  primary: CatalogDB | undefined,
+  preview = false,
+) {
+  const native = primary as
+    (CatalogDB & { withSession?: (mode: "first-unconstrained") => CatalogDB }) | undefined;
+  if (typeof native?.withSession !== "function")
+    throw Error("recovery_catalog_replica_session_unavailable");
+  const session = native.withSession("first-unconstrained");
+  let reads = 0,
+    replicaReads = 0;
+  const started = performance.now();
+  type Statement = ReturnType<CatalogDB["prepare"]>;
+  const wrap = (statement: Statement): Statement => {
+    const all = async <T>() => {
+      const result = (await statement.all<T>()) as {
+        success?: boolean;
+        results: T[];
+        meta?: { served_by_primary?: boolean; changes?: number; rows_written?: number };
+      };
+      if (
+        result.success !== true ||
+        !Array.isArray(result.results) ||
+        typeof result.meta?.served_by_primary !== "boolean" ||
+        (result.meta.changes !== undefined && result.meta.changes !== 0) ||
+        (result.meta.rows_written !== undefined && result.meta.rows_written !== 0)
+      )
+        throw Error("recovery_catalog_read_receipt_unverified");
+      reads++;
+      if (!result.meta.served_by_primary) replicaReads++;
+      return result;
+    };
+    return {
+      bind: (...args) => wrap(statement.bind(...args)),
+      all,
+      first: async <T>() => (await all<T>()).results[0] ?? null,
+      run: async () => {
+        throw Error("recovery_catalog_write_denied");
+      },
+    };
+  };
+  const presentation: CatalogDB = {
+    prepare(sql) {
+      if (
+        (!sql.startsWith("SELECT COALESCE(p.public_id,p.id) public_id,") &&
+          !sql.startsWith("SELECT COUNT(*) AS total")) ||
+        !sql.includes("catalog_search_documents") ||
+        /;|--|\/\*/.test(sql) ||
+        /\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|PRAGMA|ATTACH|DETACH|LOAD_EXTENSION)\b/i.test(
+          sql,
+        )
+      )
+        throw Error("recovery_catalog_statement_denied");
+      return wrap(session.prepare(sql));
+    },
+    batch: async () => {
+      throw Error("recovery_catalog_batch_denied");
+    },
+  };
+  const response = await quarantineCatalogResponse(request, presentation, preview);
+  console.info(
+    JSON.stringify({
+      event: "recovery_catalog_presentation_read",
+      reads,
+      replicaReads,
+      clockMs: performance.now() - started,
+    }),
+  );
+  return response;
+}
 export async function quarantineCatalogResponse(request: Request, db: CatalogDB, preview = false) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>

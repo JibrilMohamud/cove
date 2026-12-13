@@ -75,11 +75,18 @@ try {
   assert.match(producerRankedCandidateSql, /possible_country_allow AS MATERIALIZED/);
   assert.match(producerRankedCandidateSql, /rgt.territory_code IN \(\?,\?,\?,\?\)/);
   assert.match(producerRankedCandidateSql, /INDEXED BY idx_rights_grant_territories_lookup/);
-  assert.match(producerRankedCandidateSql, /CROSS JOIN catalog_search_documents/);
+  assert.match(producerRankedCandidateSql, /possible_currency AS MATERIALIZED/);
+  assert.match(producerRankedCandidateSql, /ranked AS MATERIALIZED/);
+  assert.match(
+    producerRankedCandidateSql,
+    /FROM catalog_search_documents d INDEXED BY idx_search_popular_stable/,
+  );
+  assert.match(producerRankedCandidateSql, /CROSS JOIN possible_currency currency_gate/);
+  assert.match(producerRankedCandidateSql, /CROSS JOIN ranked/);
   assert.match(producerRankedCandidateSql, /FROM retail_product_availability_rows rpa/);
   const plan = await db
     .prepare("EXPLAIN QUERY PLAN " + producerRankedCandidateSql)
-    .bind(...indexedCountrySpellings("ZZ"), "USD", "ZZ", 128)
+    .bind(...indexedCountrySpellings("ZZ"), "USD", "USD", "ZZ", 128)
     .all();
   assert.ok(
     plan.results.some((row) =>
@@ -93,7 +100,7 @@ try {
     const prior = await db.prepare(originalRankedSql).bind(currency, country, 128).all();
     const indexed = await db
       .prepare(producerRankedCandidateSql)
-      .bind(...indexedCountrySpellings(country), currency, country, 128)
+      .bind(...indexedCountrySpellings(country), currency, currency, country, 128)
       .all();
     assert.deepEqual(
       indexed.results.map((row) => String(row.product_id)),
@@ -102,6 +109,30 @@ try {
     );
     return indexed.results.length;
   }
+  // The outer gates must not force a whole-catalog sort. Only the materialized
+  // bounded result may be sorted; the inner ranked scan uses the stable index.
+  const rankingPlan = await db
+    .prepare("EXPLAIN QUERY PLAN " + producerRankedCandidateSql)
+    .bind(...indexedCountrySpellings("US"), "USD", "USD", "US", 128)
+    .all();
+  const rankNode = rankingPlan.results.find((row) =>
+    String(row.detail).includes("MATERIALIZE ranked"),
+  );
+  assert.ok(rankNode, "Ranking must be materialized after its inner LIMIT");
+  const rankChildren = rankingPlan.results.filter((row) => row.parent === rankNode.id);
+  assert.ok(
+    rankChildren.some((row) =>
+      String(row.detail).includes("SCAN d USING INDEX idx_search_popular_stable"),
+    ),
+    JSON.stringify(rankingPlan.results),
+  );
+  // A nested legal/DRM subquery may legitimately sort its own small result.
+  // Check the ranking node itself, not unrelated child or outer sorts.
+  assert.ok(
+    !rankChildren.some((row) => String(row.detail) === "USE TEMP B-TREE FOR ORDER BY"),
+    JSON.stringify(rankingPlan.results),
+  );
+  assert.equal(await assertCandidateQueryParity("US", "ZZZ"), 0, "Absent currency is empty");
   const env = {
     ...localBindings(root),
     DB: db,

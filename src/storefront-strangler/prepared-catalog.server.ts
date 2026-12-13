@@ -140,9 +140,11 @@ export function indexedCountrySpellings(country: string): [string, string, strin
  * catalog. This source runs only in the isolated candidate producer, not a
  * public request and never as a rights/entitlement authority.
  *
- * The at-most-one-row materialized grant gate executes first. Any positive
- * result still executes the ORIGINAL eligibility, suppression, availability,
- * edition and rank predicates. No grant state or country denial is cached.
+ * The indexed grant and currency existence gates execute before ranking.
+ * Materialize the limited ranked query separately: joining a gate directly
+ * to the ranked scan loses the ORDER BY index's early LIMIT termination.
+ * The outer sort handles at most MAX_CANDIDATES rows. All original legal,
+ * availability, suppression and ranking predicates remain unchanged.
  */
 export const producerRankedCandidateSql = `WITH possible_country_allow AS MATERIALIZED (
   SELECT 1 allowed_candidate
@@ -151,19 +153,26 @@ export const producerRankedCandidateSql = `WITH possible_country_allow AS MATERI
   WHERE rgt.territory_code IN (?,?,?,?)
     AND rg.sales_channel='retail' AND rg.status='active' AND rg.decision='allow'
   LIMIT 1
+), possible_currency AS MATERIALIZED (
+  SELECT 1 available_currency FROM catalog_search_documents INDEXED BY idx_search_price
+  WHERE currency=? LIMIT 1
+), ranked AS MATERIALIZED (
+  SELECT d.product_id,d.fore_bestseller_score,d.external_book_id
+  FROM catalog_search_documents d INDEXED BY idx_search_popular_stable
+  CROSS JOIN products p ON p.id=d.product_id CROSS JOIN editions e ON e.id=p.edition_id
+  WHERE d.currency=? AND d.availability='available' AND d.suppressed=0
+    AND p.storefront_status='active' AND p.source_name<>'upload'
+    AND e.release_status IN ('available','preorder')
+    AND EXISTS (
+      SELECT 1 FROM retail_product_availability_rows rpa
+      WHERE rpa.product_id=p.id AND rpa.territory_code=?
+    )
+  ORDER BY d.fore_bestseller_score DESC,d.external_book_id ASC,d.product_id ASC LIMIT ?
 )
-SELECT d.product_id
-FROM possible_country_allow gate
-CROSS JOIN catalog_search_documents d INDEXED BY idx_search_popular_stable
-JOIN products p ON p.id=d.product_id JOIN editions e ON e.id=p.edition_id
-WHERE d.currency=? AND d.availability='available' AND d.suppressed=0
-  AND p.storefront_status='active' AND p.source_name<>'upload'
-  AND e.release_status IN ('available','preorder')
-  AND EXISTS (
-    SELECT 1 FROM retail_product_availability_rows rpa
-    WHERE rpa.product_id=p.id AND rpa.territory_code=?
-  )
-ORDER BY d.fore_bestseller_score DESC,d.external_book_id ASC,d.product_id ASC LIMIT ?`;
+SELECT ranked.product_id FROM possible_country_allow gate
+CROSS JOIN possible_currency currency_gate
+CROSS JOIN ranked
+ORDER BY ranked.fore_bestseller_score DESC,ranked.external_book_id ASC,ranked.product_id ASC`;
 
 /** Producer side. Runs outside the critical request in a future isolated job.
  * It reads catalog order/market metadata, never rights or entitlement grants.
@@ -199,7 +208,7 @@ export async function produceCandidateSnapshot(
   // It avoids losing sparse-market books outside the globally ranked top 128.
   const result = await db
     .prepare(producerRankedCandidateSql)
-    .bind(...indexedCountrySpellings(country), currency, country, MAX_CANDIDATES)
+    .bind(...indexedCountrySpellings(country), currency, currency, country, MAX_CANDIDATES)
     .all<{ product_id: string }>();
   const snapshot: CandidateSnapshot = {
     schema: MODEL_VERSION,
