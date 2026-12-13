@@ -440,7 +440,7 @@ async function independentPopularMetadata(
   const offset = (page - 1) * limit;
   const age = Date.now() - data.checkedAt;
   if (
-    !/^[a-fA-F0-9_-]{1,80}$/.test(data.generation || "") ||
+    !/^[A-Za-z0-9_-]{1,80}$/.test(data.generation || "") ||
     !/^[a-f0-9]{32}$/.test(data.sourceEpoch || "") ||
     !Number.isSafeInteger(data.sourceRevision) ||
     data.sourceRevision < 0 ||
