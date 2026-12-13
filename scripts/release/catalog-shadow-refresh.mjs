@@ -109,9 +109,8 @@ export async function refreshCatalogShadow(
       Number.isSafeInteger(row.active_revision) &&
       row.active_revision < before.value.revision
     ) {
-      const dirty = (
-        await query(SOURCE_ID, { sql: DELTA_SQL, params: [row.active_revision] })
-      )[0].results;
+      const dirty = (await query(SOURCE_ID, { sql: DELTA_SQL, params: [row.active_revision] }))[0]
+        .results;
       if (dirty.length <= 500) {
         const ids = dirty.map((x) => x.dirty_rowid);
         if (ids.some((id, i) => !Number.isSafeInteger(id) || id <= (ids[i - 1] || 0)))
@@ -123,7 +122,10 @@ export async function refreshCatalogShadow(
             return projectCatalogRow(x);
           });
         const after = await checked();
-        if (after.value.epoch !== before.value.epoch || after.value.revision !== before.value.revision)
+        if (
+          after.value.epoch !== before.value.epoch ||
+          after.value.revision !== before.value.revision
+        )
           return { state: "source_changed" };
         const generation = row.active_generation;
         const guard =
@@ -131,7 +133,9 @@ export async function refreshCatalogShadow(
         const fence = [generation, row.active_revision, ...lease()];
         const batch = [
           {
-            sql: "DELETE FROM cove_catalog_shadow_rows WHERE generation=? AND source_rowid IN (SELECT value FROM json_each(?)) AND " + guard,
+            sql:
+              "DELETE FROM cove_catalog_shadow_rows WHERE generation=? AND source_rowid IN (SELECT value FROM json_each(?)) AND " +
+              guard,
             params: [generation, JSON.stringify(ids), ...fence],
           },
         ];
@@ -140,14 +144,15 @@ export async function refreshCatalogShadow(
         const flush = () => {
           if (!chunk.length) return;
           batch.push({
-            sql: "INSERT INTO cove_catalog_shadow_rows(generation,source_rowid,product_id,market,visible,title,language,popularity,external_id,payload) SELECT ?,json_extract(value,'$.source_rowid'),json_extract(value,'$.product_id'),json_extract(value,'$.market'),json_extract(value,'$.visible'),json_extract(value,'$.title'),json_extract(value,'$.language'),json_extract(value,'$.popularity'),json_extract(value,'$.external_id'),value FROM json_each(?) WHERE " + guard,
+            sql:
+              "INSERT INTO cove_catalog_shadow_rows(generation,source_rowid,product_id,market,visible,title,language,popularity,external_id,payload) SELECT ?,json_extract(value,'$.source_rowid'),json_extract(value,'$.product_id'),json_extract(value,'$.market'),json_extract(value,'$.visible'),json_extract(value,'$.title'),json_extract(value,'$.language'),json_extract(value,'$.popularity'),json_extract(value,'$.external_id'),value FROM json_each(?) WHERE " +
+              guard,
             params: [generation, JSON.stringify(chunk), ...fence],
           });
           chunk = [];
         };
         for (const record of records) {
-          if (new TextEncoder().encode(JSON.stringify([...chunk, record])).length > 60_000)
-            flush();
+          if (new TextEncoder().encode(JSON.stringify([...chunk, record])).length > 60_000) flush();
           if (new TextEncoder().encode(JSON.stringify([record])).length > 60_000)
             throw Error("catalog_shadow_delta_row_too_large");
           chunk.push(record);
@@ -155,11 +160,15 @@ export async function refreshCatalogShadow(
         flush();
         batch.push(
           {
-            sql: "UPDATE cove_catalog_shadow_progress SET copied_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_at=? WHERE generation=? AND state='verified' AND " + guard,
+            sql:
+              "UPDATE cove_catalog_shadow_progress SET copied_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_at=? WHERE generation=? AND state='verified' AND " +
+              guard,
             params: [generation, generation, after.at, generation, ...fence],
           },
           {
-            sql: "UPDATE cove_catalog_shadow_control SET active_revision=?,checked_at=?,candidate_generation=NULL,candidate_epoch=NULL,candidate_revision=NULL WHERE singleton=1 AND " + guard,
+            sql:
+              "UPDATE cove_catalog_shadow_control SET active_revision=?,checked_at=?,candidate_generation=NULL,candidate_epoch=NULL,candidate_revision=NULL WHERE singleton=1 AND " +
+              guard,
             params: [after.value.revision, after.at, ...fence],
           },
         );
