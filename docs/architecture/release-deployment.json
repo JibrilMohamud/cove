@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "2bdeefce-e507-4c51-800c-5d0a233d0e28",
+    "version": "bdba5680-8c73-45bb-9be8-8370d4eff00f",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "74cdf6b6656cdc9d9062de52196340cf2b9158e3b804a50666d0a70ce141505b",
+    "moduleSha256": "d9cfc376074c087601f832aa172037640247593bd5a827602882dd73f16fbdc2",
     "firstPaintProviderIdentity": {
-      "etag": "c6a54eb1b7461ed8ae6e5f49025e98654f6c7f827d742afa002ddaece83f791d",
-      "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4"
+      "etag": "f6e9f82bab71c028605d6d849be9b3c69271be6872fadf1ad7457a96806f8e13",
+      "sourceSha": "0248e012f0433f1428fd2adcddd8d0455e5e17e8"
     }
   },
   "gateway": {
@@ -137,5 +137,51 @@
       "hostedDuplicateAndRetryVerified": true,
       "liveDeliveryVerified": true
     }
+  },
+  "catalogIsolationEnrollment": {
+    "testedPullRequest": 1027,
+    "ownerBuildRunId": 49147628227,
+    "sourceSha": "0248e012f0433f1428fd2adcddd8d0455e5e17e8",
+    "previousServingOwnerVersion": "2bdeefce-e507-4c51-800c-5d0a233d0e28",
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "activeTrafficPercent": 100,
+    "originalBindingCount": 53,
+    "totalBindingCount": 58,
+    "allOriginalBindingsIdentical": true,
+    "addedBindings": [
+      "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
+      "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256",
+      "COVE_CATALOG_SHADOW_SERVING_ENABLED",
+      "CATALOG_SHADOW_PROBE_TOKEN",
+      "CATALOG_SHADOW_READER"
+    ],
+    "readinessProducts": 82247,
+    "allOwnerSchedulesHealthy": true,
+    "sourceJournal": {
+      "triggerCount": 33,
+      "epoch": "213a8cd982c1b2f29679e5caa3fb2040",
+      "initialRevision": 0,
+      "dependencyIndex": "cove_shadow_assets_current_version",
+      "hostedReplacementAndRetirementVerified": true
+    },
+    "sync": {
+      "script": "cove-catalog-shadow-sync",
+      "version": "d920c525-1eda-4f5e-a8e4-b31836aa6b5f",
+      "targetDb": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd",
+      "sourceEntrypoint": "CoveCatalogShadowSource",
+      "cron": "* * * * *",
+      "primaryBound": false,
+      "previewsDisabled": true,
+      "sourceSha": "a06b7bce6e6dcc3328f3f3a1f897b4479d12b549"
+    },
+    "reader": {
+      "script": "cove-catalog-shadow-reader",
+      "primaryBound": false,
+      "previewsDisabled": true
+    },
+    "customerServingEnabled": false,
+    "activeGenerationVerified": false,
+    "observedAt": "2026-12-13T19:03:42.093823Z"
   }
 }
