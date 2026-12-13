@@ -14,6 +14,7 @@ import {pathToFileURL} from "node:url";
 import {inspectAccountBucketWriteEvidence,isBucketWriteCandidate,verifiedAccountBucketGroup} from "./account-r2-bucket-evidence.mjs";
 import {createPhysicalWriterReadTransport} from "./physical-d1-writer-read-transport.mjs";
 import {inspectActiveWriterBindings,inspectWorkerPreviewIsolation} from "./active-writer-bindings.mjs";
+import {classifyDurableDeploymentToken} from "./verify-temporary-worker-maintenance.mjs";
 import {inspectSinglePrincipalCoverage} from "./single-principal-coverage.mjs";
 
 const PRODUCTION_DB="4bd657ac-8789-403e-a28c-93aba8d0a989";
@@ -393,6 +394,7 @@ export function evaluatePhysicalWriterInventory({
       (b.type==="d1"||b.type==="d1_database") &&
       (b.id||b.database_id)===PRODUCTION_DB));
   if(outsiders.length)problems.push("nonowner_primary_d1_binding");
+  const deployedWriterExclusive=problems.length===0;
   if(!Array.isArray(tokens))problems.push("account_token_inventory_unavailable");
   if(!completeTokenInventory(tokens))
     problems.push("account_token_permission_metadata_incomplete");
@@ -412,6 +414,10 @@ export function evaluatePhysicalWriterInventory({
   return {
     schema:"cove.production-exclusive-d1-audit.v1",
     certified:problems.length===0,
+    deployedWriterExclusive,
+    // Keep these in privilegedAccountTokenNames: scoped Worker editing can
+    // introduce a binding even without direct D1 API authority.
+    recognizedDurableDeploymentProfiles:privileged.map(t=>classifyDurableDeploymentToken(t)).filter(Boolean).sort(),
     workerCount:workers?.length||0,
     productionD1WorkerBindingCount:(workers||[]).filter(w=>
       (w.bindings||[]).some(b=>
@@ -438,6 +444,16 @@ function selfTest(){
     ]}],userTokensVerified:true,userPrincipalCoverageVerified:true,
   });
   assert.equal(safe.certified,true);
+  assert.equal(safe.deployedWriterExclusive,true);
+  const durable={id:"a".repeat(32),name:"COVE_CF_FULL_APP_DEPLOY_TOKEN",status:"active",policies:[{
+    effect:"allow",permission_groups:[{id:"7e79ec33834341f28dd431ab73884400",name:"Individual Workers Editor"}],
+    resources:{["com.cloudflare.api.account."+ACCOUNT]:{"com.cloudflare.edge.worker.script.e843ee512c4f4dbcabf958700948e62e":"*"}}
+  }]};
+  const standing=evaluatePhysicalWriterInventory({workers:[owner],tokens:[durable],userTokensVerified:true,userPrincipalCoverageVerified:true});
+  assert.equal(standing.deployedWriterExclusive,true);
+  assert.deepEqual(standing.recognizedDurableDeploymentProfiles,["full-app"]);
+  assert.equal(standing.certified,false);
+  assert.ok(standing.problems.includes("active_account_token_can_mutate_primary_or_owner"));
   const oneUserOnly=evaluatePhysicalWriterInventory({
     workers:[owner],tokens:[],userTokensVerified:true,
   });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
-import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance,maintenanceFailureCode,verifyNativeSsrCampaignWindow} from "./verify-temporary-worker-maintenance.mjs";
+import {account,accountKey,editor,profiles,checkMaintenancePolicy,verifyMaintenance,maintenanceFailureCode,verifyNativeSsrCampaignWindow,durableDeploymentNames,classifyDurableDeploymentToken} from "./verify-temporary-worker-maintenance.mjs";
 const now=Date.parse("2026-11-28T12:00:00Z");
 const expiry=new Date(now+90*60*1000).toISOString();
 const verified={id:"a".repeat(32),status:"active",expires_on:expiry};
@@ -94,4 +94,34 @@ test("seven-day exception is exclusive to exact native SSR staging scope",()=>{
     x=>x.status="disabled",
   ])assert.throws(()=>check("native-ssr-stage",7*24*60,mutate));
   assert.throws(()=>checkMaintenancePolicy({...verified,expires_on:new Date(now+90*60*1000).toISOString()},make("native-ssr-stage"),"owner",now));
+});
+
+
+test("dedicated durable deployment credentials keep every exact-scope guard",()=>{
+  for(const [profile,name] of Object.entries(durableDeploymentNames)){
+    const v={id:verified.id,status:"active"};
+    const details={...make(profile),name,expires_on:null};
+    const result=checkMaintenancePolicy(v,details,profile,now);
+    assert.equal(result.temporary,false);
+    assert.equal(result.expiresOn,null);
+    assert.equal(classifyDurableDeploymentToken(details,now),profile);
+    const long=new Date(now+365*86400000).toISOString();
+    assert.equal(checkMaintenancePolicy({...v,expires_on:long},{...details,expires_on:long},profile,now).temporary,false);
+    for(const change of [
+      x=>x.name="arbitrary",
+      x=>x.status="disabled",
+      x=>x.id="b".repeat(32),
+      x=>x.expires_on=long,
+      x=>x.policies.push(structuredClone(x.policies[0])),
+      x=>x.policies[0].resources[accountKey]="*",
+      x=>x.policies[0].resources[accountKey]["com.cloudflare.edge.worker.script."+profiles.owner[0]]="*",
+      x=>x.policies[0].permission_groups.push({id:"d1",name:"D1 Write"}),
+    ]){
+      const changed=structuredClone(details);change(changed);
+      assert.throws(()=>checkMaintenancePolicy(v,changed,profile,now));
+    }
+    if(profile==="native-ssr-stage")assert.equal(verifyNativeSsrCampaignWindow(result,now).campaignMinutes,90);
+    assert.throws(()=>checkMaintenancePolicy(v,{...make("owner"),name,expires_on:null},"owner",now));
+  }
+  assert.equal(classifyDurableDeploymentToken({...make("owner"),name:durableDeploymentNames["full-app"],expires_on:null},now),null);
 });

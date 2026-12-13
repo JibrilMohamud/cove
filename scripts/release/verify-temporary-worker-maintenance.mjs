@@ -22,6 +22,13 @@ export const profiles=Object.freeze({
   "continuous-publication":["3e0628299bc6495683da396a85f291c8","d0b0b926d4704af0b061e7b87555d490"],
   "owned-canary":["1025df702cd243279b2a892f979e414f","d7777d8d52c646869675647777fdab82","0e31058390864a5a87f4538572b17ce2","90248ad20b994273b8e3f0e5eb09b6f4","82f7255e5a6e405e92bec2279e9a2bbb","f86b32d1dbb8474bbbe2928ce282fde3","aba422fa6eca43edb31e5cd7fecd80f8"]
 });
+// Only these separately provisioned, exact-Worker deployment identities may
+// be durable. Owner, gateway, ingestion, and emergency profiles remain bounded.
+export const durableDeploymentNames=Object.freeze({
+  "full-app":"COVE_CF_FULL_APP_DEPLOY_TOKEN",
+  "native-ssr-stage":"COVE_CF_NATIVE_SSR_STAGE_MAINTENANCE_TOKEN",
+  "canonical-phase-stage":"COVE_CF_CANONICAL_PHASE_STAGE_MAINTENANCE_TOKEN",
+});
 export const editor="7e79ec33834341f28dd431ab73884400";
 export const accountKey="com.cloudflare.api.account."+account;
 const workerKey=id=>"com.cloudflare.edge.worker.script."+id;
@@ -43,14 +50,20 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.equal(verified.status,"active");
   assert.equal(details?.id,verified.id);
   assert.equal(details.status,"active");
+  const durable=Object.hasOwn(durableDeploymentNames,profile)&&
+    details.name===durableDeploymentNames[profile];
+  const noExpiry=(value)=>value===undefined||value===null;
+  const permanent=durable&&noExpiry(details.expires_on)&&noExpiry(verified.expires_on);
   const expiry=Date.parse(details.expires_on||"");
   const minimum=Math.max(MIN_REMAINING_MS,({"canonical-phase-stage":65,"continuous-publication":55,"owned-canary":50}[profile]||0)*60*1000);
+  if(!permanent){
   if(!Number.isFinite(expiry)||!Number.isFinite(Date.parse(verified.expires_on||"")))throw new MaintenanceExpiryError("maintenance_expiry_missing");
   if(Date.parse(verified.expires_on||"")!==expiry)throw new MaintenanceExpiryError("maintenance_expiry_mismatch");
   if(expiry-now<minimum)throw new MaintenanceExpiryError("maintenance_expiry_insufficient_remaining");
   const nativeStage=profile==="native-ssr-stage";
   const maximum=nativeStage?NATIVE_SSR_STAGE_MAX_LIFETIME_MS:MAX_LIFETIME_MS;
-  if(expiry-now>maximum)throw new MaintenanceExpiryError(nativeStage?"maintenance_expiry_exceeds_seven_days":"maintenance_expiry_exceeds_two_hours");
+  if(!durable&&expiry-now>maximum)throw new MaintenanceExpiryError(nativeStage?"maintenance_expiry_exceeds_seven_days":"maintenance_expiry_exceeds_two_hours");
+  }
   // A provider token can carry multiple policies; no companion grant, deny
   // exception, account-wide selector or additional Worker is accepted.
   assert.equal(details.policies?.length,1);
@@ -65,10 +78,25 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   const expected=profiles[profile].map(workerKey).sort();
   assert.deepEqual(Object.keys(resource).sort(),expected,"Exact existing Worker UUID set required");
   assert.ok(Object.values(resource).every(x=>x==="*"));
-  return {profile,workerCount:expected.length,expiresOn:new Date(expiry).toISOString(),temporary:true};
+  return {profile,workerCount:expected.length,expiresOn:permanent?null:new Date(expiry).toISOString(),temporary:!durable};
+}
+// Account inventory classification is descriptive only. Editor access still
+// permits changing bindings, so this is NEVER a physical writer audit exemption.
+export function classifyDurableDeploymentToken(details,now=Date.now()){
+  for(const [profile,name] of Object.entries(durableDeploymentNames)){
+    if(details?.name!==name)continue;
+    try{
+      const verified={id:details.id,status:details.status,expires_on:details.expires_on};
+      const result=checkMaintenancePolicy(verified,details,profile,now);
+      if(result.temporary===false)return profile;
+    }catch{/* malformed or expanded authority is not recognized */}
+  }
+  return null;
 }
 export function verifyNativeSsrCampaignWindow(summary,now=Date.now()){
   assert.equal(summary.profile,"native-ssr-stage");
+  if(summary.temporary===false&&summary.expiresOn===null)
+    return {...summary,campaignMinutes:90};
   const expiry=Date.parse(summary.expiresOn||"");
   if(!Number.isFinite(expiry)||expiry-now<90*60*1000)
     throw new MaintenanceExpiryError("maintenance_campaign_requires_ninety_minutes");
