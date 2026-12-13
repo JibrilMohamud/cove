@@ -20,6 +20,7 @@ import { projectCatalogRow, runCatalogShadow } from "./release/catalog-metadata-
 function fixture() {
   const target = new DatabaseSync(":memory:");
   target.exec(readFileSync("infra/publication-source/0002_catalog_metadata_shadow.sql", "utf8"));
+  target.exec(readFileSync("infra/publication-source/0004_catalog_shadow_totals.sql", "utf8"));
   const source = new DatabaseSync(":memory:");
   source.exec(`
     CREATE TABLE products(id TEXT PRIMARY KEY,public_id,source_name,format,storefront_status,edition_id,source_external_id);
@@ -532,4 +533,47 @@ test("revision-pinned presentation is independent of cron age but not a cleared 
   assert.equal(pinned.sourceRevision, active.revision);
   f.target.exec("UPDATE cove_catalog_shadow_control SET checked_at=0");
   await assert.rejects(readRevisionShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
+});
+
+test("pinned page and exact totals share one read and reject replacement writes", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const active = await tick();
+  let calls = 0;
+  const db = {
+    prepare(sql) {
+      calls++;
+      return f.db.prepare(sql);
+    },
+  };
+  const page = await readFreshShadowPopular(db, "US", 1, 1);
+  assert.equal(calls, 1);
+  assert.equal(page.count, 2);
+  assert.equal(page.next, 2);
+  const empty = await readFreshShadowPopular(db, "US", 3, 1);
+  assert.equal(empty.count, 2);
+  assert.equal(empty.results.length, 0);
+  assert.equal(empty.next, null);
+  assert.throws(
+    () =>
+      f.target.exec(
+        "INSERT OR REPLACE INTO cove_catalog_shadow_rows SELECT * FROM cove_catalog_shadow_rows WHERE generation='" +
+          active.generation +
+          "' LIMIT 1",
+      ),
+    /shadow row replacement denied/,
+  );
+  f.source.exec("UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'");
+  assert.equal((await tick()).state, "patched");
+  assert.equal((await readFreshShadowPopular(db, "US", 1, 60)).count, 1);
+  const totals = f.target
+    .prepare("SELECT market,total FROM cove_catalog_shadow_totals WHERE generation=? ORDER BY market")
+    .all(active.generation);
+  assert.deepEqual(
+    totals.map((row) => [row.market, row.total]),
+    [["AU", 1], ["OTHER", 0], ["US", 1]],
+  );
 });
