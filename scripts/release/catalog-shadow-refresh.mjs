@@ -1,10 +1,25 @@
-import { runCatalogShadow } from "./catalog-metadata-shadow.mjs";
+import { runCatalogShadow, sourceSql, projectCatalogRow } from "./catalog-metadata-shadow.mjs";
 import { readShadowPopular } from "./catalog-shadow-reader.mjs";
 
 export const SOURCE_ID = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 export const TARGET_ID = "55b6f6b1-472b-4697-a78d-6dadd1fe49bd";
 export const REVISION_SQL =
   "SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1";
+// A single primary snapshot contains the journal keys, current projections and
+// deletion tombstones. Limit + 1 detects a batch that cannot safely publish.
+export const DELTA_SQL = sourceSql
+  .replace(
+    "SELECT p.rowid source_rowid",
+    "SELECT dirty.source_rowid dirty_rowid,CASE WHEN e.id IS NOT NULL AND d.product_id IS NOT NULL THEN p.rowid END source_rowid",
+  )
+  .replace(
+    "FROM products p NOT INDEXED CROSS JOIN editions e ON e.id=p.edition_id CROSS JOIN catalog_search_documents d ON d.product_id=p.id",
+    "FROM (SELECT source_rowid FROM cove_catalog_shadow_changes WHERE revision>? ORDER BY revision,source_rowid LIMIT 501) dirty LEFT JOIN products p ON p.rowid=dirty.source_rowid AND p.source_name='gutenberg' AND p.format='ebook' LEFT JOIN editions e ON e.id=p.edition_id LEFT JOIN catalog_search_documents d ON d.product_id=p.id",
+  )
+  .replace(
+    "WHERE p.rowid>? AND p.source_name='gutenberg' AND p.format='ebook' ORDER BY p.rowid LIMIT ?",
+    "ORDER BY dirty.source_rowid",
+  );
 export const MAX_AGE_MS = 120_000;
 const LEASE_MS = 240_000;
 const same = (row, prefix, v) =>
@@ -20,7 +35,10 @@ function checkRevision(v) {
  * the live primary, not a replica; every relevant canonical change increments
  * the revision transactionally. Target batches must be atomic. Never use this
  * read model to grant access, and do not run a backfill during capacity tests. */
-export async function refreshCatalogShadow(request, { account, pages = 20, clock = Date.now }) {
+export async function refreshCatalogShadow(
+  request,
+  { account, pages = 20, clock = Date.now, deltaEnabled = false },
+) {
   if (!Number.isInteger(pages) || pages < 1 || pages > 20) throw Error("invalid_refresh_budget");
   const query = async (id, body) => {
     const x = await request({
@@ -81,6 +99,76 @@ export async function refreshCatalogShadow(request, { account, pages = 20, clock
     }
     // A detected source change immediately invalidates the previous pointer.
     await mutate("UPDATE cove_catalog_shadow_control SET checked_at=0");
+    // Small, coalesced mutations need not trigger another 82k-row copy.
+    // The current generation is unreadable until the atomic patch and its
+    // verified revision are published together. Large bursts rebuild instead.
+    if (
+      deltaEnabled &&
+      row.active_generation &&
+      row.active_epoch === before.value.epoch &&
+      Number.isSafeInteger(row.active_revision) &&
+      row.active_revision < before.value.revision
+    ) {
+      const dirty = (
+        await query(SOURCE_ID, { sql: DELTA_SQL, params: [row.active_revision] })
+      )[0].results;
+      if (dirty.length <= 500) {
+        const ids = dirty.map((x) => x.dirty_rowid);
+        if (ids.some((id, i) => !Number.isSafeInteger(id) || id <= (ids[i - 1] || 0)))
+          throw Error("catalog_shadow_delta_invalid_keys");
+        const records = dirty
+          .filter((x) => x.source_rowid !== null)
+          .map((x) => {
+            if (x.source_rowid !== x.dirty_rowid) throw Error("catalog_shadow_delta_invalid_row");
+            return projectCatalogRow(x);
+          });
+        const after = await checked();
+        if (after.value.epoch !== before.value.epoch || after.value.revision !== before.value.revision)
+          return { state: "source_changed" };
+        const generation = row.active_generation;
+        const guard =
+          "EXISTS(SELECT 1 FROM cove_catalog_shadow_control WHERE singleton=1 AND active_generation=? AND active_revision=? AND lease_token=? AND lease_until>?)";
+        const fence = [generation, row.active_revision, ...lease()];
+        const batch = [
+          {
+            sql: "DELETE FROM cove_catalog_shadow_rows WHERE generation=? AND source_rowid IN (SELECT value FROM json_each(?)) AND " + guard,
+            params: [generation, JSON.stringify(ids), ...fence],
+          },
+        ];
+        // Individual JSON chunks are bounded below D1's value size limit.
+        let chunk = [];
+        const flush = () => {
+          if (!chunk.length) return;
+          batch.push({
+            sql: "INSERT INTO cove_catalog_shadow_rows(generation,source_rowid,product_id,market,visible,title,language,popularity,external_id,payload) SELECT ?,json_extract(value,'$.source_rowid'),json_extract(value,'$.product_id'),json_extract(value,'$.market'),json_extract(value,'$.visible'),json_extract(value,'$.title'),json_extract(value,'$.language'),json_extract(value,'$.popularity'),json_extract(value,'$.external_id'),value FROM json_each(?) WHERE " + guard,
+            params: [generation, JSON.stringify(chunk), ...fence],
+          });
+          chunk = [];
+        };
+        for (const record of records) {
+          if (new TextEncoder().encode(JSON.stringify([...chunk, record])).length > 60_000)
+            flush();
+          if (new TextEncoder().encode(JSON.stringify([record])).length > 60_000)
+            throw Error("catalog_shadow_delta_row_too_large");
+          chunk.push(record);
+        }
+        flush();
+        batch.push(
+          {
+            sql: "UPDATE cove_catalog_shadow_progress SET copied_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_rows=(SELECT COUNT(*) FROM cove_catalog_shadow_rows WHERE generation=?),verified_at=? WHERE generation=? AND state='verified' AND " + guard,
+            params: [generation, generation, after.at, generation, ...fence],
+          },
+          {
+            sql: "UPDATE cove_catalog_shadow_control SET active_revision=?,checked_at=?,candidate_generation=NULL,candidate_epoch=NULL,candidate_revision=NULL WHERE singleton=1 AND " + guard,
+            params: [after.value.revision, after.at, ...fence],
+          },
+        );
+        const wrote = await query(TARGET_ID, { batch });
+        if (wrote.at(-2).meta?.changes !== 1 || wrote.at(-1).meta?.changes !== 1)
+          throw Error("catalog_shadow_delta_fence_lost");
+        return { state: "patched", generation, revision: after.value.revision, rows: ids.length };
+      }
+    }
     if (!row.candidate_generation || !same(row, "candidate", before.value)) {
       const generation = "sync-" + crypto.randomUUID();
       const params = [generation, before.value.epoch, before.value.revision, ...lease()];
