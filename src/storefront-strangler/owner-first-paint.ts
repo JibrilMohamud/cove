@@ -52,8 +52,16 @@ export type OwnerReadMetrics = {
   statements: number;
   bindingMs: number;
   sqlMs: number;
+  hedgeAttempts?: number;
 };
-export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetrics): CatalogDB {
+export function ownerFirstPaintReadDb(
+  primary: NativeDb,
+  metrics?: OwnerReadMetrics,
+  recoveryMetadataHedgeAfterMs?: number,
+): CatalogDB {
+  // Opt-in only for recovery metadata/localization, before fresh durable rights
+  // authorization. Never hedge the normal rights-query path, limiter, or writes.
+  let hedgeUsed = false;
   const descriptions = new WeakMap<object, { sql: string; values: unknown[] }>();
   const verify = (result: unknown) => {
     const receipt = result as {
@@ -128,14 +136,47 @@ export function ownerFirstPaintReadDb(primary: NativeDb, metrics?: OwnerReadMetr
   const batch = async (statements: object[]) => {
     if (!Array.isArray(statements) || statements.length < 1 || statements.length > 16)
       throw Error("owner_first_paint_batch_bound");
-    const session = primary.withSession("first-primary");
-    const native = statements.map((statement) => {
+    const queries = statements.map((statement) => {
       const description = descriptions.get(statement);
       if (!description) throw Error("owner_first_paint_foreign_statement");
-      return session.prepare(description.sql).bind(...description.values);
+      return description;
     });
-    const results = await measure(native.length, () => session.batch(native));
-    if (!Array.isArray(results) || results.length !== native.length)
+    const execute = async () => {
+      // Each attempt obtains an independent first-primary session. The only
+      // replayable inputs are the exact source-admitted read statements.
+      const session = primary.withSession("first-primary");
+      return session.batch(queries.map(({ sql, values }) => session.prepare(sql).bind(...values)));
+    };
+    const results = await measure(queries.length, async () => {
+      const initial = execute();
+      if (recoveryMetadataHedgeAfterMs === undefined || hedgeUsed) return initial;
+      const delayed = Symbol("delayed_primary_read");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const first = await Promise.race([
+          initial,
+          new Promise<typeof delayed>((resolve) => {
+            timer = setTimeout(() => resolve(delayed), recoveryMetadataHedgeAfterMs);
+          }),
+        ]);
+        if (first !== delayed) return first;
+        // A single speculative read per request, only while the first remains
+        // pending. An error or invalid receipt is never retried or overridden.
+        // Native D1 has no abort API: both attempts are read-only and only the
+        // first settlement is consumed; the race observes late rejections.
+        if (hedgeUsed) return initial;
+        hedgeUsed = true;
+        if (metrics) {
+          metrics.calls++;
+          metrics.statements += queries.length;
+          metrics.hedgeAttempts = 1;
+        }
+        return await Promise.race([initial, execute()]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    });
+    if (!Array.isArray(results) || results.length !== queries.length)
       throw Error("owner_first_paint_batch_incomplete");
     // Validate the complete receipt set before resolving either queued read.
     results.forEach(verify);

@@ -96,6 +96,56 @@ try {
   batchMode = "valid";
   const solo = await p.ownerFirstPaintReadDb(db).prepare("SELECT 1 AS value").all();
   assert.equal(solo.results[0].value, 1, "A lone queued statement flushes without hanging");
+  // Native D1 transport tail mitigation is scoped to recovery metadata.
+  // Simulate a first-primary session that never returns until released.
+  let releaseSlow;
+  let attempts = 0;
+  let mode = "slow";
+  const hedgedPrimary = {
+    withSession(constraint) {
+      assert.equal(constraint, "first-primary");
+      const attempt = ++attempts;
+      const native = db.withSession(constraint);
+      return {
+        ...native,
+        async batch(statements) {
+          if (attempt === 1 && mode === "error") throw Error("primary failed");
+          if (attempt === 1 && mode !== "fast") {
+            await new Promise((resolve) => { releaseSlow = resolve; });
+          }
+          const rows = await native.batch(statements);
+          if (attempt === 2 && mode === "invalid") rows.at(-1).meta.served_by_primary = false;
+          return rows;
+        },
+      };
+    },
+  };
+  const metrics = () => ({ calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 });
+  const query = (facade) => facade.batch([facade.prepare("SELECT 1 AS value")]);
+  let measured = metrics();
+  let hedged = p.ownerFirstPaintReadDb(hedgedPrimary, measured, 10);
+  assert.equal((await query(hedged))[0].results[0].value, 1);
+  assert.equal(attempts, 2, "One independent first-primary hedge resolves a stalled read");
+  assert.equal(measured.calls, 2);
+  assert.equal(measured.hedgeAttempts, 1);
+  releaseSlow();
+  await query(hedged);
+  assert.equal(attempts, 3, "Hedge budget is not renewed on subsequent batches");
+  attempts = 0;
+  mode = "fast";
+  measured = metrics();
+  await query(p.ownerFirstPaintReadDb(hedgedPrimary, measured, 10));
+  assert.equal(attempts, 1, "Healthy reads incur no duplicate D1 work");
+  assert.equal(measured.hedgeAttempts, undefined);
+  attempts = 0;
+  mode = "invalid";
+  await assert.rejects(query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)), /primary_unverified/);
+  assert.equal(attempts, 2, "Invalid winning receipt is denied, not replaced by a later success");
+  releaseSlow();
+  attempts = 0;
+  mode = "error";
+  await assert.rejects(query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)), /primary failed/);
+  assert.equal(attempts, 1, "Immediate failures are not retried");
   const product = first.catalog.results[0];
   await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
     .bind(product.editionId)

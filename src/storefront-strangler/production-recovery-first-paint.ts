@@ -29,7 +29,14 @@ export async function productionRecoveryFirstPaint(
     180,
   );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  const db = ownerFirstPaintReadDb(primary as Parameters<typeof ownerFirstPaintReadDb>[0], metrics);
+  // Rare native D1 transport stalls dominate tail latency despite fast SQL.
+  // Hedge only this request's metadata/localization read batch after 450 ms;
+  // recoveryCatalog still obtains a fresh authoritative rights decision below.
+  const db = ownerFirstPaintReadDb(
+    primary as Parameters<typeof ownerFirstPaintReadDb>[0],
+    metrics,
+    450,
+  );
   let homepageRows: Record<string, unknown>[] | null = null;
   const catalogRequest = new Request(
     new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url),
