@@ -65,7 +65,10 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
     assert.equal(manifest.catalogIsolationEnrollment?.customerServingEnabled, false);
     assert.equal(manifest.catalogIsolationEnrollment?.sync?.primaryBound, false);
     assert.equal(manifest.catalogIsolationEnrollment?.reader?.primaryBound, false);
-    assert.equal(manifest.catalogIsolationEnrollment?.sourceOnlyOwnerVersion, manifest.owner.version);
+    assert.equal(
+      manifest.catalogIsolationEnrollment?.sourceOnlyOwnerVersion,
+      manifest.owner.version,
+    );
     assert.equal(receipt.queue?.liveDeliveryVerified, true);
     assert.equal(receipt.queue?.maxConcurrency, 1);
   } else if (receipt.providerBindingsIdentical !== true) {
