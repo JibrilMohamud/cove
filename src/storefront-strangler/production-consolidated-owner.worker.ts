@@ -206,6 +206,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
           "PRIMARY_DB",
           "LITERARY_CONTENT_DB",
           "LEGACY_AUDIO_DB",
+          "CATALOG_QUERY_DB",
           "LITERARY_BUCKET",
           "DB",
           "COVE_PUBLICATION_SOURCE_READER_SECRET",

@@ -1,3 +1,4 @@
+import { queryFacets } from "./production-query-facets";
 import type { AccountData, CatalogBook } from "../features/fore/client";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { parseSearchInput, buildSqlFilters, d1Sort } from "../features/fore/search.server";
@@ -184,7 +185,12 @@ export async function quarantineCatalogReplicaResponse(
   );
   return response;
 }
-export async function quarantineCatalogResponse(request: Request, db: CatalogDB, preview = false) {
+export async function quarantineCatalogResponse(
+  request: Request,
+  db: CatalogDB,
+  preview = false,
+  includeFacets = false,
+) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
@@ -244,14 +250,15 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     (input.formats.length && !input.formats.includes("ebook"))
   )
     return empty();
-  const filters = buildSqlFilters({
+  const projection = {
     ...input,
     territory: "",
     currency: "",
     subscription: undefined,
     library: undefined,
     deals: undefined,
-  });
+  };
+  const filters = buildSqlFilters(projection);
   const where = [
     ...filters.where,
     "p.source_name='gutenberg'",
@@ -348,6 +355,18 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
   p.delete("deferCount");
   p.set("page", String(page + 1));
   return reply({
+    ...(includeFacets && !defer
+      ? {
+          facets: await queryFacets(
+            db,
+            projection,
+            index && !q && territory !== "AU" ? joins.replace(" INDEXED BY " + index, "") : joins,
+            where.slice(filters.where.length),
+            values.slice(filters.binds.length),
+          ),
+          facetsPending: false,
+        }
+      : {}),
     results,
     count,
     countPending: defer && hasNext,
@@ -366,6 +385,8 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
 // currently verified popular catalog contract. Every other request keeps the
 // unchanged canonical query. The shadow never issues rights or asset grants.
 type ShadowCatalogEnv = RecoveryEnv & {
+  CATALOG_QUERY_DB?: CatalogDB;
+  COVE_CATALOG_QUERY_DB_ID?: string;
   COVE_CATALOG_SHADOW_SERVING_ENABLED?: string;
   CATALOG_SHADOW_READER?: { fetch(request: Request): Promise<Response> };
   CATALOG_SHADOW_PROBE_TOKEN?: string;
@@ -560,6 +581,44 @@ export async function quarantineCatalogPresentationResponse(
   env: ShadowCatalogEnv,
   preview = false,
 ) {
+  if (
+    env.CATALOG_QUERY_DB &&
+    env.COVE_CATALOG_QUERY_DB_ID === "bbcc3141-9d92-4799-b30d-9b99d6e5529d" &&
+    !preview
+  ) {
+    try {
+      const db = (env.CATALOG_QUERY_DB as unknown as ShadowRevisionDb).withSession("first-primary");
+      const receipt = await db
+        .prepare(
+          "SELECT source_epoch,source_revision FROM cove_query_build WHERE singleton=1 AND state='verified' AND verified_at>0",
+        )
+        .first<{ source_epoch: string; source_revision: number }>();
+      if (
+        receipt &&
+        /^[a-f0-9]{32}$/.test(receipt.source_epoch) &&
+        Number.isSafeInteger(receipt.source_revision)
+      ) {
+        const response = await quarantineCatalogResponse(request, db, preview, true);
+        const live = await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
+          .withSession("first-primary")
+          .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")
+          .first<{ epoch: string; revision: number }>();
+        if (live?.epoch === receipt.source_epoch && live.revision === receipt.source_revision) {
+          console.info(JSON.stringify({ event: "recovery_catalog_query_hit" }));
+          return response;
+        }
+      }
+    } catch {
+      console.warn(JSON.stringify({ event: "recovery_catalog_query_error" }));
+    }
+    // Stale snapshots may include suppressed titles. Re-read on the primary.
+    return quarantineCatalogResponse(
+      request,
+      (env.PRIMARY_DB as unknown as ShadowRevisionDb).withSession("first-primary"),
+      preview,
+      true,
+    );
+  }
   if (env.COVE_CATALOG_SHADOW_SERVING_ENABLED === "1") {
     try {
       const result = await independentPopularMetadata(request, env, preview);

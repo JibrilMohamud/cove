@@ -60,6 +60,8 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   CATALOG_SHADOW_PROBE_TOKEN?:string;
   COVE_LEGACY_AUDIO_ENABLED?:string;
   COVE_LEGACY_AUDIO_DB_ID?:string;
+  CATALOG_QUERY_DB?:BackendEnv["DB"];
+  COVE_CATALOG_QUERY_DB_ID?:string;
   LEGACY_AUDIO_DB?:BackendEnv["DB"];
   PRIMARY_DB?:BackendEnv["DB"];
   LITERARY_CONTENT_DB?:BackendEnv["DB"];
@@ -74,6 +76,10 @@ const native=(x:unknown)=>!!x&&typeof x==="object"&&typeof (x as {prepare?:unkno
 // inspecting native D1 shape. The deployment receipt separately verifies the
 // provider's service binding type and exact destination; a D1 has no fetch().
 function allowedProductionBinding(key:string,value:unknown,env:ProductionPersistenceEnv){
+  if(key==="CATALOG_QUERY_DB")
+    return env.COVE_CATALOG_QUERY_DB_ID==="bbcc3141-9d92-4799-b30d-9b99d6e5529d"&&native(value)&&
+      typeof (value as {withSession?:unknown}).withSession==="function"&&
+      value!==env.PRIMARY_DB&&value!==env.LITERARY_CONTENT_DB&&value!==env.LEGACY_AUDIO_DB;
   if(key==="LEGACY_AUDIO_DB")
     return env.COVE_LEGACY_AUDIO_ENABLED==="1"&&env.COVE_LEGACY_AUDIO_DB_ID===LEGACY_AUDIO_DB_ID&&
       native(value)&&typeof (value as BackendEnv["DB"]).batch==="function"&&

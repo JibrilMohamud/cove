@@ -262,3 +262,91 @@ assert.match(readFileSync("src/routes/store.tsx", "utf8"), /search:\s*true/);
 console.log(
   "PASS catalog recovery, bounded deep pages, exact counts, market isolation and navigation",
 );
+
+{
+  // Exercise production routing with physically distinct schemas. A missing
+  // revision must never silently accept the detached result.
+  const independent = new DatabaseSync(":memory:");
+  const primary = new DatabaseSync(":memory:");
+  for (const store of [independent, primary]) {
+    store.exec(readFileSync("infra/catalog-query/0001_candidate.sql", "utf8"));
+    store.exec(`
+ INSERT INTO publishers VALUES('press','House');
+ INSERT INTO categories VALUES('cat','Fiction');
+ INSERT INTO series VALUES('s','Classics');
+ INSERT INTO storefront_taxonomies VALUES('t','Books','1',1,'active');
+ INSERT INTO storefront_taxonomy_nodes VALUES('node','t',NULL,'books','books','Books','',0,1,1,0,'','');
+ `);
+    for (let i = 1; i <= 3; i++) {
+      const lang = i === 1 ? "fr" : "en";
+      store.exec(`
+ INSERT INTO products VALUES('prd_gutenberg_${i}','ed${i}','ebook','active','gutenberg','${i}','p${i}');
+ INSERT INTO editions VALUES('ed${i}',NULL,'Austen ${i}','${lang}','available','press',NULL,'1818-01-01',NULL,NULL);
+ INSERT INTO edition_categories VALUES('ed${i}','cat',0);
+ INSERT INTO edition_languages VALUES('ed${i}','${lang}','content');
+ INSERT INTO series_memberships VALUES('s','ed${i}');
+ INSERT INTO edition_taxonomy_nodes VALUES('ed${i}','node');
+ INSERT INTO catalog_search_documents VALUES('prd_gutenberg_${i}','${i}','Austen ${i}','','Jane Austen','','','','Fiction','classic','description','available',0,'USD',0,0,0,'2026-01-01','2026-01-01',NULL,NULL,1,2,3,4,5,6);
+ `);
+    }
+  }
+  primary.exec(readFileSync("infra/catalog-query/0002_source_revision.sql", "utf8"));
+  const epoch = primary.prepare("SELECT epoch FROM cove_query_revision").get().epoch;
+  independent
+    .prepare(
+      "UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1",
+    )
+    .run(epoch);
+  let canonicalReads = 0;
+  function session(store) {
+    return {
+      withSession(mode) {
+        assert.equal(mode, "first-primary");
+        return {
+          prepare(sql) {
+            if (store === primary && !sql.includes("cove_query_revision")) canonicalReads++;
+            const stmt = store.prepare(sql);
+            return {
+              first: () => stmt.get(),
+              bind: (...args) => ({
+                first: () => stmt.get(...args),
+                all: () => ({ results: stmt.all(...args) }),
+              }),
+            };
+          },
+        };
+      },
+    };
+  }
+  const isolatedEnv = {
+    PRIMARY_DB: session(primary),
+    CATALOG_QUERY_DB: session(independent),
+    COVE_CATALOG_QUERY_DB_ID: "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+  };
+  async function browse(params) {
+    const response = await quarantineCatalogPresentationResponse(
+      new Request("https://fixture.invalid/api/fore/catalog?" + params, {
+        headers: { "x-cove-client-country": "US" },
+      }),
+      isolatedEnv,
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const filtered = await browse(
+    "q=Austen&language=en&category=Fiction&publisher=House&series=Classics&limit=1",
+  );
+  assert.equal(filtered.count, 2);
+  assert.deepEqual(filtered.facets.languages, [
+    { value: "en", count: 2 },
+    { value: "fr", count: 1 },
+  ]);
+  assert.deepEqual(filtered.facets.price, { min: 0, max: 0, currency: "USD" });
+  assert.equal(filtered.results[0].id, "p2");
+  assert.equal((await browse(filtered.next.split("?")[1])).results[0].id, "p3");
+  assert.equal((await browse("deferCount=1&limit=1")).facets, undefined);
+  assert.equal(canonicalReads, 0);
+  primary.exec("DELETE FROM edition_languages WHERE language_code='en'");
+  assert.equal((await browse("language=en")).count, 0);
+  assert.ok(canonicalReads > 0);
+}
