@@ -48,6 +48,9 @@ export function hasProductionQuarantineBusinessDb(db: unknown): boolean {
 }
 export type QuarantineEnv = ProductionPersistenceEnv & {
   COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED?: string;
+  COVE_CATALOG_SHADOW_SERVING_ENABLED?: string;
+  CATALOG_SHADOW_READER?: { fetch(request: Request): Promise<Response> };
+  CATALOG_SHADOW_PROBE_TOKEN?: string;
 };
 
 // Reuse every physical enrollment check. The original maintenance enrollment
