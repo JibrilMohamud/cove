@@ -526,16 +526,10 @@ test("revision-pinned presentation is independent of cron age but not a cleared 
   const active = await tick();
   assert.equal(active.state, "published");
   time += MAX_AGE_MS + 1;
-  await assert.rejects(
-    readFreshShadowPopular(f.db, "US", 1, 24, clock),
-    /catalog_shadow_stale/,
-  );
+  await assert.rejects(readFreshShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
   const pinned = await readRevisionShadowPopular(f.db, "US", 1, 24, clock);
   assert.equal(pinned.generation, active.generation);
   assert.equal(pinned.sourceRevision, active.revision);
   f.target.exec("UPDATE cove_catalog_shadow_control SET checked_at=0");
-  await assert.rejects(
-    readRevisionShadowPopular(f.db, "US", 1, 24, clock),
-    /catalog_shadow_stale/,
-  );
+  await assert.rejects(readRevisionShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
 });

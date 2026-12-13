@@ -244,10 +244,9 @@ const unsupported = new Request("https://fixture.invalid/api/fore/catalog?page=2
 });
 assert.equal((await quarantineCatalogPresentationResponse(unsupported, isolated)).status, 200);
 assert.equal(shadowCalls, beforeUnsupported);
-const whitespaceSearch = new Request(
-  "https://fixture.invalid/api/fore/catalog?page=2&q=%20",
-  { headers: { "x-cove-client-country": "US" } },
-);
+const whitespaceSearch = new Request("https://fixture.invalid/api/fore/catalog?page=2&q=%20", {
+  headers: { "x-cove-client-country": "US" },
+});
 // A raw nonempty whitespace query defaults to relevance in the shared parser.
 // It must not enter the popular projection even though its trimmed text is empty.
 assert.deepEqual(
