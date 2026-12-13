@@ -31,6 +31,7 @@ WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<24003)
 INSERT INTO products SELECT 'prd_gutenberg_'||x, 'p'||x, 'gutenberg','ebook','active',x,x FROM seq;
 INSERT INTO editions SELECT edition_id,NULL,'Title '||edition_id,'en','available',NULL FROM products;
 INSERT INTO catalog_search_documents SELECT id,'available',edition_id=24003,0,edition_id FROM products;
+ALTER TABLE catalog_search_documents ADD COLUMN fore_trending_score REAL DEFAULT 0;
 `);
 let totals = 0;
 const adapter = {
@@ -242,12 +243,16 @@ const unsupported = new Request("https://fixture.invalid/api/fore/catalog?page=2
 });
 assert.equal((await quarantineCatalogPresentationResponse(unsupported, isolated)).status, 200);
 assert.equal(shadowCalls, beforeUnsupported);
-const whitespaceSearch = new Request("https://fixture.invalid/api/fore/catalog?page=2&q=%20", {
-  headers: { "x-cove-client-country": "US" },
-});
+const whitespaceSearch = new Request(
+  "https://fixture.invalid/api/fore/catalog?page=2&q=%20",
+  { headers: { "x-cove-client-country": "US" } },
+);
 // A raw nonempty whitespace query defaults to relevance in the shared parser.
 // It must not enter the popular projection even though its trimmed text is empty.
-await assert.rejects(quarantineCatalogPresentationResponse(whitespaceSearch, isolated));
+assert.deepEqual(
+  await (await quarantineCatalogPresentationResponse(whitespaceSearch, isolated)).json(),
+  await (await quarantineCatalogResponse(whitespaceSearch, adapter)).json(),
+);
 assert.equal(shadowCalls, beforeUnsupported);
 
 const thin = readFileSync("src/storefront-strangler/experience.ts", "utf8");
