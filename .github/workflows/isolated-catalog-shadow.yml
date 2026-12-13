@@ -9,6 +9,7 @@ on:
       - "src/storefront-strangler/production-quarantine-metadata.ts"
       - "src/storefront-strangler/production-recovery-first-paint.ts"
       - "scripts/release/catalog-shadow-*"
+      - "infra/publication-source/**"
       - "src/storefront-strangler/catalog-shadow-source.*"
       - "src/storefront-strangler/production-consolidated-owner.worker.ts"
       - "scripts/check-ops-http-buffer.mjs"
