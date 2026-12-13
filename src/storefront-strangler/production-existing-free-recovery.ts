@@ -1,4 +1,3 @@
-import { legacyAudioOwnerDb } from "./production-audio-domain.mjs";
 /* Existing production source-backed public-domain recovery, reconciled from version 43d5f2dd. */
 import { baselineClock } from "./current-legal-owner-baseline";
 import { marketIsWithdrawn } from "./market-authority-core";
@@ -14,7 +13,7 @@ import {
 import type { AuthoritySql } from "./legal-authority-core";
 import type { CatalogBook } from "../features/fore/client";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
-
+import { legacyAudioOwnerDb } from "./production-audio-domain.mjs";
 export type RecoveryEnv = ProductionPersistenceEnv;
 type ScopeInput = { territory: string; ids: string[] };
 type RecoveryFileInput = { territory: string; productId: string; download: boolean };

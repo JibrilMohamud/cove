@@ -36,7 +36,7 @@ function adapter(db) {
 test("audio partition admits only the active copy and keeps same-domain batches atomic", async () => {
   const primary = new DatabaseSync(":memory:");
   const audio = new DatabaseSync(":memory:");
-  primary.exec("CREATE TABLE products(id TEXT PRIMARY KEY)");
+  primary.exec("CREATE TABLE fixture_business(id TEXT PRIMARY KEY)");
   audio.exec(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8"));
   audio
     .prepare("INSERT INTO cove_legacy_audio_migration VALUES(1,'candidate',?,1,'[]')")
@@ -48,7 +48,7 @@ test("audio partition admits only the active copy and keeps same-domain batches 
   );
   audio.exec("UPDATE cove_legacy_audio_migration SET state='active'");
   const db = partitionLegacyAudioDb(adapter(primary), activeLegacyAudioDb(adapter(audio)));
-  await db.prepare("INSERT INTO products VALUES('p')").run();
+  await db.prepare("INSERT INTO fixture_business VALUES('p')").run();
   const insert = (id) =>
     db
       .prepare(
@@ -58,12 +58,12 @@ test("audio partition admits only the active copy and keeps same-domain batches 
   await db.batch([insert("one"), insert("two")]);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM audio_jobs").first()).n, 2);
   await assert.rejects(
-    async () => db.batch([insert("three"), db.prepare("INSERT INTO products VALUES('q')")]),
+    async () => db.batch([insert("three"), db.prepare("INSERT INTO fixture_business VALUES('q')")]),
     /legacy_audio_cross_domain_batch/,
   );
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM audio_jobs").first()).n, 2);
-  assert.equal((await db.prepare("SELECT COUNT(*) n FROM products").first()).n, 1);
-  assert.throws(() => db.prepare("SELECT * FROM audio_jobs JOIN products ON 1"));
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM fixture_business").first()).n, 1);
+  assert.throws(() => db.prepare("SELECT * FROM audio_jobs JOIN fixture_business ON 1"));
   assert.equal((await db.prepare("SELECT 'audio_jobs' label").first()).label, "audio_jobs");
   await assert.rejects(db.batch([insert("three"), insert("one")]));
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM audio_jobs").first()).n, 2);
