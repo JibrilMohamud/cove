@@ -562,12 +562,27 @@ test("journeys show their audience and enforce named-member links", async ({
   request,
 }, testInfo) => {
   const fixture = await setup(browser, request, testInfo);
+  let releaseAccount = () => {};
   try {
     const alice = await fixture.pageFor("alice"),
       bob = await fixture.pageFor("bob"),
       charlie = await fixture.pageFor("charlie");
     expect(fixture.journeyId).toBeTruthy();
-    await alice.goto(`/community?journey=${fixture.journeyId}`);
+    // Hold the initial account lookup to reproduce the provider identity
+    // transition reliably, without depending on Firefox's scheduling.
+    const accountGate = new Promise((resolve) => {
+      releaseAccount = resolve;
+    });
+    await alice.route("**/api/fore/account", async (route) => {
+      await accountGate;
+      await route.continue();
+    });
+    await alice.goto(`/community?journey=${fixture.journeyId}`, { waitUntil: "domcontentloaded" });
+    await expect(alice.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
+    await expect(alice.getByText("Loading Reading Journey…", { exact: true })).toBeVisible();
+    await expect(alice.getByRole("combobox", { name: "Journey visibility" })).toHaveCount(0);
+    await expect(alice.getByRole("button", { name: "Save journey settings" })).toHaveCount(0);
+    releaseAccount();
     await expect(alice.getByText("Current audience:", { exact: false })).toContainText("Followers");
     await expect(
       alice.getByRole("button", { name: "Enable anyone-with-link access", exact: true }),
@@ -624,6 +639,7 @@ test("journeys show their audience and enforce named-member links", async ({
       [],
     );
   } finally {
+    releaseAccount();
     await fixture.close();
   }
 });
