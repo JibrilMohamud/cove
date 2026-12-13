@@ -24,8 +24,8 @@ export const queryTables = Object.freeze([
   item("storefront_taxonomy_node_localizations","taxonomy_node_id locale","taxonomy_node_id locale name description seo_title seo_description"),
   item("edition_taxonomy_nodes","edition_id taxonomy_node_id","edition_id taxonomy_node_id",edition("edition_taxonomy_nodes.edition_id"),2800),
   item("digital_assets","id","id edition_id kind current_version_id","kind='cover' AND "+edition("digital_assets.edition_id")),
-  item("asset_versions","id","id source_url","EXISTS(SELECT 1 FROM digital_assets da JOIN products p ON p.edition_id=da.edition_id WHERE da.current_version_id=asset_versions.id AND da.kind='cover' AND "+pub+")",2000,{
-    source_url:"CASE WHEN EXISTS(SELECT 1 FROM digital_assets da JOIN products p ON p.edition_id=da.edition_id WHERE da.current_version_id=asset_versions.id AND da.kind='cover' AND "+pub+" AND p.source_external_id NOT GLOB '*[^0-9]*' AND p.source_external_id<>'' AND da.edition_id='ed_gutenberg_'||p.source_external_id AND asset_versions.source_url IN ('https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.small.jpg','https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.medium.jpg','https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.large.jpg')) THEN source_url ELSE NULL END"
+  item("asset_versions","id","id source_url","EXISTS(SELECT 1 FROM digital_assets da JOIN products p ON p.edition_id=da.edition_id WHERE da.id=asset_versions.asset_id AND da.current_version_id=asset_versions.id AND da.kind='cover' AND "+pub+")",2000,{
+    source_url:"CASE WHEN EXISTS(SELECT 1 FROM digital_assets da JOIN products p ON p.edition_id=da.edition_id WHERE da.id=asset_versions.asset_id AND da.current_version_id=asset_versions.id AND da.kind='cover' AND "+pub+" AND p.source_external_id NOT GLOB '*[^0-9]*' AND p.source_external_id<>'' AND da.edition_id='ed_gutenberg_'||p.source_external_id AND asset_versions.source_url IN ('https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.small.jpg','https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.medium.jpg','https://www.gutenberg.org/cache/epub/'||p.source_external_id||'/pg'||p.source_external_id||'.cover.large.jpg')) THEN source_url ELSE NULL END"
   }),
   item("catalog_search_documents","product_id","product_id external_book_id title subtitle contributors_text series_text publisher_text isbn13 categories_text keywords_text description availability suppressed currency price_minor average_rating review_count first_ingested_at updated_at product_created_at product_updated_at fore_bestseller_score fore_trending_score fore_read_score fore_wishlist_score fore_rating_score fore_noteworthy_score","EXISTS(SELECT 1 FROM products p WHERE p.id=catalog_search_documents.product_id AND "+pub+")",500),
 ]);
@@ -47,13 +47,17 @@ function insertSql(spec){
   return "INSERT INTO "+q(spec.table)+"("+spec.columns.map(q).join(",")+") SELECT "+spec.columns.map((_,i)=>"json_extract(value,'$["+i+"]')").join(",")+" FROM json_each(?)";
 }
 function chunks(rows){
-  const result=[];let chunk=[];
+  const result=[];let chunk=[],size=2;
+  const encoder=new TextEncoder();
   for(const row of rows){
-    if(new TextEncoder().encode(JSON.stringify([...chunk,row])).length>60000){if(!chunk.length)throw Error("catalog_query_row_too_large");result.push(JSON.stringify(chunk));chunk=[];}
-    if(new TextEncoder().encode(JSON.stringify([row])).length>60000)throw Error("catalog_query_row_too_large");
-    chunk.push(row);
+    const json=JSON.stringify(row),bytes=encoder.encode(json).length;
+    if(bytes+2>60000)throw Error("catalog_query_row_too_large");
+    if(size+bytes+(chunk.length?1:0)>60000){
+      result.push("["+chunk.join(",")+"]");chunk=[];size=2;
+    }
+    size+=bytes+(chunk.length?1:0);chunk.push(json);
   }
-  if(chunk.length)result.push(JSON.stringify(chunk));
+  if(chunk.length)result.push("["+chunk.join(",")+"]");
   return result;
 }
 /** Resumable copy from the detached staging snapshot only. All candidate
