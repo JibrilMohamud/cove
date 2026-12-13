@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
   inspectPlacementReadiness,
   summarizePlacementReadiness,
+  summarizeTargetedPlacement,
+  inspectTargetedPlacement,
+  TARGET_REGION,
 } from "./phase-placement-readiness.mjs";
 
 const service = (status = "SUCCESS") => ({
@@ -68,4 +71,41 @@ test("read-only request is scoped, provider failures fail closed, no payload lea
     /Protected placement status read failed/,
   );
   await assert.rejects(inspectPlacementReadiness("", async () => {}));
+});
+
+test("targeted placement verifies provider configuration, never asserts optimized latency", async () => {
+  const settings = { placement: { mode: "targeted", region: TARGET_REGION } };
+  const result = summarizeTargetedPlacement(settings, service());
+  assert.equal(result.status, "TARGET_CONFIG_VERIFIED");
+  assert.equal(result.optimized, false);
+  assert.equal(result.releaseCertified, false);
+  assert.deepEqual(
+    summarizeTargetedPlacement(
+      { placement: { mode: "targeted", target: [{ region: TARGET_REGION }] } },
+      service(),
+    ),
+    result,
+  );
+  for (const placement of [
+    { mode: "smart" },
+    { region: "aws:us-west-2" },
+    { mode: "targeted", target: [{ hostname: "example.com" }] },
+    { region: TARGET_REGION, hostname: "example.com" },
+  ]) {
+    assert.throws(() => summarizeTargetedPlacement({ placement }, service()));
+  }
+  const paths = [];
+  const observed = await inspectTargetedPlacement("a".repeat(32), async (url, options) => {
+    paths.push(new URL(url).pathname);
+    assert.equal(options.method, "GET");
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        result: url.endsWith("/settings") ? settings : service(),
+      }),
+    };
+  });
+  assert.equal(paths.length, 2);
+  assert.deepEqual(observed, result);
 });

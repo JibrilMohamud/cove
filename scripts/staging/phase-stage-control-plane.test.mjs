@@ -212,7 +212,7 @@ test("immutable version evidence uses expiring exact-Worker maintenance, not met
   );
 });
 
-test("Smart Placement experiment exists ONLY on isolated read-only phase staging", () => {
+test("Targeted placement exists ONLY on isolated read-only phase staging", () => {
   const candidate = JSON.parse(readFileSync("wrangler.canonical-phase.staging.jsonc", "utf8"));
   const production = JSON.parse(
     readFileSync("wrangler.canonical-readonly.jsonc", "utf8").replace(/,\s*}/g, "}"),
@@ -222,7 +222,7 @@ test("Smart Placement experiment exists ONLY on isolated read-only phase staging
   );
   assert.equal(candidate.name, "cove-canonical-phase-readonly-staging");
   assert.equal(candidate.main, "infra/canonical-readonly/worker.ts");
-  assert.deepEqual(candidate.placement, { mode: "smart" });
+  assert.deepEqual(candidate.placement, { region: "aws:us-east-1" });
   assert.equal(candidate.workers_dev, false);
   assert.equal(candidate.preview_urls, false);
   assert.deepEqual(candidate.routes, []);
