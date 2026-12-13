@@ -21,56 +21,110 @@ CREATE INDEX IF NOT EXISTS cove_shadow_assets_current_version
 -- trigger (recursive_triggers is not assumed). Journal the old product keys
 -- before the statement removes them. Ordinary UPSERT is conservatively dirty.
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_products BEFORE INSERT ON products
-WHEN EXISTS(SELECT rowid FROM products WHERE id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id))
+WHEN EXISTS(SELECT rowid FROM products WHERE rowid=NEW.rowid OR id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id))
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT rowid FROM products WHERE id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id)) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT rowid FROM products WHERE rowid=NEW.rowid OR id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id)) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_products BEFORE UPDATE ON products
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.id IS NOT NEW.id OR OLD.sku IS NOT NEW.sku OR OLD.public_id IS NOT NEW.public_id OR OLD.source_name IS NOT NEW.source_name OR OLD.source_external_id IS NOT NEW.source_external_id) AND EXISTS(SELECT rowid FROM products WHERE rowid=NEW.rowid OR id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id))
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT rowid FROM products WHERE rowid=NEW.rowid OR id=NEW.id OR sku=NEW.sku OR public_id=NEW.public_id OR (source_name=NEW.source_name AND source_external_id=NEW.source_external_id)) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_editions BEFORE INSERT ON editions
-WHEN EXISTS(SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.id=NEW.id OR e.public_id=NEW.public_id)
+WHEN EXISTS(SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.rowid=NEW.rowid OR e.id=NEW.id OR e.public_id=NEW.public_id)
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.id=NEW.id OR e.public_id=NEW.public_id) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.rowid=NEW.rowid OR e.id=NEW.id OR e.public_id=NEW.public_id) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_editions BEFORE UPDATE ON editions
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.id IS NOT NEW.id OR OLD.public_id IS NOT NEW.public_id) AND EXISTS(SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.rowid=NEW.rowid OR e.id=NEW.id OR e.public_id=NEW.public_id)
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN editions e ON e.id=p.edition_id WHERE e.rowid=NEW.rowid OR e.id=NEW.id OR e.public_id=NEW.public_id) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_catalog_search_documents BEFORE INSERT ON catalog_search_documents
-WHEN EXISTS(SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id)
+WHEN EXISTS(SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.rowid=NEW.rowid OR d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id)
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.rowid=NEW.rowid OR d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_catalog_search_documents BEFORE UPDATE ON catalog_search_documents
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.product_id IS NOT NEW.product_id OR OLD.external_book_id IS NOT NEW.external_book_id) AND EXISTS(SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.rowid=NEW.rowid OR d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id)
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN catalog_search_documents d ON d.product_id=p.id WHERE d.rowid=NEW.rowid OR d.product_id=NEW.product_id OR d.external_book_id=NEW.external_book_id) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_digital_assets BEFORE INSERT ON digital_assets
-WHEN EXISTS(SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind))
+WHEN EXISTS(SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.rowid=NEW.rowid OR a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind))
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind)) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.rowid=NEW.rowid OR a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind)) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_digital_assets BEFORE UPDATE ON digital_assets
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.id IS NOT NEW.id OR OLD.edition_id IS NOT NEW.edition_id OR OLD.kind IS NOT NEW.kind) AND EXISTS(SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.rowid=NEW.rowid OR a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind))
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM products p JOIN digital_assets a ON a.edition_id=p.edition_id WHERE a.rowid=NEW.rowid OR a.id=NEW.id OR (a.edition_id=NEW.edition_id AND a.kind=NEW.kind)) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_asset_versions BEFORE INSERT ON asset_versions
-WHEN EXISTS(SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number))
+WHEN EXISTS(SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.rowid=NEW.rowid OR v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number))
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number)) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.rowid=NEW.rowid OR v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number)) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_asset_versions BEFORE UPDATE ON asset_versions
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.id IS NOT NEW.id OR OLD.asset_id IS NOT NEW.asset_id OR OLD.version_number IS NOT NEW.version_number) AND EXISTS(SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.rowid=NEW.rowid OR v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number))
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM asset_versions v JOIN digital_assets a ON a.current_version_id=v.id JOIN products p ON p.edition_id=a.edition_id WHERE v.rowid=NEW.rowid OR v.id=NEW.id OR (v.asset_id=NEW.asset_id AND v.version_number=NEW.version_number)) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
 CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_contributors BEFORE INSERT ON contributors
-WHEN EXISTS(SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug))
+WHEN EXISTS(SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.rowid=NEW.rowid OR c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug))
 BEGIN
   UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
   INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
-  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug)) dirty
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.rowid=NEW.rowid OR c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug)) dirty
+  CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
+  ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS cove_shadow_replace_update_contributors BEFORE UPDATE ON contributors
+WHEN (OLD.rowid IS NOT NEW.rowid OR OLD.id IS NOT NEW.id OR OLD.slug IS NOT NEW.slug) AND EXISTS(SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.rowid=NEW.rowid OR c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug))
+BEGIN
+  UPDATE cove_catalog_shadow_revision SET revision=revision+1 WHERE singleton=1;
+  INSERT INTO cove_catalog_shadow_changes(source_rowid,revision)
+  SELECT dirty.rowid,r.revision FROM (SELECT p.rowid FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id JOIN products p ON p.edition_id=ec.edition_id WHERE c.rowid=NEW.rowid OR c.id=NEW.id OR (NEW.slug<>'' AND c.slug=NEW.slug)) dirty
   CROSS JOIN cove_catalog_shadow_revision r WHERE r.singleton=1
   ON CONFLICT(source_rowid) DO UPDATE SET revision=excluded.revision;
 END;
