@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+  LEGACY_AUDIO_DB_ID,
   LEGACY_AUDIO_SOURCE_ID,
+  eraseIsolatedLegacyAudioPlayback,
   activeLegacyAudioDb,
   partitionLegacyAudioDb,
 } from "../../src/storefront-strangler/production-audio-domain.mjs";
@@ -71,6 +73,7 @@ test("audio partition admits only the active copy and keeps same-domain batches 
 test("source fence prevents every legacy audio mutation after sealing", () => {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8"));
+  db.exec(readFileSync("infra/legacy-audio/0003_playback.sql", "utf8"));
   db.exec(readFileSync("infra/legacy-audio/0002_primary_write_seal.sql", "utf8"));
   db.exec(
     "INSERT INTO audio_jobs(id,kind,payload_json,next_attempt_at,updated_at) VALUES('j','align','{}','1','1')",
@@ -82,4 +85,41 @@ test("source fence prevents every legacy audio mutation after sealing", () => {
     "INSERT INTO audio_jobs(id,kind,payload_json,next_attempt_at,updated_at) VALUES('k','align','{}','1','1')",
   ])
     assert.throws(() => db.exec(sql), /legacy audio primary sealed/);
+});
+
+test("new audiobook playback retains its FK and erasure fences delayed writes", async () => {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec("PRAGMA foreign_keys=ON");
+  raw.exec(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8"));
+  raw.exec(readFileSync("infra/legacy-audio/0003_playback.sql", "utf8"));
+  raw
+    .prepare("INSERT INTO cove_legacy_audio_migration VALUES(1,'active',?,1,'[]')")
+    .run(LEGACY_AUDIO_SOURCE_ID);
+  raw.exec(
+    "INSERT INTO audio_editions(id,gutenberg_id,title,authors_json,language,narration,source_url,rights,tracks_json,updated_at) VALUES('pg-1','1','Book','[]','en','human','https://www.gutenberg.org/ebooks/1','Public domain in the USA.','[]','1')",
+  );
+  const audio = adapter(raw);
+  const env = {
+    COVE_LEGACY_AUDIO_ENABLED: "1",
+    COVE_LEGACY_AUDIO_DB_ID: LEGACY_AUDIO_DB_ID,
+    LEGACY_AUDIO_DB: audio,
+  };
+  const primary = new DatabaseSync(":memory:");
+  primary.exec("CREATE TABLE fixture_business(id TEXT PRIMARY KEY)");
+  const db = partitionLegacyAudioDb(adapter(primary), activeLegacyAudioDb(audio));
+  const insert = (user, edition) =>
+    db
+      .prepare(
+        "INSERT INTO playback(user_id,edition_id,track_id,seconds,updated_at) VALUES(?,?,'track',15,'1')",
+      )
+      .bind(user, edition)
+      .run();
+  await assert.rejects(insert("u", "unknown"), /FOREIGN KEY/);
+  await insert("u", "pg-1");
+  await insert("v", "pg-1");
+  await eraseIsolatedLegacyAudioPlayback(env, "u");
+  await eraseIsolatedLegacyAudioPlayback(env, "u");
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM playback").first()).n, 1);
+  await assert.rejects(insert("u", "pg-1"), /audio playback account erased/);
+  assert.equal((await db.prepare("SELECT user_id FROM playback").first()).user_id, "v");
 });

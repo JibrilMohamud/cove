@@ -9,3 +9,8 @@ export function legacyAudioOwnerDb(env: {
   COVE_LEGACY_AUDIO_ENABLED?: string;
   COVE_LEGACY_AUDIO_DB_ID?: string;
 }): CatalogDB;
+
+export function eraseIsolatedLegacyAudioPlayback(
+  env: Parameters<typeof legacyAudioOwnerDb>[0],
+  userId: string,
+): Promise<void>;

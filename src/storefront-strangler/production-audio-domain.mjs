@@ -4,7 +4,7 @@
 export const LEGACY_AUDIO_DB_ID = "5010a8f5-2e84-4691-89e0-5af6cb8825a6";
 export const LEGACY_AUDIO_SOURCE_ID = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const tables =
-  /\b(?:audio_editions|audio_jobs|audio_timing|audio_media_checks|audio_compute_budgets)\b/i;
+  /\b(?:audio_editions|audio_jobs|audio_timing|audio_media_checks|audio_compute_budgets|playback|cove_audio_playback_erased_users)\b/i;
 function audioStatement(sql) {
   const code = sql.replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
   return tables.test(code);
@@ -100,4 +100,27 @@ export function legacyAudioOwnerDb(env) {
   }
   if (!env.PRIMARY_DB) throw Error("legacy_audio_primary_missing");
   return env.PRIMARY_DB;
+}
+
+/** Called only after the existing private owner has denied account access.
+ * Retry is safe and no primary erasure acknowledgement precedes this batch.
+ */
+export async function eraseIsolatedLegacyAudioPlayback(env, userId) {
+  if (env.COVE_LEGACY_AUDIO_ENABLED !== "1") return;
+  if (typeof userId !== "string" || !userId || userId.length > 160)
+    throw Error("legacy_audio_erasure_user_invalid");
+  const db = legacyAudioOwnerDb(env);
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO cove_audio_playback_erased_users(user_id,erased_at) VALUES(?,?) ON CONFLICT(user_id) DO NOTHING",
+      )
+      .bind(userId, new Date().toISOString()),
+    db.prepare("DELETE FROM playback WHERE user_id=?").bind(userId),
+  ]);
+  const remaining = await db
+    .prepare("SELECT 1 FROM playback WHERE user_id=? LIMIT 1")
+    .bind(userId)
+    .first();
+  if (remaining) throw Error("legacy_audio_erasure_unconfirmed");
 }

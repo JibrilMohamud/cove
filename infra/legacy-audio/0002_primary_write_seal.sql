@@ -96,3 +96,18 @@ WHEN (SELECT state FROM cove_legacy_audio_cutover WHERE singleton=1)='sealed'
 BEGIN
   SELECT RAISE(ABORT,'legacy audio primary sealed');
 END;
+
+-- The source may still delete legacy positions during account erasure. No
+-- new positions or updates can be written to the retired physical source.
+CREATE TRIGGER IF NOT EXISTS cove_legacy_audio_seal_playback_insert
+BEFORE INSERT ON playback
+WHEN (SELECT state FROM cove_legacy_audio_cutover WHERE singleton=1)='sealed'
+BEGIN
+  SELECT RAISE(ABORT,'legacy audio primary sealed');
+END;
+CREATE TRIGGER IF NOT EXISTS cove_legacy_audio_seal_playback_update
+BEFORE UPDATE ON playback
+WHEN (SELECT state FROM cove_legacy_audio_cutover WHERE singleton=1)='sealed'
+BEGIN
+  SELECT RAISE(ABORT,'legacy audio primary sealed');
+END;

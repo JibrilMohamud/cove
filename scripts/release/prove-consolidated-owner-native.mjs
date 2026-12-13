@@ -301,12 +301,14 @@ try {
   if (isolatedAudio) {
     const audio = await mf.getD1Database("LEGACY_AUDIO_DB", "owner");
     await audio.exec(compactSql(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8")));
+    await audio.exec(compactSql(readFileSync("infra/legacy-audio/0003_playback.sql", "utf8")));
     for (const table of [
       "audio_editions",
       "audio_jobs",
       "audio_timing",
       "audio_media_checks",
       "audio_compute_budgets",
+      "playback",
     ]) {
       const rows = raw.prepare("SELECT * FROM " + table).all();
       for (const row of rows) {
