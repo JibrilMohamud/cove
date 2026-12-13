@@ -439,7 +439,16 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               rows: rows.map(({ objectKey, assetHash, sourceUrl, ...row }) => row),
             });
           }
-          if (route === recoveryAudioPath) return recoveryJson({ ids: await recoveryAudioIds(env, storage.sql, input) });
+          if (route === recoveryAudioPath) {
+            const audioEnv =
+              env.COVE_LEGACY_AUDIO_ENABLED === "1"
+                ? {
+                    ...env,
+                    PRIMARY_DB: partitionLegacyAudioDb(env.PRIMARY_DB, legacyAudioOwnerDb(env)),
+                  }
+                : env;
+            return recoveryJson({ ids: await recoveryAudioIds(audioEnv, storage.sql, input) });
+          }
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);

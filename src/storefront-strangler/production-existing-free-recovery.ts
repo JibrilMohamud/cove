@@ -13,7 +13,7 @@ import {
 import type { AuthoritySql } from "./legal-authority-core";
 import type { CatalogBook } from "../features/fore/client";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
-import { legacyAudioOwnerDb } from "./production-audio-domain.mjs";
+
 export type RecoveryEnv = ProductionPersistenceEnv;
 type ScopeInput = { territory: string; ids: string[] };
 type RecoveryFileInput = { territory: string; productId: string; download: boolean };
@@ -426,7 +426,7 @@ export async function recoveryAudioIds(env: RecoveryEnv, sql: AuthoritySql, raw:
   const input = raw as { territory?: string; editionId?: string; bookId?: string; text?: boolean };
   if (!input || input.territory !== "US" || marketIsWithdrawn(sql, "US")) return [];
   const clock = baselineClock(sql);
-  const { results } = await legacyAudioOwnerDb(env)
+  const { results } = await recoveryDb(env)
     .prepare(
       "SELECT id,gutenberg_id,book_id,source_url FROM audio_editions WHERE rights=? AND (? IS NULL OR id=?) AND (? IS NULL OR book_id=?) LIMIT 501",
     )

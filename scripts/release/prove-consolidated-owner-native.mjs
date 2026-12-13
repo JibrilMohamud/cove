@@ -457,11 +457,11 @@ try {
         "x-cove-client-country": "US",
       },
     });
-    const payload = await response.json();
     if (response.status !== 200) {
       routeFailures.push({ route, status: response.status });
       continue;
     }
+    const payload = await response.json();
     if (route.includes("/catalog?"))
       assert.ok(
         Array.isArray(payload.results) && payload.results.length > 0,
