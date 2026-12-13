@@ -26,6 +26,9 @@ on:
       - "scripts/staging/cleanup-qa-refund-operators.mjs"
       - "scripts/staging/run-protected-deployed-commerce-qa.mjs"
       - "scripts/staging/commerce-browser-readiness*.mjs"
+      - "scripts/staging/check-commerce-auth-provider*.mjs"
+      - "src/features/fore/auth-provider-readiness.ts"
+      - "src/features/fore/auth.server.ts"
       - "src/cloudflare/commerce-qa-ingress.mjs"
       - "src/cloudflare/commerce-preview-*.mjs"
       - "scripts/staging/commerce-preview-access.test.mjs"
@@ -49,7 +52,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cove-exclusive-commerce-qa-worker
+  group: ${{ github.event_name == 'pull_request' && format('cove-commerce-offline-{0}', github.event.pull_request.number) || 'cove-exclusive-commerce-qa-worker' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   verify-qa-source:
@@ -72,6 +76,8 @@ jobs:
         run: node --test scripts/staging/commerce-preview-access.test.mjs
       - name: Prove run-bound bridge readiness and unauthorized denial
         run: node --test scripts/staging/verify-detached-commerce-bridge.test.mjs scripts/staging/commerce-browser-readiness.test.mjs
+      - name: Verify provider settings contract and redacted failure boundaries
+        run: node --experimental-strip-types --test scripts/staging/check-commerce-auth-provider.test.mjs
       - name: Prove the exact hosted royalty fixture through full-schema owner settlement
         run: node scripts/check-owner-paid-settlement.mjs
       - name: Prove nullable delivery terms and independent Stripe refund provenance
@@ -113,7 +119,9 @@ jobs:
       - name: Validate public Supabase key before provisioning
         env:
           QA_SUPABASE_PUBLIC: ${{ secrets.COVE_QA_SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_ANON_KEY }}
-        run: node scripts/staging/check-detached-commerce-credentials.mjs --supabase
+        run: |
+          node scripts/staging/check-detached-commerce-credentials.mjs --supabase
+          node --experimental-strip-types scripts/staging/check-commerce-auth-provider.mjs
       - name: Apply full app schema to disposable QA D1 ONLY
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_QA_D1_MUTATION_TOKEN }}

@@ -1,5 +1,5 @@
 import unittest
-from workflow_health import classify, triggers, event_branches, inspect_lane
+from workflow_health import classify, triggers, event_branches, inspect_lane, PROTECTED_JOBS
 
 
 class WorkflowHealthTests(unittest.TestCase):
@@ -36,6 +36,16 @@ class WorkflowHealthTests(unittest.TestCase):
         self.assertEqual(classify(success, ("deploy-staging",), [{"name": "deploy-staging (a)", "conclusion": "skipped"}]), "LIVE_NOT_VERIFIED")
         self.assertEqual(classify(success, ("deploy-staging",), [{"name": "deploy-staging (a)", "conclusion": "success"}]), "PASSED")
         self.assertEqual(classify(success, ("deploy-staging",), []), "LIVE_NOT_VERIFIED")
+
+    def test_commerce_and_music_require_every_live_job(self):
+        success = {"status": "completed", "conclusion": "success"}
+        for filename in ("cove-commerce-private-qa-deploy.yml", "isolated-music-high-throughput-qa.yml"):
+            names = PROTECTED_JOBS[filename]
+            jobs = [{"name": name, "conclusion": "success"} for name in names]
+            self.assertEqual(classify(success, names, jobs), "PASSED")
+            self.assertEqual(classify(success, names, jobs[:-1]), "LIVE_NOT_VERIFIED")
+            jobs[-1]["conclusion"] = "skipped"
+            self.assertEqual(classify(success, names, jobs), "LIVE_NOT_VERIFIED")
 
 
 if __name__ == "__main__":

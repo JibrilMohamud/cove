@@ -270,7 +270,7 @@ test("QA headers are per-hop and cannot follow a redirect to Stripe or another h
 
 test("provider readiness must use exact run-bound endpoint and fails before login on provider outage", async () => {
   let reads = 0;
-  const call = (status) =>
+  const call = (status, data = { available: true }) =>
     assertCommerceAuthProviderReady({
       page: {
         context: () => ({
@@ -279,7 +279,7 @@ test("provider readiness must use exact run-bound endpoint and fails before logi
               reads++;
               assert.equal(url, origin + "/api/fore/auth/provider-readiness");
               assert.equal(options.maxRedirects, 0);
-              return { ...response(status, {}, true), url: () => url };
+              return { ...response(status, {}, true), url: () => url, json: async () => data };
             },
           },
         }),
@@ -289,6 +289,13 @@ test("provider readiness must use exact run-bound endpoint and fails before logi
       headers: { authorization: "Bearer QA_ONLY" },
     });
   await call(200);
-  await assert.rejects(() => call(503), /provider is unavailable/);
-  assert.equal(reads, 2);
+  await assert.rejects(
+    () => call(503, { available: false, reason: "provider_http_failure", providerStatus: 526 }),
+    /provider_http_failure, upstream=526/,
+  );
+  await assert.rejects(
+    () => call(503, { reason: "private-provider-detail", providerStatus: "private-value" }),
+    /application_route_failure, upstream=0/,
+  );
+  assert.equal(reads, 3);
 });

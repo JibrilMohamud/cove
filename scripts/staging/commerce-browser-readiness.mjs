@@ -175,11 +175,22 @@ export async function assertCommerceAuthProviderReady({ page, origin, headers, i
     instance,
     "QA provider probe reached a different deployment",
   );
-  assert.equal(response.status(), 200, commerceLoginFailure(response.status()));
   assert.match(response.headers()["cache-control"] || "", /no-store/);
-  assert.equal(
-    (await response.json())?.available,
-    true,
-    "Authentication provider readiness unavailable",
-  );
+  const result = await response.json().catch(() => null);
+  if (response.status() !== 200) {
+    const reasons = [
+      "configuration_missing",
+      "transport_failure",
+      "provider_http_failure",
+      "provider_contract_invalid",
+    ];
+    const reason = reasons.includes(result?.reason) ? result.reason : "application_route_failure";
+    const status = result?.providerStatus;
+    const providerStatus =
+      Number.isInteger(status) && (status === 0 || (status >= 100 && status <= 599)) ? status : 0;
+    throw new Error(
+      commerceLoginFailure(response.status()) + " (" + reason + ", upstream=" + providerStatus + ")",
+    );
+  }
+  assert.equal(result?.available, true, "Authentication provider readiness unavailable");
 }
