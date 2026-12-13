@@ -77,7 +77,10 @@ try {
   assert.match(producerRankedCandidateSql, /INDEXED BY idx_rights_grant_territories_lookup/);
   assert.match(producerRankedCandidateSql, /possible_currency AS MATERIALIZED/);
   assert.match(producerRankedCandidateSql, /ranked AS MATERIALIZED/);
-  assert.match(producerRankedCandidateSql, /FROM catalog_search_documents d INDEXED BY idx_search_popular_stable/);
+  assert.match(
+    producerRankedCandidateSql,
+    /FROM catalog_search_documents d INDEXED BY idx_search_popular_stable/,
+  );
   assert.match(producerRankedCandidateSql, /CROSS JOIN possible_currency currency_gate/);
   assert.match(producerRankedCandidateSql, /CROSS JOIN ranked/);
   assert.match(producerRankedCandidateSql, /FROM retail_product_availability_rows rpa/);
@@ -112,12 +115,23 @@ try {
     .prepare("EXPLAIN QUERY PLAN " + producerRankedCandidateSql)
     .bind(...indexedCountrySpellings("US"), "USD", "USD", "US", 128)
     .all();
-  const details = rankingPlan.results.map((row) => String(row.detail));
-  const rankedAt = details.findIndex((line) => line.includes("MATERIALIZE ranked"));
-  const sortedAt = details.findIndex((line) => line.includes("USE TEMP B-TREE FOR ORDER BY"));
-  assert.ok(rankedAt >= 0);
-  assert.ok(details.some((line) => line.includes("SCAN d USING INDEX idx_search_popular_stable")));
-  assert.ok(sortedAt < 0 || sortedAt > details.findIndex((line) => line.includes("SCAN ranked")));
+  const rankNode = rankingPlan.results.find((row) =>
+    String(row.detail).includes("MATERIALIZE ranked"),
+  );
+  assert.ok(rankNode, "Ranking must be materialized after its inner LIMIT");
+  const rankChildren = rankingPlan.results.filter((row) => row.parent === rankNode.id);
+  assert.ok(
+    rankChildren.some((row) =>
+      String(row.detail).includes("SCAN d USING INDEX idx_search_popular_stable"),
+    ),
+    JSON.stringify(rankingPlan.results),
+  );
+  // A nested legal/DRM subquery may legitimately sort its own small result.
+  // Check the ranking node itself, not unrelated child or outer sorts.
+  assert.ok(
+    !rankChildren.some((row) => String(row.detail) === "USE TEMP B-TREE FOR ORDER BY"),
+    JSON.stringify(rankingPlan.results),
+  );
   assert.equal(await assertCandidateQueryParity("US", "ZZZ"), 0, "Absent currency is empty");
   const env = {
     ...localBindings(root),
