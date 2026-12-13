@@ -392,6 +392,12 @@ if (process.argv[1]?.endsWith("verify-canonical-phase-evidence.mjs")) {
         completeNumericPhaseCoverage: artifact.completeNumericPhaseCoverage,
         edgeControlsSecure: artifact.edgeControlsSecure,
         waveP95Passed: artifact.waveCohorts.every((wave) => wave.pass),
+        measuredIntervals: artifact.measuredIntervals,
+        waveCohorts: artifact.waveCohorts,
+        slowestAttributedSamples: artifact.samples
+          .filter((sample) => sample.phaseCoverage && sample.ttfbMs !== null)
+          .sort((a, b) => b.ttfbMs - a.ttfbMs)
+          .slice(0, 5),
         strictLimitedStagingGate: artifact.strictLimitedStagingGate,
         releaseCertified: false,
       }),

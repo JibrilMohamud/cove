@@ -72,6 +72,7 @@ try {
       "storefront-anonymous-bootstrap.server":
         "src/features/fore/storefront-anonymous-bootstrap.server.ts",
       render: "src/storefront-strangler/render.ts",
+      "canonical-phase-first-paint": "src/lib/canonical-phase-first-paint.server.ts",
       "fast-country": "src/lib/fast-storefront-relay.server.ts",
       "homepage-presentation": "src/storefront-strangler/homepage-presentation.server.ts",
     },
@@ -86,7 +87,35 @@ try {
   const { serveLeanAnonymousBootstrap } = await import(
     path.join(root, "storefront-anonymous-bootstrap.server.js")
   );
-  const { renderStranglerStorefront } = await import(path.join(root, "render.js"));
+  const { renderStranglerStorefront, stranglerCover } = await import(path.join(root, "render.js"));
+  const { maybeCanonicalPhaseFirstPaint } = await import(
+    path.join(root, "canonical-phase-first-paint.js")
+  );
+  const coverFixture = {
+    id: "1342",
+    sourceExternalId: "1342",
+    editionId: "ed_gutenberg_1342",
+    formats: { "image/jpeg": "https://example.com/edition.jpg" },
+  };
+  assert.equal(stranglerCover(coverFixture), "/covers/thumbs/1342.webp");
+  assert.equal(
+    stranglerCover({ ...coverFixture, editionId: "ed_other_1342" }),
+    coverFixture.formats["image/jpeg"],
+  );
+  assert.equal(
+    stranglerCover({ ...coverFixture, uploaded: true }),
+    coverFixture.formats["image/jpeg"],
+  );
+  assert.equal(
+    stranglerCover({
+      ...coverFixture,
+      formats: {
+        ...coverFixture.formats,
+        "image/webp": "https://covers.covereads.com/epub/1342.webp",
+      },
+    }),
+    "https://covers.covereads.com/epub/1342.webp",
+  );
   const { signFastCountryClaim } = await import(path.join(root, "fast-country.js"));
   const { produceHomepagePresentation } = await import(path.join(root, "homepage-presentation.js"));
   let delegated = 0;
@@ -411,6 +440,53 @@ try {
     renderStranglerStorefront(firstBootstrap, "http://127.0.0.1", true),
   );
 
+  const phaseOrigin = "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev";
+  const phaseRequest = new Request(phaseOrigin, {
+    headers: { "x-cove-client-country": "US", "cf-connecting-ip": "203.0.113.3" },
+  });
+  // Synthetic D1 fixture only; the protected live workflow independently proves
+  // the deployed facade, private D1 Read credential, and primary receipts.
+  const phaseDb = new Proxy(env.DB, {
+    get(target, key) {
+      if (key === "covePrimaryOnlyReadTransport") return true;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const phaseEnv = { ...env, DB: phaseDb, COVE_CANONICAL_READONLY_FETCH: "1" };
+  const phase = await maybeCanonicalPhaseFirstPaint(phaseRequest, phaseEnv, performance.now());
+  assert.equal(phase.status, 200);
+  assert.match(phase.headers.get("server-timing"), /cove_backend_lean;dur=0/);
+  assert.match(phase.headers.get("server-timing"), /cove_ssr_local_rights;dur=0/);
+  assert.match(await phase.text(), /class="book-card"/);
+  assert.equal(
+    await maybeCanonicalPhaseFirstPaint(
+      new Request("https://www.covereads.com"),
+      phaseEnv,
+      performance.now(),
+    ),
+    null,
+  );
+  assert.equal(
+    (
+      await maybeCanonicalPhaseFirstPaint(
+        phaseRequest,
+        { ...phaseEnv, DB: env.DB },
+        performance.now(),
+      )
+    ).status,
+    503,
+  );
+  assert.equal(
+    await maybeCanonicalPhaseFirstPaint(
+      new Request(phaseOrigin, {
+        headers: { ...Object.fromEntries(phaseRequest.headers), cookie: "fore-auth=session" },
+      }),
+      phaseEnv,
+      performance.now(),
+    ),
+    null,
+  );
   const first = firstBootstrap.catalog.results[0];
   await env.DB.prepare("UPDATE products SET storefront_status='inactive' WHERE id=?")
     .bind(first.productId)
@@ -431,6 +507,11 @@ try {
       'data-product="' + second.productId + '"',
     ),
   );
+  const phaseAfter = await maybeCanonicalPhaseFirstPaint(phaseRequest, phaseEnv, performance.now());
+  assert.equal(phaseAfter.status, 200);
+  const phaseAfterHtml = await phaseAfter.text();
+  assert.ok(!phaseAfterHtml.includes('data-product="' + first.productId + '"'));
+  assert.ok(!phaseAfterHtml.includes('data-product="' + second.productId + '"'));
   const down = await worker.fetch(request(), {
     ...env,
     DB: {

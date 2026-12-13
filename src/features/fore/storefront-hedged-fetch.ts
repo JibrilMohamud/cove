@@ -16,6 +16,7 @@ export function sanitizedStorefrontBackendTiming(value: string | null): string[]
     "auth",
     "context",
     "context_joined",
+    "context_completed_hit",
     "page",
     "catalog",
     "catalog_sql",
@@ -69,6 +70,8 @@ export async function hedgedStorefrontBootstrap(
   options: {
     hedgeAfterMs?: number;
     timeoutMs?: number;
+    /** Never send an alternate to the same local primary/owner authority. */
+    allowAlternate?: boolean;
     /** Only the in-Worker, country-verified lean primary may prove an empty shelf. */
     verifiedLocalCountry?: string;
     onPhase?: (
@@ -183,7 +186,10 @@ export async function hedgedStorefrontBootstrap(
         !value.catalog.results.every((book) => typeof book?.productId === "string") ||
         typeof value.catalogQuery !== "string" ||
         !Number.isFinite(value.at) ||
-        (validCountry && value.context.rightsCountry !== sourceCountry)
+        (validCountry && value.context.rightsCountry !== sourceCountry) ||
+        (phase === "primary" &&
+          !!options.verifiedLocalCountry &&
+          value.context.rightsCountry !== options.verifiedLocalCountry)
       ) {
         outcome = "invalid";
         return { phase, kind: "unavailable" };
@@ -229,7 +235,7 @@ export async function hedgedStorefrontBootstrap(
       if (first.kind === "denied") return null;
     }
     if (source.signal.aborted || expiration.aborted) return null;
-    if (!validCountry) {
+    if (!validCountry || options.allowAlternate === false) {
       // Without an original platform-country assertion, a second invocation
       // may have a different IP/territory. Keep waiting for the authoritative
       // first request rather than incorrectly blanking an otherwise healthy SSR.

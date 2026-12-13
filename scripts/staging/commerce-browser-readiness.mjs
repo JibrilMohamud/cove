@@ -107,3 +107,79 @@ export async function waitForCommerceDeployment({
   }
   throw Error("Fresh 100% QA deployment did not settle before browser preparation");
 }
+
+// Never use context-wide extraHTTPHeaders for QA credentials. Chromium CDP
+// scopes the injected headers to each individual request, including redirects.
+export function commerceIngressHeadersForRequest(url, headers, origin, ingress) {
+  const sameOrigin = new URL(url).origin === new URL(origin).origin;
+  const names = new Set(Object.keys(ingress).map((name) => name.toLowerCase()));
+  const result = Object.entries(headers)
+    .filter(
+      ([name, value]) =>
+        !names.has(name.toLowerCase()) ||
+        (!sameOrigin && !Object.values(ingress).includes(String(value))),
+    )
+    .map(([name, value]) => ({ name, value: String(value) }));
+  if (sameOrigin) for (const [name, value] of Object.entries(ingress)) result.push({ name, value });
+  return result;
+}
+
+export async function installCommerceBrowserIngress(page, origin, ingress) {
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on("Fetch.requestPaused", (event) => {
+    void (async () => {
+      try {
+        const headers = commerceIngressHeadersForRequest(
+          event.request.url,
+          event.request.headers,
+          origin,
+          ingress,
+        );
+        await cdp.send("Fetch.continueRequest", { requestId: event.requestId, headers });
+      } catch {
+        // Never allow a failed interception to send an unscoped credential.
+        await cdp
+          .send("Fetch.failRequest", {
+            requestId: event.requestId,
+            errorReason: "BlockedByClient",
+          })
+          .catch(() => {});
+      }
+    })();
+  });
+  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+}
+
+export function commerceLoginFailure(status) {
+  if (status === 401)
+    return "Deployed Cove rejected QA identity; verify the two confirmed accounts and credentials";
+  if (status === 429)
+    return "Deployed Cove authentication is rate limited; do not replay credentials";
+  if (status >= 500)
+    return "Deployed Cove or its authentication provider is unavailable; inspect redacted provider and ingress logs";
+  return "Deployed Cove auth routing failed; check API readiness and request status";
+}
+
+export async function assertCommerceAuthProviderReady({ page, origin, headers, instance }) {
+  assert.equal(new URL(origin).origin, qaOrigin);
+  assert.match(instance, /^[a-f0-9]{32}$/);
+  const url = qaOrigin + "/api/fore/auth/provider-readiness";
+  const response = await page.context().request.get(url, {
+    headers,
+    maxRedirects: 0,
+    timeout: 15000,
+  });
+  assert.equal(response.url(), url, "QA provider readiness redirected");
+  assert.equal(
+    response.headers()[marker],
+    instance,
+    "QA provider probe reached a different deployment",
+  );
+  assert.equal(response.status(), 200, commerceLoginFailure(response.status()));
+  assert.match(response.headers()["cache-control"] || "", /no-store/);
+  assert.equal(
+    (await response.json())?.available,
+    true,
+    "Authentication provider readiness unavailable",
+  );
+}

@@ -170,6 +170,20 @@ export default {
         headers.delete("authorization");
         request = new Request(request, { headers });
       }
+      if (
+        staging &&
+        new URL(request.url).origin ===
+          "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev"
+      ) {
+        const { maybeCanonicalPhaseFirstPaint } =
+          await import("./lib/canonical-phase-first-paint.server");
+        const phase = await maybeCanonicalPhaseFirstPaint(
+          request,
+          runtimeEnv as Parameters<typeof maybeCanonicalPhaseFirstPaint>[1],
+          requestStarted,
+        );
+        if (phase) return stageNoStore(applySecurityHeaders(request, phase, foreEnv), true);
+      }
       if (!native && runtimeEnv.COVE_NATIVE_THIN_FIRST_PAINT === "1") {
         const { maybeNativeThinFirstPaint } = await import("./lib/native-thin-first-paint.server");
         const thin = await maybeNativeThinFirstPaint(request, runtimeEnv);
