@@ -313,8 +313,13 @@ try {
         const cols = Object.keys(row);
         await audio
           .prepare(
-            "INSERT INTO " + table + "(" + cols.join(",") + ") VALUES(" +
-              cols.map(() => "?").join(",") + ")",
+            "INSERT INTO " +
+              table +
+              "(" +
+              cols.join(",") +
+              ") VALUES(" +
+              cols.map(() => "?").join(",") +
+              ")",
           )
           .bind(...cols.map((key) => row[key]))
           .run();
@@ -324,7 +329,9 @@ try {
       .prepare("INSERT INTO cove_legacy_audio_migration VALUES(1,'active',?,1,'[]')")
       .bind(productionPrimaryLabel)
       .run();
-    await db.exec(compactSql(readFileSync("infra/legacy-audio/0002_primary_write_seal.sql", "utf8")));
+    await db.exec(
+      compactSql(readFileSync("infra/legacy-audio/0002_primary_write_seal.sql", "utf8")),
+    );
     await db.prepare("UPDATE cove_legacy_audio_cutover SET state='sealed'").run();
   }
   let client = await mf.getWorker("caller");

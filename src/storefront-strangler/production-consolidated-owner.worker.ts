@@ -70,7 +70,11 @@ import legacyLegal, {
 } from "./legal-authority.worker";
 import backend, { type BackendEnv } from "../persistence-backend.worker";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
-import { legacyAudioOwnerDb, partitionLegacyAudioDb } from "./production-audio-domain.mjs";
+import {
+  activeLegacyAudioDb,
+  legacyAudioOwnerDb,
+  partitionLegacyAudioDb,
+} from "./production-audio-domain.mjs";
 import {
   bindHttpAuditBuffer,
   consumeBufferedHttpAudits,
@@ -211,14 +215,17 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
-  const scoped = (db: Parameters<typeof nativeFencedBusinessDb>[0]) => {
-    const fenced = nativeFencedBusinessDb(db);
+  const scoped = (db: Parameters<typeof nativeFencedBusinessDb>[0], audio = false) => {
+    // The legal fence proxies native statements. Apply the frozen activation
+    // facade AFTER that fence to preserve JavaScript proxy invariants.
+    const native = nativeFencedBusinessDb(db);
+    const fenced = audio ? activeLegacyAudioDb(native) : native;
     return batchReads ? recoveryReadBatch(fenced) : fenced;
   };
   const primary = scoped(env.PRIMARY_DB);
   const fenced =
     env.COVE_LEGACY_AUDIO_ENABLED === "1"
-      ? partitionLegacyAudioDb(primary, scoped(legacyAudioOwnerDb(env)))
+      ? partitionLegacyAudioDb(primary, scoped(env.LEGACY_AUDIO_DB!, true))
       : primary;
   const db = bindPublicationOwner(fenced, {
     owner,

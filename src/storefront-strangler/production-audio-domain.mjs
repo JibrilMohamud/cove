@@ -3,7 +3,8 @@
 // the isolated schema; a mixed batch is denied BEFORE either DB executes.
 export const LEGACY_AUDIO_DB_ID = "5010a8f5-2e84-4691-89e0-5af6cb8825a6";
 export const LEGACY_AUDIO_SOURCE_ID = "4bd657ac-8789-403e-a28c-93aba8d0a989";
-const tables = /\b(?:audio_editions|audio_jobs|audio_timing|audio_media_checks|audio_compute_budgets)\b/i;
+const tables =
+  /\b(?:audio_editions|audio_jobs|audio_timing|audio_media_checks|audio_compute_budgets)\b/i;
 function audioStatement(sql) {
   const code = sql.replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
   return tables.test(code);
