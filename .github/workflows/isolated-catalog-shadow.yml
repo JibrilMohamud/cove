@@ -9,6 +9,13 @@ on:
       - "src/storefront-strangler/production-quarantine-metadata.ts"
       - "src/storefront-strangler/production-recovery-first-paint.ts"
       - "scripts/release/catalog-shadow-*"
+      - "infra/catalog-query/**"
+      - "scripts/release/catalog-query-candidate*"
+      - "scripts/test-catalog-query-candidate.mjs"
+      - "scripts/test-audio-cross-domain.mjs"
+      - "src/features/fore/spoiler-progress.server.ts"
+      - "src/features/fore/social.server.ts"
+      - "src/features/fore/reading-journey-sessions.server.ts"
       - "infra/publication-source/**"
       - "src/storefront-strangler/catalog-shadow-source.*"
       - "src/storefront-strangler/production-consolidated-owner.worker.ts"
@@ -28,8 +35,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - run: node --test scripts/check-catalog-metadata-shadow.mjs
+      - run: node --test scripts/check-catalog-metadata-shadow.mjs scripts/test-catalog-query-candidate.mjs
       - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/test-audio-cross-domain.mjs
       - run: npx esbuild scripts/release/catalog-shadow-sync.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/catalog-shadow-sync.mjs
       - run: node scripts/check-catalog-recovery.mjs
       - run: node --test scripts/check-ops-http-buffer.mjs

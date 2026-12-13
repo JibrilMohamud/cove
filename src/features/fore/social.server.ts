@@ -1,3 +1,4 @@
+import { readingJourneySessions } from "./reading-journey-sessions.server";
 import { marginLocationKey } from "./margin-passages";
 import { stationBySlug } from "./cove-sounds-stations";
 import {
@@ -567,14 +568,7 @@ export async function ensureReadingJourney(db: DB, userId: string, completionId:
   const started = String(first?.started || prev?.finished_at || c.finished_at),
     finished = String(c.finished_at),
     profile = await ensureSocialProfile(db, userId);
-  const sessions = (
-    await db
-      .prepare(
-        `SELECT mode,started_at,active_seconds FROM reading_sessions WHERE user_id=? AND started_at>=? AND started_at<=? AND (book_id IN (?,?,?) OR book_id IN (SELECT id FROM audio_editions WHERE book_id IN (?,?,?) OR CAST(gutenberg_id AS TEXT) IN (?,?,?))) ORDER BY started_at`,
-      )
-      .bind(userId, started, finished, ...refs, ...refs, ...refs)
-      .all<any>()
-  ).results;
+  const sessions = await readingJourneySessions(db, userId, started, finished, refs);
   const days = new Map<string, { read: number; listen: number }>(),
     hours = new Array(24).fill(0);
   let read = 0,
