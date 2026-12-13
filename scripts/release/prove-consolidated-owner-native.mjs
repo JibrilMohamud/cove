@@ -35,6 +35,7 @@ const quarantine = process.argv.includes("--production-quarantine");
 const production = quarantine || process.argv.includes("--production-maintenance");
 const productionPrimaryLabel = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const literary = "22222222-2222-4222-8222-222222222222";
+const isolatedAudio = quarantine ? "5010a8f5-2e84-4691-89e0-5af6cb8825a6" : null;
 // D1 exec treats each line as a command. Compact only lexical whitespace;
 // preserve quoted values and remove comments outside strings/identifiers.
 function compactSql(input) {
@@ -170,6 +171,8 @@ try {
                 COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1",
                 COVE_CATALOG_SHADOW_SERVING_ENABLED: "0",
                 CATALOG_SHADOW_PROBE_TOKEN: "a".repeat(64),
+                COVE_LEGACY_AUDIO_ENABLED: "1",
+                COVE_LEGACY_AUDIO_DB_ID: isolatedAudio,
               }
             : {}),
           COVE_RIGHTS_OWNER_PRIMARY_ID: productionPrimaryLabel,
@@ -211,6 +214,7 @@ try {
     d1Databases: {
       PRIMARY_DB: primary,
       ...(production ? { LITERARY_CONTENT_DB: literary } : {}),
+      ...(isolatedAudio ? { LEGACY_AUDIO_DB: isolatedAudio } : {}),
     },
     durableObjects: { LEGAL_AUTHORITY: { className: "CoveLegalAuthority", useSQLite: true } },
     ...(quarantine
@@ -294,6 +298,44 @@ try {
         .slice(at, at + 25)
         .map(({ sql, params }) => db.prepare(sql).bind(...params)),
     );
+  if (isolatedAudio) {
+    const audio = await mf.getD1Database("LEGACY_AUDIO_DB", "owner");
+    await audio.exec(compactSql(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8")));
+    await audio.exec(compactSql(readFileSync("infra/legacy-audio/0003_playback.sql", "utf8")));
+    for (const table of [
+      "audio_editions",
+      "audio_jobs",
+      "audio_timing",
+      "audio_media_checks",
+      "audio_compute_budgets",
+      "playback",
+    ]) {
+      const rows = raw.prepare("SELECT * FROM " + table).all();
+      for (const row of rows) {
+        const cols = Object.keys(row);
+        await audio
+          .prepare(
+            "INSERT INTO " +
+              table +
+              "(" +
+              cols.join(",") +
+              ") VALUES(" +
+              cols.map(() => "?").join(",") +
+              ")",
+          )
+          .bind(...cols.map((key) => row[key]))
+          .run();
+      }
+    }
+    await audio
+      .prepare("INSERT INTO cove_legacy_audio_migration VALUES(1,'active',?,1,'[]')")
+      .bind(productionPrimaryLabel)
+      .run();
+    await db.exec(
+      compactSql(readFileSync("infra/legacy-audio/0002_primary_write_seal.sql", "utf8")),
+    );
+    await db.prepare("UPDATE cove_legacy_audio_cutover SET state='sealed'").run();
+  }
   let client = await mf.getWorker("caller");
   let ownerClient = await mf.getWorker("owner");
   assert.equal((await client.fetch("https://fixture.invalid/__cove/health")).status, 401);
@@ -424,11 +466,11 @@ try {
         "x-cove-client-country": "US",
       },
     });
-    const payload = await response.json();
     if (response.status !== 200) {
       routeFailures.push({ route, status: response.status });
       continue;
     }
+    const payload = await response.json();
     if (route.includes("/catalog?"))
       assert.ok(
         Array.isArray(payload.results) && payload.results.length > 0,

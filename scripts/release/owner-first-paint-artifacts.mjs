@@ -29,7 +29,111 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  if (
+  if (receipt.transition === "legacy-audio-domain-serving") {
+    const audio = manifest.legacyAudioIsolationEnrollment;
+    assert.equal(receipt.providerBindingsIdentical, false);
+    assert.deepEqual(receipt.addedBindings, [
+      "LEGACY_AUDIO_DB",
+      "COVE_LEGACY_AUDIO_ENABLED",
+      "COVE_LEGACY_AUDIO_DB_ID",
+    ]);
+    assert.equal(previousVersion?.id, receipt.previousServingOwnerVersion);
+    const before = previousVersion.resources?.bindings;
+    assert.ok(Array.isArray(before));
+    assert.equal(before.length, 58);
+    assert.equal(receipt.bindingCountPreserved, 58);
+    assert.equal(receipt.totalBindingCount, 61);
+    assert.equal(active.bindings.length, 61);
+    const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, 61);
+    assert.deepEqual(
+      ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name))),
+      ordered(before),
+      "Existing owner binding changed",
+    );
+    assert.equal(audio?.sourceDb, manifest.primaryD1);
+    assert.equal(audio?.targetDb, "5010a8f5-2e84-4691-89e0-5af6cb8825a6");
+    assert.notEqual(audio.targetDb, manifest.primaryD1);
+    assert.notEqual(audio.targetDb, manifest.catalogIsolationEnrollment?.sync?.targetDb);
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "LEGACY_AUDIO_DB"),
+      {
+        name: "LEGACY_AUDIO_DB",
+        type: "d1",
+        id: audio.targetDb,
+        database_id: audio.targetDb,
+      },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_LEGACY_AUDIO_ENABLED"),
+      { name: "COVE_LEGACY_AUDIO_ENABLED", type: "plain_text", text: "1" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_LEGACY_AUDIO_DB_ID"),
+      { name: "COVE_LEGACY_AUDIO_DB_ID", type: "plain_text", text: audio.targetDb },
+    );
+    assert.equal(audio.servingOwnerVersion, manifest.owner.version);
+    assert.equal(audio.sourceSealed, true);
+    assert.equal(audio.targetActive, true);
+    assert.equal(audio.rollbackRequiresReconciliation, true);
+    assert.equal(audio.playbackErasureGuardVerified, true);
+    assert.equal(audio.verifiedRows, 3758);
+    assert.equal(audio.verifiedAtMs, Date.parse("2026-12-13T22:06:48.381Z"));
+    assert.deepEqual(
+      audio.verifiedTables.map(({ table, rows }) => [table, rows]),
+      [
+        ["audio_editions", 56],
+        ["audio_jobs", 2872],
+        ["audio_timing", 96],
+        ["audio_media_checks", 734],
+        ["audio_compute_budgets", 0],
+        ["playback", 0],
+      ],
+    );
+    for (const row of audio.verifiedTables) assert.match(row.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(audio.activeJobLeasesAtCutover, 0);
+    assert.equal(audio.temporaryWriteHoldRemoved, true);
+    const catalog = manifest.catalogIsolationEnrollment;
+    assert.equal(catalog?.servingOwnerVersion, receipt.previousServingOwnerVersion);
+    assert.equal(catalog.customerServingEnabled, true);
+    assert.equal(catalog.activeGenerationVerified, true);
+    assert.equal(catalog.liveIndependentServingVerified, true);
+    assert.equal(catalog.activeGeneration?.verifiedRows, 82247);
+    assert.equal(catalog.sync?.primaryBound, false);
+    assert.equal(catalog.reader?.primaryBound, false);
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "CATALOG_SHADOW_READER"),
+      {
+        name: "CATALOG_SHADOW_READER",
+        type: "service",
+        service: "cove-catalog-shadow-reader",
+        environment: "production",
+      },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "CATALOG_SHADOW_PROBE_TOKEN"),
+      { name: "CATALOG_SHADOW_PROBE_TOKEN", type: "secret_text" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SERVING_ENABLED"),
+      { name: "COVE_CATALOG_SHADOW_SERVING_ENABLED", type: "plain_text", text: "1" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SOURCE_ENABLED"),
+      { name: "COVE_CATALOG_SHADOW_SOURCE_ENABLED", type: "plain_text", text: "1" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"),
+      { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" },
+    );
+    assert.ok(
+      version.resources?.script?.named_handlers
+        ?.find((handler) => handler.name === "CoveCatalogShadowSource")
+        ?.handlers?.includes("fetch"),
+    );
+    assert.equal(receipt.queue?.liveDeliveryVerified, true);
+    assert.equal(receipt.queue?.maxConcurrency, 1);
+  } else if (
     ["catalog-shadow-source-only", "catalog-shadow-reader-serving"].includes(receipt.transition)
   ) {
     const serving = receipt.transition === "catalog-shadow-reader-serving";

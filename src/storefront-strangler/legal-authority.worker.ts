@@ -36,7 +36,7 @@ import {publishVerifiedPaidOrderAtomic,type VerifiedPaidOrderLine} from "./paid-
 import {executeOwnerRefundAccounting} from "./refund-accounting-owner-executor";
 import {independentlyVerifyOwnerStripeRefund} from "./refund-provider-independent-verification";
 import {verifyOwnerStripeDispute} from "./stripe-dispute-owner-proof";
-
+import {eraseIsolatedLegacyAudioPlayback} from "./production-audio-domain.mjs";
 import {reverseRoyaltiesForChargeback} from "../features/fore/finance.server";
 import {executeOwnerRefundReservation} from "./refund-reservation-owner-executor";
 import {executeOwnerCheckoutPaymentBinding} from "./checkout-payment-binding-owner-executor";
@@ -16592,7 +16592,7 @@ async function processAccountDeletionQueue(env: CoveEnv, ownerSql:AuthoritySql, 
             )
             .bind(at, at, id)
             .run();
-        await db.batch([
+        await eraseIsolatedLegacyAudioPlayback(env as CoveEnv&ProductionPersistenceEnv,r.user_id); await db.batch([
           db.prepare("DELETE FROM notification_inbox WHERE user_id=?").bind(r.user_id),
           db.prepare("DELETE FROM notification_delivery_jobs WHERE user_id=?").bind(r.user_id),
           db.prepare("DELETE FROM storefront_user_preferences WHERE user_id=?").bind(r.user_id),

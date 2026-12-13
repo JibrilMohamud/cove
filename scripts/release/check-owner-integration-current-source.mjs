@@ -48,7 +48,22 @@ assert.ok(review.sites.every(s=>s.productionOwnerGuarded===false),
 // PR #916: validate the exact new imported identity helper, and restore
 // the prior legal owner bytes before applying the unchanged historical chain.
 assertDetachedCommerceIdentitySource(readFileSync("src/storefront-strangler/owner-user-id.ts","utf8"));
-const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(bytes))));
+// The isolated playback erasure hook runs after the existing owner denial,
+ // authentication disable, and erasure lease checks. It does not alter a
+ // protected mutation or relax a release gate. Require both exact edits and
+ // verify every other legal-owner byte against the previous historical chain.
+function reverseAudioErasureDelta(bytes){
+  const edits=[
+    ['import {eraseIsolatedLegacyAudioPlayback} from "./production-audio-domain.mjs";\n','\n'],
+    ['        await eraseIsolatedLegacyAudioPlayback(env as CoveEnv&ProductionPersistenceEnv,r.user_id); await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")','        await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")']
+  ];
+  for(const [introduced,original] of edits){
+    assert.equal(bytes.split(introduced).length,2,"Isolated audio erasure delta drifted");
+    bytes=bytes.replace(introduced,original);
+  }
+  return bytes;
+}
+const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(reverseAudioErasureDelta(bytes)))));
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
   let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,bytes):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;

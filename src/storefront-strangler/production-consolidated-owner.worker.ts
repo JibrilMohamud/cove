@@ -71,6 +71,11 @@ import legacyLegal, {
 import backend, { type BackendEnv } from "../persistence-backend.worker";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
 import {
+  activeLegacyAudioDb,
+  legacyAudioOwnerDb,
+  partitionLegacyAudioDb,
+} from "./production-audio-domain.mjs";
+import {
   bindHttpAuditBuffer,
   consumeBufferedHttpAudits,
   type HttpAuditMessageBatch,
@@ -200,6 +205,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
         ![
           "PRIMARY_DB",
           "LITERARY_CONTENT_DB",
+          "LEGACY_AUDIO_DB",
           "LITERARY_BUCKET",
           "DB",
           "COVE_PUBLICATION_SOURCE_READER_SECRET",
@@ -209,8 +215,19 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
-  const fenced = nativeFencedBusinessDb(env.PRIMARY_DB);
-  const db = bindPublicationOwner(batchReads ? recoveryReadBatch(fenced) : fenced, {
+  const scoped = (db: Parameters<typeof nativeFencedBusinessDb>[0], audio = false) => {
+    // The legal fence proxies native statements. Apply the frozen activation
+    // facade AFTER that fence to preserve JavaScript proxy invariants.
+    const native = nativeFencedBusinessDb(db);
+    const fenced = audio ? activeLegacyAudioDb(native) : native;
+    return batchReads ? recoveryReadBatch(fenced) : fenced;
+  };
+  const primary = scoped(env.PRIMARY_DB);
+  const fenced =
+    env.COVE_LEGACY_AUDIO_ENABLED === "1"
+      ? partitionLegacyAudioDb(primary, scoped(env.LEGACY_AUDIO_DB!, true))
+      : primary;
+  const db = bindPublicationOwner(fenced, {
     owner,
     secret: env.COVE_RIGHTS_OWNER_SECRET!,
     territory: "US",
@@ -395,7 +412,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
         return refuse(401);
       try {
         return reply(
-          await publishCheckedBiosyncOwned(env.PRIMARY_DB, env.BUCKET, await body(request, 1024)),
+          await publishCheckedBiosyncOwned(legacyAudioOwnerDb(env), env.BUCKET, await body(request, 1024)),
         );
       } catch {
         return refuse();
@@ -429,7 +446,16 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               rows: rows.map(({ objectKey, assetHash, sourceUrl, ...row }) => row),
             });
           }
-          if (route === recoveryAudioPath) return recoveryJson({ ids: await recoveryAudioIds(env, storage.sql, input) });
+          if (route === recoveryAudioPath) {
+            const audioEnv =
+              env.COVE_LEGACY_AUDIO_ENABLED === "1"
+                ? {
+                    ...env,
+                    PRIMARY_DB: partitionLegacyAudioDb(env.PRIMARY_DB, legacyAudioOwnerDb(env)),
+                  }
+                : env;
+            return recoveryJson({ ids: await recoveryAudioIds(audioEnv, storage.sql, input) });
+          }
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);
@@ -485,7 +511,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       }
       if (route === OWNER_BIOSYNC_PATH) {
         if (!productionBiosyncEnrolled(maintenanceEnrollmentEnv(env))) return refuse();
-        return reply(await publishCheckedBiosyncOwned(env.PRIMARY_DB, env.BUCKET, raw));
+        return reply(await publishCheckedBiosyncOwned(legacyAudioOwnerDb(env), env.BUCKET, raw));
       }
       if (route === OWNER_SCHEDULE_PATH) {
         if (env.COVE_PRODUCTION_PERSISTENCE_CRON_ENABLED !== "1") return refuse();
