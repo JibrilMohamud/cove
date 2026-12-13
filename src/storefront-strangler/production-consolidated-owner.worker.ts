@@ -578,7 +578,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               return this.fetch(request);
             },
           };
-          if (productionQuarantineConfigured(env) && x.cron === "*/5 * * * *") {
+          if (productionQuarantineConfigured(env) && ["* * * * *", "*/5 * * * *"].includes(x.cron)) {
             sql.exec(
               "CREATE TABLE IF NOT EXISTS cove_production_schedule_holds(cron TEXT NOT NULL,slot INTEGER NOT NULL,operation TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(cron,slot,operation)) WITHOUT ROWID",
             );
@@ -586,7 +586,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               "INSERT OR IGNORE INTO cove_production_schedule_holds VALUES(?,?,?,?)",
               x.cron,
               x.slot,
-              "catalog-positive-ingestion",
+              x.cron === "* * * * *" ? "catalog-asset-normalization" : "catalog-positive-ingestion",
               "production_catalog_positive_ingestion_quarantined",
             );
           }

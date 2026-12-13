@@ -4,7 +4,8 @@ export function assertCronResult<T>(result: T): T {
   if (
     result !== null &&
     typeof result === "object" &&
-    (("ok" in result && (result as { ok?: unknown }).ok === false) ||
+    (("error" in result && !!(result as { error?: unknown }).error) ||
+      ("ok" in result && (result as { ok?: unknown }).ok === false) ||
       ("failed" in result &&
         ((result as { failed?: unknown }).failed === true ||
           (typeof (result as { failed?: unknown }).failed === "number" &&

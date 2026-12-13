@@ -641,6 +641,9 @@ try {
   const heldCatalogBefore = quarantine
     ? await db.prepare("SELECT * FROM catalog_state WHERE id=1").first()
     : null;
+  const heldAssetsBefore = quarantine
+    ? (await db.prepare("SELECT * FROM catalog_asset_runner ORDER BY id").all()).results
+    : null;
   const results = [];
   for (const cron of crons) {
     const result = await tick(cron);
@@ -660,6 +663,11 @@ try {
       await db.prepare("SELECT * FROM catalog_state WHERE id=1").first(),
       heldCatalogBefore,
       "Held ingestion must preserve its actual retry cursor and failure history",
+    );
+    assert.deepEqual(
+      (await db.prepare("SELECT * FROM catalog_asset_runner ORDER BY id").all()).results,
+      heldAssetsBefore,
+      "Held asset normalization must not acquire leases or acknowledge a failed ingestion command",
     );
     const status = JSON.parse(
       (
