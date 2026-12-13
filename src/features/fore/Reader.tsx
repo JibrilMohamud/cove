@@ -1022,6 +1022,18 @@ export function ReaderPage({ id }: { id: string }) {
       ]);
       if (canceled) return;
       epubHash.current = await sha256(bytes);
+      if (canceled) return;
+      // A guest location is tab-local and bound to this exact public EPUB.
+      // Never mix it with private, offline, sample, or synchronized state.
+      const guestKey =
+        !previewMode &&
+        bookQuery.data?.sourceName === "gutenberg" &&
+        !privateReaderOwner() &&
+        !offlineAccountId() &&
+        !params.has("audioEdition")
+          ? "fore:guest-position:" + id + ":" + epubHash.current
+          : "";
+      const guestOnly = () => guestKey && !privateReaderOwner() && !offlineAccountId();
       const clean = await prepareEpub(bytes, bookQuery.data);
       const detected = {
         fixedLayout: !!clean.metadata.fixedLayout,
@@ -1224,6 +1236,13 @@ export function ReaderPage({ id }: { id: string }) {
                 : 0,
           atEnd: loc.atEnd === true,
         };
+        if (guestOnly() && position.current.cfi?.startsWith("epubcfi(")) {
+          try {
+            sessionStorage.setItem(guestKey, position.current.cfi);
+          } catch {
+            // Storage may be unavailable in private browsing.
+          }
+        }
         setPercent(Math.round(position.current.progress * 100));
         if (saveTimer.current) clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(() => persistPosition(), 1200);
@@ -1260,6 +1279,14 @@ export function ReaderPage({ id }: { id: string }) {
       let cfi =
         new URLSearchParams(window.location.search).get("cfi") ||
         (!previewMode ? savedEntry?.cfi : undefined);
+      if (!cfi && guestOnly()) {
+        try {
+          const guest = sessionStorage.getItem(guestKey);
+          if (guest?.startsWith("epubcfi(") && guest.endsWith(")")) cfi = guest;
+        } catch {
+          // Always allow opening the authorized text without a saved location.
+        }
+      }
       if (!previewMode && !accountRef.current.user && privateReaderOwner()) {
         const local = await cachedReaderPosition(privateReaderOwner(), id);
         if (local) {

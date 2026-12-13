@@ -10,7 +10,7 @@ export async function probeAuthProviderSettings(
     response = await transport(url.replace(/\/$/, "") + "/auth/v1/settings", {
       headers: { apikey: publishableKey },
       signal: AbortSignal.timeout(8000),
-      redirect: "error",
+      redirect: "manual",
     });
   } catch {
     return { available: false, reason: "transport_failure", providerStatus: 0 };

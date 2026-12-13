@@ -9,7 +9,7 @@ test("provider readiness distinguishes transport, HTTP and schema failures witho
   const result = await probe(async (url, init) => {
     calls++;
     assert.equal(url, "https://fixture.supabase.co/auth/v1/settings");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.equal(init.headers.apikey, "sb_publishable_fixture");
     return Response.json({ mailer_autoconfirm: false });
   });
@@ -32,4 +32,23 @@ test("provider readiness distinguishes transport, HTTP and schema failures witho
       providerStatus: 200,
     });
   }
+});
+
+test("provider redirect fails closed without forwarding the API key", async () => {
+  const requests = [];
+  const result = await probeAuthProviderSettings(
+    "https://fixture.supabase.co",
+    "fixture",
+    async (url, init) => {
+      requests.push(new Request(url, init));
+      return Response.redirect("https://elsewhere.invalid/", 307);
+    },
+  );
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].redirect, "manual");
+  assert.deepEqual(result, {
+    available: false,
+    reason: "provider_http_failure",
+    providerStatus: 307,
+  });
 });

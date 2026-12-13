@@ -103,7 +103,8 @@ function sourceCover(row: CatalogRow): Record<string, string> {
     return {};
   return { "image/jpeg": cover };
 }
-export async function quarantineCatalogResponse(request: Request, db: CatalogDB) {
+const recoveryCatalogRowLimit = 100_000;
+export async function quarantineCatalogResponse(request: Request, db: CatalogDB, preview = false) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
@@ -122,7 +123,7 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB)
   if (
     !Number.isInteger(page) ||
     page < 1 ||
-    page > 500 ||
+    (page - 1) * limit >= recoveryCatalogRowLimit ||
     !Number.isInteger(limit) ||
     limit < 1 ||
     limit > 60 ||
@@ -134,7 +135,11 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB)
     return reply({ error: "Invalid catalog search." }, 400);
   let input;
   try {
-    input = parseSearchInput(new URL(request.url));
+    // Only filter and ordering fields belong to the shared parser. This
+    // read-only projection validates its own offset and limit above.
+    const filtersUrl = new URL(request.url);
+    filtersUrl.searchParams.delete("page");
+    input = parseSearchInput(filtersUrl);
   } catch {
     return reply({ error: "Invalid catalog filters." }, 400);
   }
@@ -225,7 +230,22 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB)
     .bind(...values, limit + 1, (page - 1) * limit)
     .all<CatalogRow>();
   const hasNext = result.results.length > limit;
-  const count = (page - 1) * limit + Math.min(result.results.length, limit) + (hasNext ? 1 : 0);
+  // Only the SSR preview may return a lower bound. A pending full page
+  // triggers unending client polling. Reuse the exact market and filters,
+  // without forcing the page's ordering index for an unordered aggregate.
+  let count = (page - 1) * limit + Math.min(result.results.length, limit);
+  if (preview && hasNext) count++;
+  else if (hasNext || (page > 1 && !result.results.length)) {
+    const countFrom =
+      index && territory !== "AU" && !q ? from.replace(" INDEXED BY " + index, "") : from;
+    const total = await db
+      .prepare("SELECT COUNT(*) AS total" + countFrom)
+      .bind(...values)
+      .first<{ total: number }>();
+    if (!total || !Number.isSafeInteger(total.total) || total.total < 0)
+      throw Error("catalog_count_unavailable");
+    count = total.total;
+  }
   const results: CatalogBook[] = result.results.slice(0, limit).map((r) => ({
     id: r.public_id,
     publicProductId: r.public_id,
@@ -248,8 +268,11 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB)
   return reply({
     results,
     count,
-    countPending: hasNext,
-    next: hasNext && page < 500 ? "/api/fore/catalog?" + p.toString() : null,
+    countPending: preview && hasNext,
+    next:
+      hasNext && page * limit < recoveryCatalogRowLimit
+        ? "/api/fore/catalog?" + p.toString()
+        : null,
     cached: false,
     warning:
       "Catalog metadata only. Reading, downloads and purchases are unavailable while distribution rights are verified.",

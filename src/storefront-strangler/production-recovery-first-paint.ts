@@ -48,7 +48,7 @@ export async function productionRecoveryFirstPaint(
       undefined,
       includeUiMessages,
     ),
-    quarantineCatalogResponse(catalogRequest, db),
+    quarantineCatalogResponse(catalogRequest, db, true),
   ]);
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;
