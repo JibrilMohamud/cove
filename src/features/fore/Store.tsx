@@ -1328,8 +1328,16 @@ export function StorePage({
       storefront.locale,
       data.user?.id || "guest",
     ],
-    queryFn: ({ signal }) =>
-      api("/catalog?" + params, "GET", undefined, { signal, retryReads: !fastAnonymousHome }),
+    queryFn: ({ signal, queryKey }) => {
+      // Show the page first. The existing pending-metadata refresh asks for
+      // the exact total once, leaving the already visible books in place.
+      const current = queryClient.getQueryData<CatalogResponse>(queryKey);
+      const defer = !current && !fullCatalogRequested;
+      return api("/catalog?" + params + (defer ? "&deferCount=1" : ""), "GET", undefined, {
+        signal,
+        retryReads: !fastAnonymousHome,
+      });
+    },
     // Preserve the automatic independently-authorized full search fallback
     // if no first-paint shelf arrives. A healthy preview does not fan out
     // expensive global aggregates until the reader actually asks for them.
@@ -1778,7 +1786,8 @@ export function StorePage({
                 <span className="catalog-count">
                   {result.isFetching && !result.data
                     ? "Finding books…"
-                    : catalogDisplay?.preview && catalogDisplay.results.length > 0
+                    : (catalogDisplay?.preview || catalogDisplay?.countPending) &&
+                        catalogDisplay.results.length > 0
                       ? "Books available to read"
                       : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
                   {catalogDisplay?.ingestion?.status === "running" && (

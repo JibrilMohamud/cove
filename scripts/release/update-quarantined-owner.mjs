@@ -1,3 +1,4 @@
+import { reconcileOwner, persistReviewedDeployment } from "./update-quarantined-owner-manifest.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -168,5 +169,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     module,
   });
   writeFileSync(receiptFile, JSON.stringify(receipt, null, 2) + "\n", { mode: 0o600 });
+  const after = await reconcileOwner({ request, manifest: releaseDeployment, receipt });
+  persistReviewedDeployment(releaseDeployment, after);
   console.log(JSON.stringify(receipt));
 }

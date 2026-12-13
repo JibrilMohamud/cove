@@ -107,3 +107,74 @@ test("readiness failure restores the previously serving safe owner and returns n
   );
   assert.equal(active, m.owner.version);
 });
+
+import { reconcileOwner } from "./update-quarantined-owner-manifest.mjs";
+import { createHash } from "node:crypto";
+
+test("reconcile verified active build only, retaining historical and rollback evidence", async () => {
+  const m = releaseDeployment,
+    id = "aaaa0000-0000-4000-8000-000000000012",
+    sha = "a".repeat(40);
+  const receipt = {
+    ownerVersion: id,
+    sourceSha: sha,
+    moduleSha256: createHash("sha256").update("fixture").digest("hex"),
+  };
+  const old = {
+    id: m.owner.version,
+    main_module: "owner.mjs",
+    bindings: [{ name: "COVE_RIGHTS_OWNER_ENABLED", text: "1" }],
+  };
+  const next = {
+    ...old,
+    id,
+    modules: [{ name: "owner.mjs", content_base64: Buffer.from("fixture").toString("base64") }],
+  };
+  const proof = {
+    id,
+    annotations: { "workers/commit_sha": sha },
+    resources: {
+      script: {
+        etag: "b".repeat(64),
+        named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
+      },
+    },
+  };
+  const run = (fault) =>
+    reconcileOwner({
+      manifest: m,
+      receipt,
+      request: async (method, path) => {
+        assert.equal(method, "GET");
+        if (path.endsWith("/deployments")) {
+          const actual = path.includes(m.owner.script)
+            ? id
+            : path.includes(m.gateway.script)
+              ? m.gateway.version
+              : m.readOnly.version;
+          return {
+            deployments: [
+              { versions: [{ version_id: actual, percentage: fault === "traffic" ? 99 : 100 }] },
+            ],
+          };
+        }
+        if (path.endsWith("/subdomain"))
+          return { enabled: false, previews_enabled: fault === "preview" };
+        if (path.endsWith(m.owner.version)) return old;
+        if (path.endsWith("?include=modules"))
+          return fault === "bytes"
+            ? { ...next, modules: [{ name: "owner.mjs", content_base64: "YQ==" }] }
+            : fault === "bindings"
+              ? { ...next, bindings: [] }
+              : next;
+        return fault === "sha" ? { ...proof, annotations: {} } : proof;
+      },
+    });
+  const updated = await run();
+  assert.equal(updated.owner.version, id);
+  assert.equal(updated.ownerMaintenanceRefresh.previousServingOwnerVersion, m.owner.version);
+  assert.deepEqual(updated.rollback, m.rollback);
+  assert.deepEqual(updated.runtimeRefresh, m.runtimeRefresh);
+  for (const fault of ["traffic", "preview", "bytes", "bindings", "sha"])
+    await assert.rejects(run(fault));
+});
