@@ -421,6 +421,13 @@ async function independentPopularMetadata(
     !/^[a-f0-9]{64}$/.test(env.CATALOG_SHADOW_PROBE_TOKEN || "")
   )
     return null;
+  // Use exactly the shared parser, including its whitespace and alias rules.
+  // Page offsets are independently validated above, as in the canonical route.
+  const filtersUrl = new URL(request.url);
+  filtersUrl.searchParams.delete("page");
+  const input = parseSearchInput(filtersUrl);
+  if (!["popular", "bestselling"].includes(input.sort) || input.availability !== "available")
+    return null;
   const primary = env.PRIMARY_DB as unknown as ShadowRevisionDb | undefined;
   if (typeof primary?.withSession !== "function") return null;
   const endpoint = new URL("https://catalog-shadow.internal/popular");
