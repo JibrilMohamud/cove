@@ -1,11 +1,6 @@
 import type { AccountData, CatalogBook } from "../features/fore/client";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
-import {
-  parseSearchInput,
-  buildSqlFilters,
-  d1Sort,
-  recoveryCatalogRowLimit,
-} from "../features/fore/search.server";
+import { parseSearchInput, buildSqlFilters, d1Sort } from "../features/fore/search.server";
 import {
   recoveryTerritory,
   recoveryOwnerRows,
@@ -108,6 +103,7 @@ function sourceCover(row: CatalogRow): Record<string, string> {
     return {};
   return { "image/jpeg": cover };
 }
+const recoveryCatalogRowLimit = 100_000;
 export async function quarantineCatalogResponse(request: Request, db: CatalogDB, preview = false) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>
@@ -139,7 +135,11 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     return reply({ error: "Invalid catalog search." }, 400);
   let input;
   try {
-    input = parseSearchInput(new URL(request.url), true);
+    // Only filter and ordering fields belong to the shared parser. This
+    // read-only projection validates its own offset and limit above.
+    const filtersUrl = new URL(request.url);
+    filtersUrl.searchParams.delete("page");
+    input = parseSearchInput(filtersUrl);
   } catch {
     return reply({ error: "Invalid catalog filters." }, 400);
   }

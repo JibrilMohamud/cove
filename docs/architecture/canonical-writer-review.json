@@ -397,9 +397,9 @@
       "reason": "Evaluation history is written after resolving rights. Authorization re-evaluates grants; the recorded decision is not a reusable positive grant."
     },
     {
-      "siteId": "a26d4cc3ff74c01154dacbc6878fe26a7652298c3314fcc955cca043d66cd89a",
+      "siteId": "a3a9136d8d33b56de9aef38558ab09a719fbb17166bbd195b4a0e0914919cb2c",
       "file": "src/features/fore/search.server.ts",
-      "line": 2330,
+      "line": 2324,
       "functionName": "refreshSearchQualitySignals",
       "table": "catalog_search_documents",
       "operation": "UPDATE",
