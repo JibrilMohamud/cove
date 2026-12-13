@@ -216,7 +216,7 @@ function SoundtrackBooks({ station, recordingId }: { station: CoveSoundsStation;
       {(!checkBooks || (found.isSuccess && !books.length)) && (
         <div className="sounds-editorial-books">
           {station.books.map((book) => (
-            <a className="sounds-editorial-book" key={book.title} href={"/store?search=" + encodeURIComponent(book.title)} onClick={bookReferral}>
+            <a className="sounds-editorial-book" key={book.title} href={"/search?q=" + encodeURIComponent(book.title)} onClick={bookReferral}>
               <BookOpen size={19} aria-hidden="true" />
               <span><strong>{book.title}</strong><small>{book.author}</small></span>
               <ArrowRight size={15} aria-hidden="true" />

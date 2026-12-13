@@ -24,7 +24,13 @@ export function assertReviewedServingOwner(active, version, manifest) {
   const proof = manifest.owner.firstPaintProviderIdentity;
   assert.match(proof?.etag || "", /^[a-f0-9]{64}$/);
   assert.match(proof?.sourceSha || "", /^[a-f0-9]{40}$/);
-  assert.equal(proof.sourceSha, manifest.runtimeRefresh?.sourceSha);
+  // runtimeRefresh records the earlier cutover and remains rollback evidence.
+  const receipt = manifest.ownerMaintenanceRefresh;
+  assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
+  assert.equal(receipt.activeTrafficPercent, 100);
+  assert.equal(receipt.providerModuleHashVerified, true);
+  assert.equal(receipt.providerBindingsIdentical, true);
+  assert.equal(receipt.providerVersionPreviewsDisabled, true);
   assert.equal(
     version.resources?.script?.etag,
     proof.etag,

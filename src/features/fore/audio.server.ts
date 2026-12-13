@@ -220,7 +220,7 @@ async function cacheTrack(env: CoveEnv, e: AudioEdition, t: AudioTrack) {
   // Fetch original media through a listed Gutenberg mirror, then serve from R2.
   const upstream = mirrorUrl(t.url, env.GUTENBERG_MIRROR_BASE_URL);
   const response = await fetch(upstream, {
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(120000),
   });
   if (!response.ok || !response.body)
@@ -387,7 +387,7 @@ export async function handleAudio(
       try {
         upstream = await fetch(mirrorUrl(t.url, env.GUTENBERG_MIRROR_BASE_URL), {
           method,
-          redirect: "error",
+          redirect: "manual",
           signal: controller.signal,
           headers: range ? { Range: range } : {},
         });

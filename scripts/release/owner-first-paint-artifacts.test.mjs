@@ -1,3 +1,4 @@
+import { releaseDeployment } from "./release-deployment.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +51,14 @@ test("current-owner staging pins provider identity and source, not obsolete spli
   const manifest = {
     cutoverVerified: true,
     owner: { enabled: true, version: id, firstPaintProviderIdentity: { etag, sourceSha } },
-    runtimeRefresh: { sourceSha },
+    runtimeRefresh: { sourceSha: "0".repeat(40) },
+    ownerMaintenanceRefresh: {
+      sourceSha,
+      activeTrafficPercent: 100,
+      providerModuleHashVerified: true,
+      providerBindingsIdentical: true,
+      providerVersionPreviewsDisabled: true,
+    },
   };
   const active = {
     versionId: id,
@@ -94,7 +102,22 @@ test("current-owner staging pins provider identity and source, not obsolete spli
       delete m.owner.firstPaintProviderIdentity;
     },
     (a, v, m) => {
-      m.runtimeRefresh.sourceSha = "d".repeat(40);
+      m.ownerMaintenanceRefresh.sourceSha = "d".repeat(40);
+    },
+    (a, v, m) => {
+      delete m.ownerMaintenanceRefresh;
+    },
+    (a, v, m) => {
+      m.ownerMaintenanceRefresh.providerBindingsIdentical = false;
+    },
+    (a, v, m) => {
+      m.ownerMaintenanceRefresh.providerModuleHashVerified = false;
+    },
+    (a, v, m) => {
+      m.ownerMaintenanceRefresh.providerVersionPreviewsDisabled = false;
+    },
+    (a, v, m) => {
+      m.ownerMaintenanceRefresh.activeTrafficPercent = 99;
     },
     (a, v, m) => {
       m.cutoverVerified = false;
@@ -104,4 +127,29 @@ test("current-owner staging pins provider identity and source, not obsolete spli
     mutate(a, v, m);
     assert.throws(() => assertReviewedServingOwner(a, v, m));
   }
+});
+
+test("repository manifest satisfies the same identity contract as the live verifier", () => {
+  const {
+    version: id,
+    firstPaintProviderIdentity: { etag, sourceSha },
+  } = releaseDeployment.owner;
+  assertReviewedServingOwner(
+    {
+      versionId: id,
+      percentage: 100,
+      bindings: [{ name: "COVE_RIGHTS_OWNER_ENABLED", text: "1" }],
+    },
+    {
+      id,
+      annotations: { "workers/commit_sha": sourceSha },
+      resources: {
+        script: {
+          etag,
+          named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
+        },
+      },
+    },
+    releaseDeployment,
+  );
 });

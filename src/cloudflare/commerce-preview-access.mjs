@@ -22,7 +22,7 @@ function json(input) {
 async function keys(refresh = false) {
   if (!refresh && keyCache && keyCache.until > Date.now()) return keyCache.keys;
   const response = await fetch(issuer + "/cdn-cgi/access/certs", {
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw Error("Access keys unavailable");

@@ -11,6 +11,7 @@ on:
       - "wrangler.canonical-readonly.jsonc"
       - "scripts/read-active-worker-versions.mjs"
       - "scripts/check-canonical-readonly-rpc.mjs"
+      - "scripts/check-catalog-recovery.mjs"
       - "scripts/staging/verify-canonical-readonly-service.mjs"
       - "docs/architecture/release-deployment.json"
       - "scripts/check-cloudflare-native-bindings.mjs"
@@ -149,6 +150,7 @@ jobs:
       - name: Protect canonical primary reads through provider-enforced D1 Read
         run: |
           node scripts/check-cloudflare-native-bindings.mjs
+          node scripts/check-catalog-recovery.mjs
           node scripts/test-production-writer-topology.mjs
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node scripts/check-canonical-readonly-rpc.mjs'
       - name: Typecheck private read service
@@ -165,6 +167,7 @@ jobs:
           node scripts/check-cloudflare-deployment-readiness.mjs
           node scripts/check-cloudflare-production-candidate.mjs
           node scripts/check-cloudflare-native-bindings.mjs
+          node scripts/check-catalog-recovery.mjs
           node scripts/check-staging-isolated-ops-metrics.mjs
           node scripts/check-storefront-firstpaint-rate-limit.mjs
           node scripts/check-storefront-bootstrap.mjs

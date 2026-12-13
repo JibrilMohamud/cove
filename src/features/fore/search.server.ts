@@ -246,7 +246,9 @@ function dateParam(value: string | null) {
   return cleaned;
 }
 
-export function parseSearchInput(url: URL): SearchInput {
+// Bound work by rows skipped, independently of the requested page size.
+export const recoveryCatalogRowLimit = 100_000;
+export function parseSearchInput(url: URL, recoveryCatalog = false): SearchInput {
   const p = url.searchParams;
   const legacyLanguage = cleanText(p.get("languages") || "", 20).toLowerCase();
   const languages = listParam(p, "language", 12).map((x) => x.toLowerCase());
@@ -257,7 +259,11 @@ export function parseSearchInput(url: URL): SearchInput {
   const legacyTopic = cleanText(p.get("topic") || "", 100);
   const page = Number(p.get("page") || 1);
   const limit = Number(p.get("limit") || 24);
-  if (!Number.isInteger(page) || page < 1 || page > 500)
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    (recoveryCatalog ? (page - 1) * limit >= recoveryCatalogRowLimit : page > 500)
+  )
     throw new ApiError(400, "Invalid catalog page.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 60)
     throw new ApiError(400, "Invalid search page size.");
