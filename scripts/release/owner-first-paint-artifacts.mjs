@@ -29,13 +29,19 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  if (["catalog-shadow-source-only", "catalog-shadow-reader-serving"].includes(receipt.transition)) {
+  if (
+    ["catalog-shadow-source-only", "catalog-shadow-reader-serving"].includes(receipt.transition)
+  ) {
     const serving = receipt.transition === "catalog-shadow-reader-serving";
     assert.equal(receipt.providerBindingsIdentical, false);
     assert.deepEqual(
       receipt.addedBindings,
       serving
-        ? ["CATALOG_SHADOW_READER", "CATALOG_SHADOW_PROBE_TOKEN", "COVE_CATALOG_SHADOW_SERVING_ENABLED"]
+        ? [
+            "CATALOG_SHADOW_READER",
+            "CATALOG_SHADOW_PROBE_TOKEN",
+            "COVE_CATALOG_SHADOW_SERVING_ENABLED",
+          ]
         : ["COVE_CATALOG_SHADOW_SOURCE_ENABLED", "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"],
     );
     assert.match(receipt.previousServingOwnerVersion || "", /^[a-f0-9-]{36}$/);
