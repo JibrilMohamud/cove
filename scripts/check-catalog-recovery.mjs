@@ -146,7 +146,10 @@ const currentPrimary = {
     primaryRevisionCalls++;
     return {
       prepare(sql) {
-        assert.equal(sql, "SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1");
+        assert.equal(
+          sql,
+          "SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1",
+        );
         return {
           bind() {
             return {
@@ -203,6 +206,7 @@ const shadowRequest = new Request("https://fixture.invalid/api/fore/catalog?page
   headers: { "x-cove-client-country": "US" },
 });
 const expected = await (await get(2)).json();
+const sessionsBeforeIndependent = sessions;
 const normalize = (body) => ({
   ...body,
   results: body.results.map((book) => ({
@@ -217,8 +221,11 @@ assert.deepEqual(
 );
 assert.equal(shadowCalls, 1);
 assert.equal(primaryRevisionCalls, 1);
+assert.equal(sessions, sessionsBeforeIndependent);
 assert.deepEqual(
-  normalize(await (await quarantineCatalogPresentationResponse(shadowRequest, isolated, true)).json()),
+  normalize(
+    await (await quarantineCatalogPresentationResponse(shadowRequest, isolated, true)).json(),
+  ),
   normalize(await (await get(2, true)).json()),
 );
 liveRevision++;
