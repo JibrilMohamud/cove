@@ -1069,6 +1069,9 @@ function Journey({ id }: { id: string }) {
       };
       draftSource.current = { id: q.data.id, version: Number(q.data.version || 1), dirty: false };
       latestDraft.current = snapshot;
+      // The native audience control owns its draft between authoritative
+      // snapshots. Never let an unrelated React render reset a pending choice.
+      if (visibilityControl.current) visibilityControl.current.value = snapshot.visibility;
       setDraft(snapshot);
     }
   }, [q.data?.id, q.data?.version]);
@@ -1489,9 +1492,10 @@ function Journey({ id }: { id: string }) {
               <label>
                 {ui("Visibility")}
                 <select
+                  key={j.id}
                   ref={visibilityControl}
                   aria-label={ui("Journey visibility")}
-                  value={draft.visibility}
+                  defaultValue={draft.visibility}
                   onInput={(e) => patchDraft({ visibility: e.currentTarget.value })}
                   onChange={(e) => patchDraft({ visibility: e.currentTarget.value })}
                 >
