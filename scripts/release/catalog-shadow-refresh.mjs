@@ -296,7 +296,19 @@ export async function refreshCatalogShadow(
 
 /** Private non-authorizing diagnostic reader. An explicit legacy generation,
  * timestamp alone, expired heartbeat or changed pointer is insufficient. */
-export async function readFreshShadowPopular(db, market, page, limit, clock = Date.now) {
+export function readFreshShadowPopular(db, market, page, limit, clock = Date.now) {
+  return readPinnedShadowPopular(db, market, page, limit, clock, true);
+}
+
+// The caller of this private projection MUST compare the returned epoch and
+// revision to the live primary before returning customer metadata. An old
+// positive heartbeat is not current evidence, but does not invalidate a
+// verified generation whose revision still matches the live source.
+export function readRevisionShadowPopular(db, market, page, limit, clock = Date.now) {
+  return readPinnedShadowPopular(db, market, page, limit, clock, false);
+}
+
+async function readPinnedShadowPopular(db, market, page, limit, clock, requireFreshHeartbeat) {
   const head = () =>
     db
       .prepare(
@@ -314,7 +326,7 @@ export async function readFreshShadowPopular(db, market, page, limit, clock = Da
       !Number.isSafeInteger(row.checked_at) ||
       row.checked_at <= 0 ||
       age < 0 ||
-      age > MAX_AGE_MS
+      (requireFreshHeartbeat && age > MAX_AGE_MS)
     )
       throw Error("catalog_shadow_stale");
   };

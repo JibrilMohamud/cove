@@ -168,14 +168,14 @@
       "version": "d920c525-1eda-4f5e-a8e4-b31836aa6b5f",
       "targetDb": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd",
       "sourceEntrypoint": "CoveCatalogShadowSource",
-      "cron": null,
+      "cron": "* * * * *",
       "primaryBound": false,
       "previewsDisabled": true,
       "sourceSha": "a06b7bce6e6dcc3328f3f3a1f897b4479d12b549",
       "initialCopiedRows": 10000,
       "firstCopyTransport": "bounded administrative bootstrap",
-      "schedulePausedReason": "Live primary D1 overload observed on customer catalog authorization and scheduled owner work; resume only with bounded source load and healthy production admission.",
-      "scheduledExecutionVerified": false
+      "scheduledExecutionVerified": false,
+      "heartbeatObserved": false
     },
     "reader": {
       "script": "cove-catalog-shadow-reader",
@@ -183,14 +183,25 @@
       "previewsDisabled": true
     },
     "customerServingEnabled": false,
-    "activeGenerationVerified": false,
+    "activeGenerationVerified": true,
     "observedAt": "2026-12-13T19:13:55Z",
     "readerBindingRejectedByPhysicalEnrollment": true,
     "rejectedOwnerVersions": [
       "bdba5680-8c73-45bb-9be8-8370d4eff00f",
       "beacf0bf-18b2-4195-9c30-6ee91b066887"
     ],
-    "sourceOnlyOwnerVersion": "e4ce0136-2fbb-4917-9e41-5581caeb9c45"
+    "sourceOnlyOwnerVersion": "e4ce0136-2fbb-4917-9e41-5581caeb9c45",
+    "activeGeneration": {
+      "id": "sync-05d71d0f-e3c2-440a-bc2c-6fca88d90c7c",
+      "epoch": "213a8cd982c1b2f29679e5caa3fb2040",
+      "revision": 0,
+      "copiedRows": 82247,
+      "verifiedRows": 82247,
+      "visibleUS": 77656,
+      "visibleAU": 4253,
+      "verification": "Exact per-row comparison against live primary under fixed epoch/revision; bounded administrative reads; reused old target-only snapshot for candidate copy only.",
+      "publishedAtMs": 1797190886820
+    }
   },
   "previousOwnerMaintenanceRefresh": {
     "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4",

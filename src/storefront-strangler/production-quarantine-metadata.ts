@@ -430,7 +430,7 @@ async function independentPopularMetadata(
     return null;
   const primary = env.PRIMARY_DB as unknown as ShadowRevisionDb | undefined;
   if (typeof primary?.withSession !== "function") return null;
-  const endpoint = new URL("https://catalog-shadow.internal/popular");
+  const endpoint = new URL("https://catalog-shadow.internal/popular-revision");
   endpoint.search = new URLSearchParams({
     market: market!,
     page: String(page),
@@ -453,7 +453,7 @@ async function independentPopularMetadata(
     data.sourceRevision < 0 ||
     !Number.isSafeInteger(data.checkedAt) ||
     age < 0 ||
-    age > 120_000 ||
+    data.checkedAt <= 0 ||
     !Number.isSafeInteger(data.count) ||
     data.count < 0 ||
     !Array.isArray(data.results) ||
@@ -462,8 +462,9 @@ async function independentPopularMetadata(
   )
     return null;
 
-  // The periodic heartbeat alone is not a current suppression receipt.
-  // Require a live-primary revision match before any metadata reaches users.
+  // A heartbeat is diagnostic, not a suppression receipt. The separate
+  // revision-pinned port can return an older verified heartbeat; require an
+  // exact live-primary revision match before any metadata reaches users.
   const receipt = (await primary
     .withSession("first-primary")
     .prepare("SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1")

@@ -3,6 +3,7 @@ import syncWorker, { shadowBindingAdapter } from "./release/catalog-shadow-sync.
 import {
   refreshCatalogShadow,
   readFreshShadowPopular,
+  readRevisionShadowPopular,
   SOURCE_ID,
   REVISION_SQL,
   DELTA_SQL,
@@ -512,4 +513,29 @@ test("generation retention leaves active, candidate and manually named generatio
   assert.ok(generations.includes("sync-candidate"));
   assert.ok(generations.includes("manual-benchmark"));
   assert.equal((await readFreshShadowPopular(f.db, "US", 1, 60)).count, 2);
+});
+
+test("revision-pinned presentation is independent of cron age but not a cleared pointer", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  let time = Date.now();
+  const clock = () => time;
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", clock });
+  await tick();
+  const active = await tick();
+  assert.equal(active.state, "published");
+  time += MAX_AGE_MS + 1;
+  await assert.rejects(
+    readFreshShadowPopular(f.db, "US", 1, 24, clock),
+    /catalog_shadow_stale/,
+  );
+  const pinned = await readRevisionShadowPopular(f.db, "US", 1, 24, clock);
+  assert.equal(pinned.generation, active.generation);
+  assert.equal(pinned.sourceRevision, active.revision);
+  f.target.exec("UPDATE cove_catalog_shadow_control SET checked_at=0");
+  await assert.rejects(
+    readRevisionShadowPopular(f.db, "US", 1, 24, clock),
+    /catalog_shadow_stale/,
+  );
 });

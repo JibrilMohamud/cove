@@ -6,6 +6,7 @@ import {
   TARGET_ID,
   refreshCatalogShadow,
   readFreshShadowPopular,
+  readRevisionShadowPopular,
 } from "./catalog-shadow-refresh.mjs";
 const sourceRoute = "https://legal-authority.internal/__cove/catalog-shadow/source";
 const targetPath = "/accounts/private-binding/d1/database/" + TARGET_ID + "/query";
@@ -81,7 +82,7 @@ export default {
     const url = new URL(request.url);
     if (
       url.origin !== "https://catalog-shadow.internal" ||
-      url.pathname !== "/popular" ||
+      !["/popular", "/popular-revision"].includes(url.pathname) ||
       request.method !== "GET" ||
       !tokenValid(env.CATALOG_SHADOW_PROBE_TOKEN) ||
       request.headers.get("authorization") !== "Bearer " + env.CATALOG_SHADOW_PROBE_TOKEN
@@ -90,7 +91,9 @@ export default {
     if ([...url.searchParams.keys()].some((k) => !["market", "page", "limit"].includes(k)))
       return new Response(null, { status: 400, headers: noStore });
     try {
-      const result = await readFreshShadowPopular(
+      const read =
+        url.pathname === "/popular-revision" ? readRevisionShadowPopular : readFreshShadowPopular;
+      const result = await read(
         env.PUBLIC_SOURCE_DB,
         url.searchParams.get("market"),
         Number(url.searchParams.get("page") || 1),
