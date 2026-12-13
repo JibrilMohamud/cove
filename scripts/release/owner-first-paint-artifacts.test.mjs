@@ -145,7 +145,31 @@ test("repository manifest satisfies the same identity contract as the live verif
       id: receipt.previousServingOwnerVersion,
       resources: { bindings: baseline },
     };
-    if (receipt.transition === "catalog-shadow-source-only") {
+    if (receipt.transition === "catalog-shadow-reader-serving") {
+      baseline[1] = {
+        name: "OPS_HTTP_BUFFER",
+        type: "queue",
+        queue_name: "cove-ops-http-buffer-v1",
+      };
+      baseline[2] = { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" };
+      baseline[3] = {
+        name: "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
+        type: "plain_text",
+        text: "1",
+      };
+      baseline[4] = { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" };
+      bindings = [
+        ...baseline,
+        {
+          name: "CATALOG_SHADOW_READER",
+          type: "service",
+          service: "cove-catalog-shadow-reader",
+          environment: "production",
+        },
+        { name: "CATALOG_SHADOW_PROBE_TOKEN", type: "secret_text" },
+        { name: "COVE_CATALOG_SHADOW_SERVING_ENABLED", type: "plain_text", text: "1" },
+      ];
+    } else if (receipt.transition === "catalog-shadow-source-only") {
       baseline[1] = {
         name: "OPS_HTTP_BUFFER",
         type: "queue",
@@ -218,5 +242,16 @@ test("repository manifest satisfies the same identity contract as the live verif
       assert.throws(() => assertReviewedServingOwner(a, version, m, p));
     }
     assert.throws(() => assertReviewedServingOwner(active, version, releaseDeployment));
+    if (receipt.transition === "catalog-shadow-reader-serving") {
+      for (const [name, field, value] of [
+        ["CATALOG_SHADOW_READER", "service", "wrong"],
+        ["CATALOG_SHADOW_PROBE_TOKEN", "type", "plain_text"],
+        ["COVE_CATALOG_SHADOW_SERVING_ENABLED", "text", "0"],
+      ]) {
+        const a = structuredClone(active);
+        a.bindings.find((binding) => binding.name === name)[field] = value;
+        assert.throws(() => assertReviewedServingOwner(a, version, releaseDeployment, previous));
+      }
+    }
   }
 });

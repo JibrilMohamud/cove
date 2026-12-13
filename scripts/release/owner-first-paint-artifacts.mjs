@@ -29,19 +29,22 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  if (receipt.transition === "catalog-shadow-source-only") {
+  if (["catalog-shadow-source-only", "catalog-shadow-reader-serving"].includes(receipt.transition)) {
+    const serving = receipt.transition === "catalog-shadow-reader-serving";
     assert.equal(receipt.providerBindingsIdentical, false);
-    assert.deepEqual(receipt.addedBindings, [
-      "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
-      "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256",
-    ]);
+    assert.deepEqual(
+      receipt.addedBindings,
+      serving
+        ? ["CATALOG_SHADOW_READER", "CATALOG_SHADOW_PROBE_TOKEN", "COVE_CATALOG_SHADOW_SERVING_ENABLED"]
+        : ["COVE_CATALOG_SHADOW_SOURCE_ENABLED", "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"],
+    );
     assert.match(receipt.previousServingOwnerVersion || "", /^[a-f0-9-]{36}$/);
     assert.equal(previousVersion?.id, receipt.previousServingOwnerVersion);
     const before = previousVersion.resources?.bindings;
     assert.ok(Array.isArray(before));
     assert.equal(before.length, receipt.bindingCountPreserved);
     assert.equal(active.bindings.length, receipt.totalBindingCount);
-    assert.equal(receipt.totalBindingCount, before.length + 2);
+    assert.equal(receipt.totalBindingCount, before.length + (serving ? 3 : 2));
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(new Set(active.bindings.map((b) => b.name)).size, active.bindings.length);
     assert.deepEqual(
@@ -57,17 +60,40 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
       active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"),
       { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" },
     );
-    assert.ok(!active.bindings.some((b) => b.name === "CATALOG_SHADOW_READER"));
+    if (serving) {
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === "CATALOG_SHADOW_READER"),
+        {
+          name: "CATALOG_SHADOW_READER",
+          type: "service",
+          service: "cove-catalog-shadow-reader",
+          environment: "production",
+        },
+      );
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === "CATALOG_SHADOW_PROBE_TOKEN"),
+        { name: "CATALOG_SHADOW_PROBE_TOKEN", type: "secret_text" },
+      );
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === "COVE_CATALOG_SHADOW_SERVING_ENABLED"),
+        { name: "COVE_CATALOG_SHADOW_SERVING_ENABLED", type: "plain_text", text: "1" },
+      );
+      assert.equal(manifest.catalogIsolationEnrollment?.activeGenerationVerified, true);
+      assert.equal(manifest.catalogIsolationEnrollment?.liveIndependentServingVerified, true);
+      assert.equal(manifest.catalogIsolationEnrollment?.activeGeneration?.verifiedRows, 82247);
+    } else {
+      assert.ok(!active.bindings.some((b) => b.name === "CATALOG_SHADOW_READER"));
+    }
     const source = version.resources?.script?.named_handlers?.find(
       (handler) => handler.name === "CoveCatalogShadowSource",
     );
     assert.ok(source?.handlers?.includes("fetch"), "Reviewed catalog source handler missing");
-    assert.equal(manifest.catalogIsolationEnrollment?.customerServingEnabled, false);
+    assert.equal(manifest.catalogIsolationEnrollment?.customerServingEnabled, serving);
     assert.equal(manifest.catalogIsolationEnrollment?.sync?.primaryBound, false);
     assert.equal(manifest.catalogIsolationEnrollment?.reader?.primaryBound, false);
     assert.equal(
       manifest.catalogIsolationEnrollment?.sourceOnlyOwnerVersion,
-      manifest.owner.version,
+      serving ? receipt.previousServingOwnerVersion : manifest.owner.version,
     );
     assert.equal(receipt.queue?.liveDeliveryVerified, true);
     assert.equal(receipt.queue?.maxConcurrency, 1);

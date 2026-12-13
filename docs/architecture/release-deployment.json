@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "e4ce0136-2fbb-4917-9e41-5581caeb9c45",
+    "version": "01756182-8351-4abf-9af0-4d73bf309613",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "d9cfc376074c087601f832aa172037640247593bd5a827602882dd73f16fbdc2",
+    "moduleSha256": "571bd926f0b191d194bf92689f1478365e6245993fd8756a562a004df572e6b2",
     "firstPaintProviderIdentity": {
-      "etag": "f6e9f82bab71c028605d6d849be9b3c69271be6872fadf1ad7457a96806f8e13",
-      "sourceSha": "0248e012f0433f1428fd2adcddd8d0455e5e17e8"
+      "etag": "4ad6bfc1f3670130b5250fb6d9ff74c92d47b6b182dafceddc0ad3e51d466f0b",
+      "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152"
     }
   },
   "gateway": {
@@ -108,22 +108,23 @@
     "primaryBound": false
   },
   "ownerMaintenanceRefresh": {
-    "transition": "catalog-shadow-source-only",
-    "sourceSha": "0248e012f0433f1428fd2adcddd8d0455e5e17e8",
-    "testedPullRequest": 1027,
-    "ownerBuildRunId": 49147628227,
-    "previousServingOwnerVersion": "2bdeefce-e507-4c51-800c-5d0a233d0e28",
-    "bindingCountPreserved": 53,
+    "transition": "catalog-shadow-reader-serving",
+    "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152",
+    "testedPullRequest": 1028,
+    "ownerBuildRunId": 49155277154,
+    "previousServingOwnerVersion": "e4ce0136-2fbb-4917-9e41-5581caeb9c45",
+    "bindingCountPreserved": 55,
     "providerBindingsIdentical": false,
-    "providerVersionObservedAt": "2026-12-13T19:09:23.239179Z",
+    "providerVersionObservedAt": "2026-12-13T19:52:22.491Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
     "addedBindings": [
-      "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
-      "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"
+      "CATALOG_SHADOW_READER",
+      "CATALOG_SHADOW_PROBE_TOKEN",
+      "COVE_CATALOG_SHADOW_SERVING_ENABLED"
     ],
-    "totalBindingCount": 55,
+    "totalBindingCount": 58,
     "queue": {
       "name": "cove-ops-http-buffer-v1",
       "id": "ece32bca0ec243c3a96de89b26f748de",
@@ -155,7 +156,7 @@
       "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"
     ],
     "readinessProducts": 82247,
-    "allOwnerSchedulesHealthy": false,
+    "allOwnerSchedulesHealthy": true,
     "sourceJournal": {
       "triggerCount": 33,
       "epoch": "213a8cd982c1b2f29679e5caa3fb2040",
@@ -165,26 +166,29 @@
     },
     "sync": {
       "script": "cove-catalog-shadow-sync",
-      "version": "d920c525-1eda-4f5e-a8e4-b31836aa6b5f",
+      "version": "0ed5c387-0578-44a4-ac79-835d90806abd",
       "targetDb": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd",
       "sourceEntrypoint": "CoveCatalogShadowSource",
       "cron": "* * * * *",
       "primaryBound": false,
       "previewsDisabled": true,
-      "sourceSha": "a06b7bce6e6dcc3328f3f3a1f897b4479d12b549",
+      "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152",
       "initialCopiedRows": 10000,
       "firstCopyTransport": "bounded administrative bootstrap",
-      "scheduledExecutionVerified": false,
-      "heartbeatObserved": false
+      "scheduledExecutionVerified": true,
+      "heartbeatObserved": true,
+      "maxRebuildPages": 2
     },
     "reader": {
       "script": "cove-catalog-shadow-reader",
       "primaryBound": false,
-      "previewsDisabled": true
+      "previewsDisabled": true,
+      "version": "5b40fcc6-1618-4ccd-b1b8-0b80f567ed9e",
+      "sourceSha": "e1ec9cc2365cfe15b6dff01ee99e8d5476f34152"
     },
-    "customerServingEnabled": false,
+    "customerServingEnabled": true,
     "activeGenerationVerified": true,
-    "observedAt": "2026-12-13T19:13:55Z",
+    "observedAt": "2026-12-13T19:52:22.491Z",
     "readerBindingRejectedByPhysicalEnrollment": true,
     "rejectedOwnerVersions": [
       "bdba5680-8c73-45bb-9be8-8370d4eff00f",
@@ -201,7 +205,37 @@
       "visibleAU": 4253,
       "verification": "Exact per-row comparison against live primary under fixed epoch/revision; bounded administrative reads; reused old target-only snapshot for candidate copy only.",
       "publishedAtMs": 1797190886820
-    }
+    },
+    "liveIndependentServingVerified": true,
+    "servingOwnerVersion": "01756182-8351-4abf-9af0-4d73bf309613",
+    "verifiedCustomerTraces": [
+      {
+        "id": "2135d0d19df07413bb00d077e2033234",
+        "route": "catalog",
+        "ownerTtfbMs": 885,
+        "primaryCount": false,
+        "primaryRevision": true,
+        "authorization": true
+      },
+      {
+        "id": "2273c5d592d696fb2caf5c1c567c1388",
+        "route": "catalog",
+        "ownerTtfbMs": 569,
+        "primaryCount": false,
+        "primaryRevision": true,
+        "authorization": true
+      },
+      {
+        "id": "20000ef78542e3aa9848e78b880f01a8",
+        "route": "first-paint",
+        "ownerTtfbMs": 454,
+        "primaryCount": false,
+        "primaryRevision": true,
+        "authorization": true
+      }
+    ],
+    "fullSearchFilterFacetParityVerified": false,
+    "protectedLoadAcceptanceVerified": false
   },
   "previousOwnerMaintenanceRefresh": {
     "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4",
@@ -219,6 +253,38 @@
       "COVE_OPS_HTTP_BUFFER_ENABLED"
     ],
     "totalBindingCount": 53,
+    "queue": {
+      "name": "cove-ops-http-buffer-v1",
+      "id": "ece32bca0ec243c3a96de89b26f748de",
+      "consumer": "cove-legal-authority-production",
+      "consumerId": "96eb4bcc87844cf08dd80ba36f50e8d3",
+      "deadLetterQueue": "cove-ops-http-buffer-v1-dlq",
+      "maxConcurrency": 1,
+      "batchSize": 30,
+      "maxWaitTimeMs": 5000,
+      "maxRetries": 3,
+      "retryDelaySeconds": 10,
+      "hostedDuplicateAndRetryVerified": true,
+      "liveDeliveryVerified": true
+    }
+  },
+  "sourceOnlyOwnerMaintenanceRefresh": {
+    "transition": "catalog-shadow-source-only",
+    "sourceSha": "0248e012f0433f1428fd2adcddd8d0455e5e17e8",
+    "testedPullRequest": 1027,
+    "ownerBuildRunId": 49147628227,
+    "previousServingOwnerVersion": "2bdeefce-e507-4c51-800c-5d0a233d0e28",
+    "bindingCountPreserved": 53,
+    "providerBindingsIdentical": false,
+    "providerVersionObservedAt": "2026-12-13T19:09:23.239179Z",
+    "activeTrafficPercent": 100,
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "addedBindings": [
+      "COVE_CATALOG_SHADOW_SOURCE_ENABLED",
+      "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"
+    ],
+    "totalBindingCount": 55,
     "queue": {
       "name": "cove-ops-http-buffer-v1",
       "id": "ece32bca0ec243c3a96de89b26f748de",
