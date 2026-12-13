@@ -1,6 +1,7 @@
 import type { CoveEnv } from "./api.server";
 import { runCatalogAssetMaintenance } from "./api.server";
 import { assetOwnerPredicate } from "../../lib/content-processing-owner.server";
+import { productionQuarantineCatalogHold } from "../../storefront-strangler/production-quarantine-owner";
 
 export type AssetRunnerEnv = CoveEnv & {
   FORE_ASSETS_PER_MINUTE?: string;
@@ -10,6 +11,11 @@ export type AssetRunnerEnv = CoveEnv & {
  * Metadata discovery has a separate schedule and cannot consume this work window.
  */
 export async function runStoredAssetTick(env: AssetRunnerEnv) {
+  // Asset normalization can publish positive rights, just like catalog ingestion.
+  // Inspect the owner-created database identity before taking a lease or trying
+  // private ingestion commands; environment strings cannot mint this hold.
+  const hold = productionQuarantineCatalogHold(env.DB);
+  if (hold) return { ...hold, attempted: 0, downloaded: 0, failed: 0, quarantined: 0 };
   const requested = Number(env.FORE_ASSETS_PER_MINUTE ?? 32);
   const limit = Number.isFinite(requested) ? Math.max(0, Math.min(64, Math.floor(requested))) : 0;
   if (!limit || !env.BUCKET) return { skipped: "disabled" };

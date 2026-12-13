@@ -35,7 +35,8 @@ permissions:
 # This path MUST never create a Worker with primary-production D1 access.
 # No automatic dispatch, live customer routing, legal owner, or payments.
 concurrency:
-  group: cove-exclusive-real-primary-cold-acceptance
+  group: ${{ github.event_name == 'pull_request' && format('cove-real-catalog-pr-{0}', github.event.pull_request.number) || 'cove-exclusive-real-primary-cold-acceptance' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   offline-isolation:

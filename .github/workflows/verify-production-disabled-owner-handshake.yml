@@ -26,7 +26,8 @@ permissions:
 # Never race the same canonical owner/backend binding proof with a production
 # backend deploy, primary D1 acceptance campaign or another owner verifier.
 concurrency:
-  group: cove-exclusive-real-primary-cold-acceptance
+  group: ${{ github.event_name == 'pull_request' && format('cove-handshake-pr-{0}', github.event.pull_request.number) || 'cove-exclusive-real-primary-cold-acceptance' }}
+  queue: max
   cancel-in-progress: false
 
 jobs:

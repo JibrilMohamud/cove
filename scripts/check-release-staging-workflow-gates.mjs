@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const requirements = [
   {
@@ -90,14 +90,31 @@ for (const file of [
   ".github/workflows/strangler-hosted-capacity-evaluation.yml",
 ]) {
   const body = readFileSync(file, "utf8");
-  if (file.includes("fast-storefront-real-catalog")) {
-    assert.match(body, /^  group: cove-exclusive-real-primary-cold-acceptance$/m);
-  } else {
+  {
     // PR-only static CI has its own namespace; live/dispatch must use the
     // exact canonical cold-acceptance lock across both workflows.
     assert.ok(body.includes("github.event_name == 'pull_request'"));
-    assert.ok(body.includes("format('cove-strangler-pr-{0}', github.event.pull_request.number)"));
+    const prefix = file.includes("fast-storefront-real-catalog")
+      ? "cove-real-catalog"
+      : "cove-strangler";
+    assert.ok(body.includes(`format('${prefix}-pr-{0}', github.event.pull_request.number)`));
     assert.ok(body.includes("|| 'cove-exclusive-real-primary-cold-acceptance' }}"));
+  }
+}
+// A single legacy single-pending member can replace waiting protected jobs,
+// even when those jobs themselves use the expanded queue. Check every member.
+for (const name of readdirSync(".github/workflows")) {
+  if (!name.endsWith(".yml")) continue;
+  const body = readFileSync(".github/workflows/" + name, "utf8");
+  for (const match of body.matchAll(
+    /^(\s*)group: .*cove-exclusive-real-primary-cold-acceptance.*$/gm,
+  )) {
+    const remainder = body.slice(match.index + match[0].length);
+    assert.match(
+      remainder,
+      new RegExp("^\\n" + match[1] + "queue: max\\n" + match[1] + "cancel-in-progress: false"),
+      name + " must preserve queued protected campaigns and cleanup",
+    );
   }
 }
 const capacity = readFileSync("scripts/staging/check-strangler-live-capacity.mjs", "utf8");

@@ -32,10 +32,23 @@ try {
     /cove_scheduled_operation_reported_failure/,
   );
   assert.throws(() => assertCronResult({ ok: false }), /cove_scheduled_operation_reported_failure/);
-  for (const result of [{ failed: true }, { failed: 1 }, { failed: 12 }]) {
+  for (const result of [
+    { failed: true },
+    { failed: 1 },
+    { failed: 12 },
+    { failed: 0, error: "private ingestion denied", attempted: 0 },
+    { error: new Error("storage unavailable") },
+  ]) {
     assert.throws(() => assertCronResult(result), /cove_scheduled_operation_reported_failure/);
   }
   assert.doesNotThrow(() => assertCronResult({ failed: 0 }));
+  assert.doesNotThrow(() =>
+    assertCronResult({
+      held: true,
+      reason: "production_catalog_positive_ingestion_quarantined",
+      failed: 0,
+    }),
+  );
   assert.doesNotThrow(() => assertCronSettled([{ status: "fulfilled", value: undefined }]));
   assert.throws(
     () => assertCronSettled([{ status: "fulfilled", value: { ok: false } }]),

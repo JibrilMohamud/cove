@@ -18,6 +18,8 @@ on:
       - "src/storefront-strangler/*d1-write-fence.ts"
       - "src/features/fore/**"
       - "src/persistence-backend.worker.ts"
+      - "src/lib/cron-result-guard.ts"
+      - "scripts/test-cron-result-guard.mjs"
       - "drizzle/**"
       - "scripts/test-native-owner-reader-fixture.mjs"
       - "scripts/test-native-owner-commerce.mjs"
