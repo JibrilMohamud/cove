@@ -1,5 +1,5 @@
 import { runCatalogShadow, sourceSql, projectCatalogRow } from "./catalog-metadata-shadow.mjs";
-import { readShadowPopular } from "./catalog-shadow-reader.mjs";
+import { decodeShadowBook, PINNED_POPULAR_SQL } from "./catalog-shadow-reader.mjs";
 
 export const SOURCE_ID = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 export const TARGET_ID = "55b6f6b1-472b-4697-a78d-6dadd1fe49bd";
@@ -221,8 +221,12 @@ export async function refreshCatalogShadow(
           },
         ],
       });
-      if (result.some((x) => x.meta?.changes !== 1)) throw Error("catalog_shadow_candidate_race");
+      // D1 may include trigger side effects in the INSERT change count.
+      if (!(result[0].meta?.changes >= 1) || result[1].meta?.changes !== 1)
+        throw Error("catalog_shadow_candidate_race");
       row = await status();
+      if (row.candidate_generation !== generation || !same(row, "candidate", before.value))
+        throw Error("catalog_shadow_candidate_race");
     }
     const generation = row.candidate_generation;
     const progress = await read(
@@ -309,42 +313,48 @@ export function readRevisionShadowPopular(db, market, page, limit, clock = Date.
 }
 
 async function readPinnedShadowPopular(db, market, page, limit, clock, requireFreshHeartbeat) {
-  const head = () =>
-    db
-      .prepare(
-        "SELECT active_generation,active_epoch,active_revision,checked_at FROM cove_catalog_shadow_control WHERE singleton=1",
-      )
-      .bind()
-      .first();
-  const validate = (row) => {
-    const age = clock() - Number(row?.checked_at);
-    if (
-      !row?.active_generation ||
-      !/^[a-f0-9]{32}$/.test(row.active_epoch) ||
-      !Number.isSafeInteger(row.active_revision) ||
-      row.active_revision < 0 ||
-      !Number.isSafeInteger(row.checked_at) ||
-      row.checked_at <= 0 ||
-      age < 0 ||
-      (requireFreshHeartbeat && age > MAX_AGE_MS)
-    )
-      throw Error("catalog_shadow_stale");
-  };
-  const before = await head();
-  validate(before);
-  const result = await readShadowPopular(db, before.active_generation, market, page, limit);
-  const after = await head();
-  validate(after);
+  const offset = (page - 1) * limit;
   if (
-    after.active_generation !== before.active_generation ||
-    after.active_epoch !== before.active_epoch ||
-    after.active_revision !== before.active_revision
+    !["US", "AU"].includes(market) ||
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 60 ||
+    offset >= 100_000
   )
-    throw Error("catalog_shadow_pointer_changed");
+    throw Error("shadow_invalid_request");
+  // A single SQL snapshot pins the generation, proof, count and page. The
+  // owner independently verifies the exact source revision after this read.
+  const data = await db.prepare(PINNED_POPULAR_SQL).bind(market, market, limit, offset).all();
+  const head = data.results?.[0];
+  const age = clock() - Number(head?.checked_at);
+  if (
+    !head ||
+    !/^[A-Za-z0-9_-]{1,80}$/.test(head.generation || "") ||
+    !/^[a-f0-9]{32}$/.test(head.source_epoch || "") ||
+    !Number.isSafeInteger(head.source_revision) ||
+    head.source_revision < 0 ||
+    !Number.isSafeInteger(head.verified_at) ||
+    head.verified_at <= 0 ||
+    !Number.isSafeInteger(head.checked_at) ||
+    head.checked_at <= 0 ||
+    age < 0 ||
+    (requireFreshHeartbeat && age > MAX_AGE_MS)
+  )
+    throw Error("catalog_shadow_stale");
+  if (!Number.isSafeInteger(head.total) || head.total < 0) throw Error("shadow_invalid_receipt");
+  const rows = data.results.filter((row) => row.payload !== null);
+  if (rows.length !== Math.min(limit, Math.max(0, head.total - offset)))
+    throw Error("shadow_invalid_receipt");
   return {
-    ...result,
-    sourceEpoch: after.active_epoch,
-    sourceRevision: after.active_revision,
-    checkedAt: after.checked_at,
+    generation: head.generation,
+    verifiedAt: head.verified_at,
+    count: head.total,
+    next: offset + limit < head.total ? page + 1 : null,
+    results: rows.map(({ payload }) => decodeShadowBook(payload, market)),
+    sourceEpoch: head.source_epoch,
+    sourceRevision: head.source_revision,
+    checkedAt: head.checked_at,
   };
 }
