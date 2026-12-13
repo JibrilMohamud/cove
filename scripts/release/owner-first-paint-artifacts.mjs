@@ -15,7 +15,7 @@ export function retainedOwnerDirectory(env = process.env) {
 // This is the exact currently serving owner, NOT evidence that a locally
 // rebuilt split module is byte-for-byte deployed. The existing split-build
 // digest check remains available for candidate module promotion.
-export function assertReviewedServingOwner(active, version, manifest) {
+export function assertReviewedServingOwner(active, version, manifest, previousVersion) {
   assert.equal(manifest.cutoverVerified, true);
   assert.equal(manifest.owner.enabled, true);
   assert.equal(active.versionId, manifest.owner.version, "Reviewed owner version drift");
@@ -29,7 +29,45 @@ export function assertReviewedServingOwner(active, version, manifest) {
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  assert.equal(receipt.providerBindingsIdentical, true);
+  if (receipt.providerBindingsIdentical !== true) {
+    // The sole reviewed non-identical transition adds the durable HTTP audit
+    // buffer, never a D1 writer, rights flag or other changed existing binding.
+    assert.equal(receipt.providerBindingsIdentical, false);
+    assert.deepEqual(receipt.addedBindings, ["OPS_HTTP_BUFFER", "COVE_OPS_HTTP_BUFFER_ENABLED"]);
+    assert.match(receipt.previousServingOwnerVersion || "", /^[a-f0-9-]{36}$/);
+    assert.equal(previousVersion?.id, receipt.previousServingOwnerVersion);
+    const before = previousVersion.resources?.bindings;
+    assert.ok(Array.isArray(before));
+    assert.equal(before.length, receipt.bindingCountPreserved);
+    assert.equal(active.bindings.length, receipt.totalBindingCount);
+    assert.equal(receipt.totalBindingCount, before.length + 2);
+    const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, active.bindings.length);
+    assert.deepEqual(
+      ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name))),
+      ordered(before),
+      "Existing owner binding changed",
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "OPS_HTTP_BUFFER"),
+      { name: "OPS_HTTP_BUFFER", type: "queue", queue_name: "cove-ops-http-buffer-v1" },
+    );
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === "COVE_OPS_HTTP_BUFFER_ENABLED"),
+      { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" },
+    );
+    const queue = receipt.queue;
+    assert.equal(queue?.name, "cove-ops-http-buffer-v1");
+    assert.equal(queue.consumer, manifest.owner.script);
+    assert.equal(queue.deadLetterQueue, "cove-ops-http-buffer-v1-dlq");
+    assert.equal(queue.maxConcurrency, 1);
+    assert.equal(queue.batchSize, 30);
+    assert.equal(queue.maxWaitTimeMs, 5000);
+    assert.equal(queue.maxRetries, 3);
+    assert.equal(queue.retryDelaySeconds, 10);
+    assert.equal(queue.hostedDuplicateAndRetryVerified, true);
+    assert.equal(queue.liveDeliveryVerified, true);
+  }
   assert.equal(receipt.providerVersionPreviewsDisabled, true);
   assert.equal(
     version.resources?.script?.etag,

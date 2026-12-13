@@ -134,22 +134,65 @@ test("repository manifest satisfies the same identity contract as the live verif
     version: id,
     firstPaintProviderIdentity: { etag, sourceSha },
   } = releaseDeployment.owner;
-  assertReviewedServingOwner(
-    {
-      versionId: id,
-      percentage: 100,
-      bindings: [{ name: "COVE_RIGHTS_OWNER_ENABLED", text: "1" }],
-    },
-    {
-      id,
-      annotations: { "workers/commit_sha": sourceSha },
-      resources: {
-        script: {
-          etag,
-          named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
-        },
+  const receipt = releaseDeployment.ownerMaintenanceRefresh;
+  const baseline = [{ name: "COVE_RIGHTS_OWNER_ENABLED", text: "1" }];
+  let previous;
+  let bindings = baseline;
+  if (receipt.providerBindingsIdentical === false) {
+    for (let i = 1; i < receipt.bindingCountPreserved; i++)
+      baseline.push({ name: "FIXTURE_" + i, text: "unchanged" });
+    previous = {
+      id: receipt.previousServingOwnerVersion,
+      resources: { bindings: baseline },
+    };
+    bindings = [
+      ...baseline,
+      { name: "OPS_HTTP_BUFFER", type: "queue", queue_name: "cove-ops-http-buffer-v1" },
+      { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" },
+    ];
+  }
+  const active = { versionId: id, percentage: 100, bindings };
+  const version = {
+    id,
+    annotations: { "workers/commit_sha": sourceSha },
+    resources: {
+      script: {
+        etag,
+        named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
       },
     },
-    releaseDeployment,
-  );
+  };
+  assertReviewedServingOwner(active, version, releaseDeployment, previous);
+  if (previous) {
+    for (const mutate of [
+      (a, p, m) => {
+        a.bindings[1].text = "changed";
+      },
+      (a, p, m) => {
+        a.bindings.at(-1).text = "0";
+      },
+      (a, p, m) => {
+        a.bindings.find((b) => b.name === "OPS_HTTP_BUFFER").queue_name = "wrong";
+      },
+      (a, p, m) => {
+        a.bindings.push({ name: "NEW_DB", type: "d1" });
+      },
+      (a, p, m) => {
+        p.id = "wrong";
+      },
+      (a, p, m) => {
+        m.ownerMaintenanceRefresh.queue.maxConcurrency = 2;
+      },
+      (a, p, m) => {
+        m.ownerMaintenanceRefresh.queue.liveDeliveryVerified = false;
+      },
+    ]) {
+      const a = structuredClone(active);
+      const p = structuredClone(previous);
+      const m = structuredClone(releaseDeployment);
+      mutate(a, p, m);
+      assert.throws(() => assertReviewedServingOwner(a, version, m, p));
+    }
+    assert.throws(() => assertReviewedServingOwner(active, version, releaseDeployment));
+  }
 });
