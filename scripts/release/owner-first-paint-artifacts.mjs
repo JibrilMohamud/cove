@@ -25,7 +25,11 @@ export function assertReviewedServingOwner(active, version, manifest) {
   assert.match(proof?.etag || "", /^[a-f0-9]{64}$/);
   assert.match(proof?.sourceSha || "", /^[a-f0-9]{40}$/);
   assert.equal(proof.sourceSha, manifest.runtimeRefresh?.sourceSha);
-  assert.equal(version.resources?.script?.etag, proof.etag, "Reviewed owner provider identity drift");
+  assert.equal(
+    version.resources?.script?.etag,
+    proof.etag,
+    "Reviewed owner provider identity drift",
+  );
   assert.equal(version.annotations?.["workers/commit_sha"], proof.sourceSha);
   const entrypoint = version.resources?.script?.named_handlers?.find(
     (handler) => handler.name === "CoveStorefrontReadEntrypoint",

@@ -29,7 +29,11 @@ const versions = await readActiveWorkerVersions(get, base);
 assert.equal(versions.length, 1);
 const settings = versions[0];
 if (process.argv.includes("--require-reviewed-owner"))
-  assert.equal(settings.versionId, releaseDeployment.readOnly.version, "Reviewed read service drift");
+  assert.equal(
+    settings.versionId,
+    releaseDeployment.readOnly.version,
+    "Reviewed read service drift",
+  );
 assert.ok(!settings.bindings.some((b) => b.type === "d1"), "Read service cannot have native D1");
 assert.deepEqual(settings.bindings.map((b) => b.name).sort(), [
   "D1_READ_API_TOKEN",

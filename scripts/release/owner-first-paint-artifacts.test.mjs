@@ -61,21 +61,44 @@ test("current-owner staging pins provider identity and source, not obsolete spli
     id,
     annotations: { "workers/commit_sha": sourceSha, "workers/message": "unrelated release label" },
     resources: {
-      script: { etag, named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }] },
+      script: {
+        etag,
+        named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
+      },
     },
   };
   assert.doesNotThrow(() => assertReviewedServingOwner(active, version, manifest));
   for (const mutate of [
-    (a, v, m) => { a.versionId = "other"; },
-    (a, v, m) => { a.percentage = 99; },
-    (a, v, m) => { a.bindings[0].text = "0"; },
-    (a, v, m) => { v.id = "other"; },
-    (a, v, m) => { v.resources.script.etag = "d".repeat(64); },
-    (a, v, m) => { v.annotations["workers/commit_sha"] = "d".repeat(40); },
-    (a, v, m) => { v.resources.script.named_handlers = []; },
-    (a, v, m) => { delete m.owner.firstPaintProviderIdentity; },
-    (a, v, m) => { m.runtimeRefresh.sourceSha = "d".repeat(40); },
-    (a, v, m) => { m.cutoverVerified = false; },
+    (a, v, m) => {
+      a.versionId = "other";
+    },
+    (a, v, m) => {
+      a.percentage = 99;
+    },
+    (a, v, m) => {
+      a.bindings[0].text = "0";
+    },
+    (a, v, m) => {
+      v.id = "other";
+    },
+    (a, v, m) => {
+      v.resources.script.etag = "d".repeat(64);
+    },
+    (a, v, m) => {
+      v.annotations["workers/commit_sha"] = "d".repeat(40);
+    },
+    (a, v, m) => {
+      v.resources.script.named_handlers = [];
+    },
+    (a, v, m) => {
+      delete m.owner.firstPaintProviderIdentity;
+    },
+    (a, v, m) => {
+      m.runtimeRefresh.sourceSha = "d".repeat(40);
+    },
+    (a, v, m) => {
+      m.cutoverVerified = false;
+    },
   ]) {
     const [a, v, m] = structuredClone([active, version, manifest]);
     mutate(a, v, m);
