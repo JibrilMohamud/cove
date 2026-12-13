@@ -137,7 +137,7 @@ try {
   assert.equal(calls.merchandising, 1);
   await page.getByRole("button", { name: "Filter and discover books" }).click();
   await page.locator('[data-thin-filter="sort"]').selectOption("released");
-  await page.waitForURL("**/store?sort=released");
+  await page.waitForURL(origin + "/?sort=released");
   assert.equal(await page.getByText("Original CORE experience").count(), 1);
 
   await page.goto(origin + "/");
