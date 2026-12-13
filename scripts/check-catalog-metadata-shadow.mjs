@@ -39,6 +39,24 @@ function fixture() {
     INSERT INTO asset_versions VALUES ('cover1','https://www.gutenberg.org/cache/epub/1/pg1.cover.medium.jpg'),('cover2','https://private.invalid/epub');
     INSERT INTO contributors VALUES ('a','Author');
     INSERT INTO edition_contributors VALUES ('ed_gutenberg_1','a','author');
+    ALTER TABLE products ADD COLUMN sku TEXT;
+    UPDATE products SET sku=id;
+    CREATE UNIQUE INDEX test_product_sku ON products(sku);
+    CREATE UNIQUE INDEX test_product_public ON products(public_id);
+    CREATE UNIQUE INDEX test_product_source ON products(source_name,source_external_id);
+    CREATE UNIQUE INDEX test_edition_public ON editions(public_id);
+    CREATE UNIQUE INDEX test_doc_external ON catalog_search_documents(external_book_id);
+    ALTER TABLE digital_assets ADD COLUMN id TEXT;
+    UPDATE digital_assets SET id=edition_id||kind;
+    CREATE UNIQUE INDEX test_asset_id ON digital_assets(id);
+    CREATE UNIQUE INDEX test_asset_kind ON digital_assets(edition_id,kind);
+    ALTER TABLE asset_versions ADD COLUMN asset_id TEXT;
+    ALTER TABLE asset_versions ADD COLUMN version_number INTEGER DEFAULT 1;
+    UPDATE asset_versions SET asset_id=id;
+    CREATE UNIQUE INDEX test_version_id ON asset_versions(id);
+    CREATE UNIQUE INDEX test_version_asset ON asset_versions(asset_id,version_number);
+    ALTER TABLE contributors ADD COLUMN slug TEXT DEFAULT '';
+    CREATE UNIQUE INDEX test_contributor_slug ON contributors(slug) WHERE slug<>'';
   `);
   target
     .prepare(
@@ -437,4 +455,27 @@ test("coalesced deltas patch the verified generation, including deletion and rel
     assert.equal(next.generation, initial.generation);
     assert.equal((await readFreshShadowPopular(f.db, "AU", 1, 60)).results[0].title, "AU " + i);
   }
+});
+
+test("replacement of a product journals both old and new rowids", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const before = await tick();
+  assert.equal(before.state, "published");
+  f.source.exec(`
+    INSERT OR REPLACE INTO products(id,public_id,source_name,format,storefront_status,edition_id,source_external_id,sku)
+    VALUES('prd_gutenberg_1','new-public','gutenberg','ebook','active','ed_gutenberg_1','1','prd_gutenberg_1')
+  `);
+  const dirty = f.source.prepare(DELTA_SQL).all(before.revision);
+  assert.equal(dirty.length, 2);
+  assert.equal(dirty[0].source_rowid, null);
+  const next = await tick();
+  assert.equal(next.state, "patched");
+  const result = await readFreshShadowPopular(f.db, "US", 1, 60);
+  assert.equal(result.count, 2);
+  assert.equal(result.results[0].id, "new-public");
+  assert.equal(result.results.filter((book) => book.productId === "prd_gutenberg_1").length, 1);
 });
