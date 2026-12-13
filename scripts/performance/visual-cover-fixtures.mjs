@@ -38,7 +38,16 @@ export function loadVisualCoverFixtures() {
       item.sha256,
       "Cover fixture changed",
     );
-    fixtures.set(item.editionId, { ...item, body });
+    const thumbnailPath = "/covers/thumbs/" + id + ".webp";
+    const thumbnailBody = fs.existsSync("public" + thumbnailPath)
+      ? fs.readFileSync("public" + thumbnailPath)
+      : null;
+    if (thumbnailBody) {
+      assert.equal(thumbnailBody.subarray(0, 4).toString(), "RIFF");
+      assert.equal(thumbnailBody.subarray(8, 12).toString(), "WEBP");
+      assert.ok(thumbnailBody.length < body.length, "Shelf derivative must reduce transfer size");
+    }
+    fixtures.set(item.editionId, { ...item, body, thumbnailPath, thumbnailBody });
   }
   return fixtures;
 }
@@ -47,6 +56,10 @@ export function coverFixtureForUrl(fixtures, value, candidateOrigin) {
   const url = new URL(value);
   for (const fixture of fixtures.values()) {
     const source = new URL(fixture.source);
+    if (url.origin === candidateOrigin && url.pathname === fixture.thumbnailPath)
+      return fixture.thumbnailBody
+        ? { ...fixture, contentType: "image/webp", body: fixture.thumbnailBody }
+        : null;
     if (
       (url.origin === candidateOrigin && url.pathname === fixture.path) ||
       (url.origin === source.origin && url.pathname === source.pathname)
@@ -57,10 +70,11 @@ export function coverFixtureForUrl(fixtures, value, candidateOrigin) {
 }
 
 export async function decodeVisualCatalog(page, fixtures) {
-  const expected = [...fixtures.values()].map(({ editionId, path, source }) => ({
+  const expected = [...fixtures.values()].map(({ editionId, path, source, thumbnailPath }) => ({
     editionId,
     path,
     source,
+    thumbnailPath,
   }));
   const result = await page.evaluate(async (items) => {
     const cards = [...document.querySelectorAll("article.book-card")];
@@ -73,7 +87,8 @@ export async function decodeVisualCatalog(page, fixtures) {
         const matched =
           !!fixture &&
           !!url &&
-          ((url.origin === location.origin && url.pathname === fixture.path) ||
+          ((url.origin === location.origin &&
+            [fixture.path, fixture.thumbnailPath].includes(url.pathname)) ||
             url.href === fixture.source);
         if (!img || !matched) return { matched: false, decoded: false };
         img.loading = "eager";
