@@ -1,5 +1,5 @@
 import { sourceSql, projectCatalogRow } from "../../scripts/release/catalog-metadata-shadow.mjs";
-import { REVISION_SQL } from "../../scripts/release/catalog-shadow-refresh.mjs";
+import { REVISION_SQL, DELTA_SQL } from "../../scripts/release/catalog-shadow-refresh.mjs";
 
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const reject = (status) => new Response(null, { status, headers });
@@ -79,18 +79,28 @@ export async function readCatalogShadowSource(request, db) {
         throw Error("bad_revision");
       result = { results: [{ epoch: x.results[0].epoch, revision: x.results[0].revision }] };
     } else if (
-      input.kind === "page" &&
-      keys === "cursor,kind,limit" &&
-      Number.isSafeInteger(input.cursor) &&
-      input.cursor >= 0 &&
-      input.limit === 500
+      (input.kind === "page" &&
+        keys === "cursor,kind,limit" &&
+        Number.isSafeInteger(input.cursor) &&
+        input.cursor >= 0 &&
+        input.limit === 500) ||
+      (input.kind === "delta" &&
+        keys === "kind,revision" &&
+        Number.isSafeInteger(input.revision) &&
+        input.revision >= 0)
     ) {
-      const x = await execute(sourceSql, [input.cursor, input.limit]);
-      if (x.results.length > input.limit) throw Error("shadow_source_page_overflow");
+      const delta = input.kind === "delta";
+      const x = delta
+        ? await execute(DELTA_SQL, [input.revision])
+        : await execute(sourceSql, [input.cursor, input.limit]);
+      if (x.results.length > (delta ? 501 : 500)) throw Error("shadow_source_page_overflow");
       result = {
         results: x.results.map((row) => {
+          if (delta && row.source_rowid === null)
+            return { dirty_rowid: row.dirty_rowid, source_rowid: null };
           const b = projectCatalogRow(row);
           return {
+            ...(delta ? { dirty_rowid: row.dirty_rowid } : {}),
             source_rowid: b.source_rowid,
             product_id: b.product_id,
             public_id: b.public_id,
