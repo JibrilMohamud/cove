@@ -479,3 +479,37 @@ test("replacement of a product journals both old and new rowids", async () => {
   assert.equal(result.results[0].id, "new-public");
   assert.equal(result.results.filter((book) => book.productId === "prd_gutenberg_1").length, 1);
 });
+
+test("generation retention leaves active, candidate and manually named generations intact", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = () => refreshCatalogShadow(f.request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const active = await tick();
+  for (const name of ["sync-abandoned", "sync-candidate", "manual-benchmark"]) {
+    f.target
+      .prepare(
+        "INSERT INTO cove_catalog_shadow_progress(generation,state,created_at) VALUES(?,'building',1)",
+      )
+      .run(name);
+    f.target
+      .prepare(
+        "INSERT INTO cove_catalog_shadow_rows SELECT ?,source_rowid,product_id,market,visible,title,language,popularity,external_id,payload FROM cove_catalog_shadow_rows WHERE generation=?",
+      )
+      .run(name, active.generation);
+  }
+  f.target.exec(
+    "UPDATE cove_catalog_shadow_control SET candidate_generation='sync-candidate' WHERE singleton=1",
+  );
+  assert.equal((await tick()).state, "fresh");
+  const generations = f.target
+    .prepare("SELECT generation FROM cove_catalog_shadow_progress ORDER BY generation")
+    .all()
+    .map((row) => row.generation);
+  assert.ok(!generations.includes("sync-abandoned"));
+  assert.ok(generations.includes(active.generation));
+  assert.ok(generations.includes("sync-candidate"));
+  assert.ok(generations.includes("manual-benchmark"));
+  assert.equal((await readFreshShadowPopular(f.db, "US", 1, 60)).count, 2);
+});
