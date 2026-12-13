@@ -1,0 +1,27 @@
+{
+  "name": "cove-catalog-shadow-sync",
+  "main": "../../scripts/release/catalog-shadow-sync.worker.mjs",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "COVE_CATALOG_SHADOW_SYNC_ENABLED": "0"
+  },
+  "d1_databases": [
+    {
+      "binding": "PUBLIC_SOURCE_DB",
+      "database_name": "cove-production-publication-source",
+      "database_id": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd"
+    }
+  ],
+  "services": [
+    {
+      "binding": "CANONICAL_CATALOG_SOURCE",
+      "service": "cove-legal-authority-production",
+      "entrypoint": "CoveCatalogShadowSource"
+    }
+  ],
+  "triggers": {
+    "crons": []
+  }
+}
