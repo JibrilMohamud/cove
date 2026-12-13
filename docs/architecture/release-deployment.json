@@ -155,7 +155,7 @@
       "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256"
     ],
     "readinessProducts": 82247,
-    "allOwnerSchedulesHealthy": true,
+    "allOwnerSchedulesHealthy": false,
     "sourceJournal": {
       "triggerCount": 33,
       "epoch": "213a8cd982c1b2f29679e5caa3fb2040",
@@ -168,12 +168,14 @@
       "version": "d920c525-1eda-4f5e-a8e4-b31836aa6b5f",
       "targetDb": "55b6f6b1-472b-4697-a78d-6dadd1fe49bd",
       "sourceEntrypoint": "CoveCatalogShadowSource",
-      "cron": "* * * * *",
+      "cron": null,
       "primaryBound": false,
       "previewsDisabled": true,
       "sourceSha": "a06b7bce6e6dcc3328f3f3a1f897b4479d12b549",
       "initialCopiedRows": 10000,
-      "firstCopyTransport": "bounded administrative bootstrap"
+      "firstCopyTransport": "bounded administrative bootstrap",
+      "schedulePausedReason": "Live primary D1 overload observed on customer catalog authorization and scheduled owner work; resume only with bounded source load and healthy production admission.",
+      "scheduledExecutionVerified": false
     },
     "reader": {
       "script": "cove-catalog-shadow-reader",
@@ -182,7 +184,7 @@
     },
     "customerServingEnabled": false,
     "activeGenerationVerified": false,
-    "observedAt": "2026-12-13T19:09:23.239179Z",
+    "observedAt": "2026-12-13T19:13:55Z",
     "readerBindingRejectedByPhysicalEnrollment": true,
     "rejectedOwnerVersions": [
       "bdba5680-8c73-45bb-9be8-8370d4eff00f",
