@@ -12,7 +12,7 @@ export const queryTables = Object.freeze([
   item("products","id","id edition_id format storefront_status source_name source_external_id public_id","source_name='gutenberg' AND format='ebook'"),
   item("editions","id","id public_id title language release_status publisher_id imprint_id publication_date release_date preorder_date",edition("editions.id")),
   item("publishers","id","id name"),
-  item("contributors","id","id name","EXISTS(SELECT 1 FROM edition_contributors ec JOIN products p ON p.edition_id=ec.edition_id WHERE ec.contributor_id=contributors.id AND "+pub+")"),
+  item("contributors","id","id name","EXISTS(SELECT 1 FROM edition_contributors ec INDEXED BY idx_edition_contributors_person CROSS JOIN products p INDEXED BY idx_products_edition ON p.edition_id=ec.edition_id WHERE ec.contributor_id=contributors.id AND "+pub+")"),
   item("categories","id","id name"),
   item("series","id","id name"),
   item("edition_contributors","edition_id contributor_id role","edition_id contributor_id role position",edition("edition_contributors.edition_id"),2800),
