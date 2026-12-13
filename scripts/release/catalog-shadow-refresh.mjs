@@ -301,5 +301,10 @@ export async function readFreshShadowPopular(db, market, page, limit, clock = Da
     after.active_revision !== before.active_revision
   )
     throw Error("catalog_shadow_pointer_changed");
-  return { ...result, sourceRevision: after.active_revision, checkedAt: after.checked_at };
+  return {
+    ...result,
+    sourceEpoch: after.active_epoch,
+    sourceRevision: after.active_revision,
+    checkedAt: after.checked_at,
+  };
 }
