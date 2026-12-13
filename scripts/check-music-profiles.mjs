@@ -67,6 +67,29 @@ try {
     );
   await assert.rejects(() => call("/admin/music-profiles/claim", {}, "bad"), /credential/i);
   await lib.seedMusicProfiles(env);
+  // Finish the first sweep, then verify the next unchanged page requires
+  // one indexed lookup and does not touch existing profile/job writes.
+  await lib.seedMusicProfiles(env);
+  let pageLookups = 0,
+    individualLookups = 0,
+    profileWrites = 0;
+  const counted = {
+    ...env,
+    DB: {
+      prepare(sql) {
+        if (sql.startsWith("SELECT recording_id,fingerprint FROM music_profiles")) pageLookups++;
+        if (sql === "SELECT fingerprint FROM music_profiles WHERE recording_id=?")
+          individualLookups++;
+        if (/^INSERT INTO music_profile(?:s|_jobs)\b/.test(sql)) profileWrites++;
+        return env.DB.prepare(sql);
+      },
+      batch: (statements) => env.DB.batch(statements),
+    },
+  };
+  assert.equal((await lib.seedMusicProfiles(counted)).scanned, 2);
+  assert.equal(pageLookups, 1);
+  assert.equal(individualLookups, 0);
+  assert.equal(profileWrites, 0);
   const first = await (await call("/admin/music-profiles/claim", {})).json();
   assert.equal(
     first.recordingId,

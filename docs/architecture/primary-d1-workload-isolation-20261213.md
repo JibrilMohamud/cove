@@ -6,11 +6,14 @@ Production owner 14:30–15:00 UTC: 392 completed first-paint requests, median D
 
 Read-only production comparison (identical ordered results): US 128 candidates, 3602.5785 → 25.2915 ms, 811263 → 1414 rows read; AU 0 candidates, 380.7573 → 3.8201 ms, 82252 → 6 rows; CA 0 candidates, 6.0877 → 10.3641 ms, 681 → 681 rows. The current search document index has 82,247 USD documents and no AUD documents. Do not invent AUD candidates or change the legal filter to repair the publisher's currency mismatch.
 
+The preceding 24 hours contained 2,827 executions of the old ranked-candidate query, 130,532,525 rows read, and 1,271,331.5 ms cumulative SQL time. The highest-frequency individual query was the music profile fingerprint lookup (42,475 executions). D1 also recorded 5,348 trace span rows, 3,387 metric rows and 5,034 HTTP request rows written by common telemetry statements, plus repeated background leases. The production owner already has Analytics Engine telemetry enabled; trace/audit retention and actor-specific coverage must be checked before further telemetry migration. Do not disable legitimate operations or audit data merely to reduce the metrics.
+
 ## Candidate change
 
 - PR #1022 removes navigation-blocking exact counts; preserve its default exact-count API.
 - Rank in a bounded materialized subquery, with separate indexed grant/currency existence gates before the ranking work. Retain live rights, suppression, availability and stable tie-breaking.
 - Route recovery storefront bibliographic page/count reads through one request-owned first-unconstrained D1 session. The provider may select primary; record actual replica receipts. No SQL or native handle crosses a service boundary. Current market configuration and fresh durable rights decisions remain authoritative; no new write binding or credential.
+- Batch unchanged music-profile fingerprint checks by bounded scan page; retain fresh per-record checks and all existing job writes/lease semantics for changed recordings.
 - Retain a bounded speculative read only on the current primary localization batch from PR #1023. Do not hedge legal decisions, writes or background jobs.
 
 ## Release and remaining isolation

@@ -72,8 +72,24 @@ export async function seedMusicProfiles(env: CoveEnv, limit = 40) {
         .bind(state.cursor, Math.min(100, Math.max(1, limit)))
         .all<Recording>()
     ).results;
+    // One indexed fingerprint lookup per bounded scan page instead of one
+    // network/database call for each already-profiled recording. This is a
+    // work-avoidance hint only: changed or absent records still use the
+    // original fresh per-record check before the existing atomic writes.
+    const fingerprints = new Map(
+      rows.length
+        ? (
+            await env.DB.prepare(
+              "SELECT recording_id,fingerprint FROM music_profiles WHERE recording_id IN (SELECT value FROM json_each(?))",
+            )
+              .bind(JSON.stringify(rows.map((row) => row.id)))
+              .all<{ recording_id: string; fingerprint: string }>()
+          ).results.map((row) => [row.recording_id, row.fingerprint])
+        : [],
+    );
     for (const row of rows) {
       const pin = await fingerprint(row);
+      if (fingerprints.get(row.id) === pin) continue;
       const current = await env.DB.prepare(
         "SELECT fingerprint FROM music_profiles WHERE recording_id=?",
       )
