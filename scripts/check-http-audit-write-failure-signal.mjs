@@ -69,7 +69,7 @@ try {
       table,
     );
   prepared = [];
-  await recordHttpRequest(makeDb(new Error("not 7429")), trace, request, response);
+  await recordHttpRequest(makeDb(new Error("unrelated database failure")), trace, request, response);
   assert.deepEqual(JSON.parse(warnings[1]), {
     event: "ops_http_audit_write_failed",
     statusClass: "5xx",

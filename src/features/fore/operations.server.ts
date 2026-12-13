@@ -132,8 +132,7 @@ const publicAuditPath = (path: string) =>
     "/api/fore/storefront/page",
     "/api/fore/taxonomy",
     "/api/fore/search/suggest",
-  ].includes(path) ||
-  /^\/api\/fore\/books\/[A-Za-z0-9_-]{1,160}\/(detail|cover)$/.test(path);
+  ].includes(path) || /^\/api\/fore\/books\/[A-Za-z0-9_-]{1,160}\/(detail|cover)$/.test(path);
 
 const bufferedHttpAudit = z
   .object({
@@ -142,7 +141,10 @@ const bufferedHttpAudit = z
     requestId: z.string().regex(/^[A-Za-z0-9._:-]{8,160}$/),
     traceId: z.string().regex(/^[a-f0-9]{32}$/),
     spanId: z.string().regex(/^[a-f0-9]{16}$/),
-    parentSpanId: z.string().regex(/^[a-f0-9]{16}$/).nullable(),
+    parentSpanId: z
+      .string()
+      .regex(/^[a-f0-9]{16}$/)
+      .nullable(),
     startedAt: z.string().datetime(),
     endedAt: z.string().datetime(),
     duration: z.number().int().nonnegative().max(3_600_000),
@@ -150,7 +152,10 @@ const bufferedHttpAudit = z
     route: z.string().refine(publicAuditPath),
     status: z.number().int().min(200).max(299),
     actorKind: z.literal("anonymous"),
-    storefrontCountry: z.string().regex(/^[A-Z]{2}$/).nullable(),
+    storefrontCountry: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .nullable(),
     errorClass: z.null(),
   })
   .strict();

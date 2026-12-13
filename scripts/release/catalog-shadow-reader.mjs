@@ -2,26 +2,45 @@
 // This module deliberately has no binding to the canonical primary or owner.
 // The shadow is NOT a production publication pointer or current rights evidence.
 export async function readShadowPopular(db, generation, market, page, limit) {
-  if (!/^[A-Za-z0-9_-]{1,80}$/.test(generation) ||
-      !["US", "AU"].includes(market) ||
-      !Number.isSafeInteger(page) || page < 1 ||
-      !Number.isSafeInteger(limit) || limit < 1 || limit > 60 ||
-      (page - 1) * limit >= 100_000)
+  if (
+    !/^[A-Za-z0-9_-]{1,80}$/.test(generation) ||
+    !["US", "AU"].includes(market) ||
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 60 ||
+    (page - 1) * limit >= 100_000
+  )
     throw Error("shadow_invalid_request");
-  const state = await db.prepare(
-    "SELECT state,copied_rows,verified_rows,verified_at FROM cove_catalog_shadow_progress WHERE generation=?",
-  ).bind(generation).first();
-  if (!state || state.state !== "verified" || state.copied_rows !== state.verified_rows ||
-      !Number.isSafeInteger(state.verified_at) || state.verified_at <= 0)
+  const state = await db
+    .prepare(
+      "SELECT state,copied_rows,verified_rows,verified_at FROM cove_catalog_shadow_progress WHERE generation=?",
+    )
+    .bind(generation)
+    .first();
+  if (
+    !state ||
+    state.state !== "verified" ||
+    state.copied_rows !== state.verified_rows ||
+    !Number.isSafeInteger(state.verified_at) ||
+    state.verified_at <= 0
+  )
     throw Error("shadow_not_verified");
   const offset = (page - 1) * limit;
   const [data, count] = await Promise.all([
-    db.prepare(
-      "SELECT payload FROM cove_catalog_shadow_rows WHERE generation=? AND market=? AND visible=1 ORDER BY popularity DESC,external_id,product_id LIMIT ? OFFSET ?",
-    ).bind(generation, market, limit, offset).all(),
-    db.prepare(
-      "SELECT COUNT(*) total FROM cove_catalog_shadow_rows WHERE generation=? AND market=? AND visible=1",
-    ).bind(generation, market).first(),
+    db
+      .prepare(
+        "SELECT payload FROM cove_catalog_shadow_rows WHERE generation=? AND market=? AND visible=1 ORDER BY popularity DESC,external_id,product_id LIMIT ? OFFSET ?",
+      )
+      .bind(generation, market, limit, offset)
+      .all(),
+    db
+      .prepare(
+        "SELECT COUNT(*) total FROM cove_catalog_shadow_rows WHERE generation=? AND market=? AND visible=1",
+      )
+      .bind(generation, market)
+      .first(),
   ]);
   if (!Array.isArray(data.results) || !Number.isSafeInteger(count?.total) || count.total < 0)
     throw Error("shadow_invalid_receipt");
@@ -38,18 +57,30 @@ export async function readShadowPopular(db, generation, market, page, limit) {
       const id = b.source_external_id;
       const cover = "https://www.gutenberg.org/cache/epub/" + id + "/pg" + id + ".cover.";
       const formats =
-        /^[1-9][0-9]{0,8}$/.test(id) && b.edition_id === "ed_gutenberg_" + id &&
-        typeof b.cover_url === "string" && b.cover_url.startsWith(cover) &&
+        /^[1-9][0-9]{0,8}$/.test(id) &&
+        b.edition_id === "ed_gutenberg_" + id &&
+        typeof b.cover_url === "string" &&
+        b.cover_url.startsWith(cover) &&
         ["small.jpg", "medium.jpg", "large.jpg"].includes(b.cover_url.slice(cover.length))
           ? { "image/jpeg": b.cover_url }
           : {};
       return {
-        id: b.public_id, productId: b.product_id, publicProductId: b.public_id,
-        publicEditionId: b.edition_public_id || undefined, editionId: b.edition_id,
-        sourceExternalId: id, sourceName: "gutenberg", title: b.title,
-        languages: [b.language], authors: b.authors.map((name) => ({ name })),
-        subjects: [], bookshelves: [], formats, download_count: 0,
-        downloadable: false, readingAvailability: { state: "unavailable" },
+        id: b.public_id,
+        productId: b.product_id,
+        publicProductId: b.public_id,
+        publicEditionId: b.edition_public_id || undefined,
+        editionId: b.edition_id,
+        sourceExternalId: id,
+        sourceName: "gutenberg",
+        title: b.title,
+        languages: [b.language],
+        authors: b.authors.map((name) => ({ name })),
+        subjects: [],
+        bookshelves: [],
+        formats,
+        download_count: 0,
+        downloadable: false,
+        readingAvailability: { state: "unavailable" },
       };
     }),
   };
