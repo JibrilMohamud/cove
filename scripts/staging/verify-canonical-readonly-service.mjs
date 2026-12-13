@@ -85,7 +85,15 @@ async function verifyFirstPaintOwner() {
     const version = await get(
       "workers/scripts/cove-legal-authority-production/versions/" + owner[0].versionId,
     );
-    assertReviewedServingOwner(owner[0], version, releaseDeployment);
+    const receipt = releaseDeployment.ownerMaintenanceRefresh;
+    const previous =
+      receipt?.providerBindingsIdentical === false
+        ? await get(
+            "workers/scripts/cove-legal-authority-production/versions/" +
+              receipt.previousServingOwnerVersion,
+          )
+        : undefined;
+    assertReviewedServingOwner(owner[0], version, releaseDeployment, previous);
     console.log("PASS: currently serving reviewed owner version, provider identity and entrypoint");
   }
   if (process.argv.includes("--require-split-owner")) {
