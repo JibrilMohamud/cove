@@ -145,11 +145,25 @@ test("repository manifest satisfies the same identity contract as the live verif
       id: receipt.previousServingOwnerVersion,
       resources: { bindings: baseline },
     };
-    bindings = [
-      ...baseline,
-      { name: "OPS_HTTP_BUFFER", type: "queue", queue_name: "cove-ops-http-buffer-v1" },
-      { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" },
-    ];
+    if (receipt.transition === "catalog-shadow-source-only") {
+      baseline[1] = {
+        name: "OPS_HTTP_BUFFER",
+        type: "queue",
+        queue_name: "cove-ops-http-buffer-v1",
+      };
+      baseline[2] = { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" };
+      bindings = [
+        ...baseline,
+        { name: "COVE_CATALOG_SHADOW_SOURCE_ENABLED", type: "plain_text", text: "1" },
+        { name: "COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256", type: "secret_text" },
+      ];
+    } else {
+      bindings = [
+        ...baseline,
+        { name: "OPS_HTTP_BUFFER", type: "queue", queue_name: "cove-ops-http-buffer-v1" },
+        { name: "COVE_OPS_HTTP_BUFFER_ENABLED", type: "plain_text", text: "1" },
+      ];
+    }
   }
   const active = { versionId: id, percentage: 100, bindings };
   const version = {
@@ -158,7 +172,10 @@ test("repository manifest satisfies the same identity contract as the live verif
     resources: {
       script: {
         etag,
-        named_handlers: [{ name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] }],
+        named_handlers: [
+          { name: "CoveStorefrontReadEntrypoint", handlers: ["fetch"] },
+          { name: "CoveCatalogShadowSource", handlers: ["fetch"] },
+        ],
       },
     },
   };
@@ -169,7 +186,14 @@ test("repository manifest satisfies the same identity contract as the live verif
         a.bindings[1].text = "changed";
       },
       (a, p, m) => {
-        a.bindings.at(-1).text = "0";
+        const enabled = a.bindings.find(
+          (b) =>
+            b.name ===
+            (receipt.transition === "catalog-shadow-source-only"
+              ? "COVE_CATALOG_SHADOW_SOURCE_ENABLED"
+              : "COVE_OPS_HTTP_BUFFER_ENABLED"),
+        );
+        enabled.text = "0";
       },
       (a, p, m) => {
         a.bindings.find((b) => b.name === "OPS_HTTP_BUFFER").queue_name = "wrong";
