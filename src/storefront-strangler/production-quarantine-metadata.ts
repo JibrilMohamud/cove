@@ -119,8 +119,7 @@ export async function quarantineCatalogReplicaResponse(
   preview = false,
 ) {
   const native = primary as
-    | (CatalogDB & { withSession?: (mode: "first-unconstrained") => CatalogDB })
-    | undefined;
+    (CatalogDB & { withSession?: (mode: "first-unconstrained") => CatalogDB }) | undefined;
   if (typeof native?.withSession !== "function")
     throw Error("recovery_catalog_replica_session_unavailable");
   const session = native.withSession("first-unconstrained");
@@ -163,7 +162,9 @@ export async function quarantineCatalogReplicaResponse(
           !sql.startsWith("SELECT COUNT(*) AS total")) ||
         !sql.includes("catalog_search_documents") ||
         /;|--|\/\*/.test(sql) ||
-        /\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|PRAGMA|ATTACH|DETACH|LOAD_EXTENSION)\b/i.test(sql)
+        /\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|PRAGMA|ATTACH|DETACH|LOAD_EXTENSION)\b/i.test(
+          sql,
+        )
       )
         throw Error("recovery_catalog_statement_denied");
       return wrap(session.prepare(sql));

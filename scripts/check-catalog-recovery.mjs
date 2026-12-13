@@ -112,7 +112,10 @@ assert.deepEqual(projected, await (await get(2)).json());
 assert.ok(projected.results.every((book) => !book.offer && !book.downloadable));
 assert.ok(projected.results.every((book) => book.readingAvailability.state === "unavailable"));
 receiptMode = "primary";
-assert.equal((await (await quarantineCatalogReplicaResponse(replicaRequest, native)).json()).count, 24002);
+assert.equal(
+  (await (await quarantineCatalogReplicaResponse(replicaRequest, native)).json()).count,
+  24002,
+);
 for (const mode of ["missing", "write"]) {
   receiptMode = mode;
   await assert.rejects(
