@@ -11,7 +11,7 @@ const bundle = await build({
   format: "esm",
   platform: "node",
 });
-const { recordHttpRequest, beginRequestTrace, consumeBufferedHttpAudits, HTTP_AUDIT_QUEUE_NAME } =
+const { recordHttpRequest, beginRequestTrace, consumeBufferedHttpAudits, HTTP_AUDIT_QUEUE_NAME, bindHttpAuditBuffer } =
   await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 
 function fixture() {
@@ -50,7 +50,8 @@ function message(body) {
 const batch = (...messages) => ({ queue: HTTP_AUDIT_QUEUE_NAME, messages });
 async function record(f, path, buffer, status = 200, init, actorKind = "anonymous") {
   const r = request(path, init);
-  await recordHttpRequest(f.adapter, beginRequestTrace(r), r, result(status), { actorKind, buffer });
+  bindHttpAuditBuffer(f.adapter, buffer);
+  await recordHttpRequest(f.adapter, beginRequestTrace(r), r, result(status), { actorKind });
 }
 
 test("durable enqueue, one bounded batch, acknowledgement after commit, duplicate replay", async () => {

@@ -70,8 +70,10 @@ import legacyLegal, {
 import backend, { type BackendEnv } from "../persistence-backend.worker";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
 import {
+  bindHttpAuditBuffer,
   consumeBufferedHttpAudits,
   type HttpAuditMessageBatch,
+  type HttpAuditQueue,
 } from "../features/fore/operations.server";
 import { bindPublicationOwner } from "./publication-owner-routing.server";
 import { attestDisabledOwnerFromBackend } from "./production-disabled-owner-attestation";
@@ -132,6 +134,8 @@ type Env = LegalEnv &
     COVE_PRODUCTION_LITERARY_BUDGET_CRON_ENABLED?: string;
     COVE_PRODUCTION_LITERARY_BUDGET_RELEASE_SHA?: string;
     COVE_SOUNDS_SOURCE_READER_SECRET?: string;
+    COVE_OPS_HTTP_BUFFER_ENABLED?: string;
+    OPS_HTTP_BUFFER?: HttpAuditQueue;
   };
 function maintenanceEnrollmentEnv(env: Env): Env {
   return productionQuarantineConfigured(env) ? { ...env, COVE_RIGHTS_OWNER_ENABLED: "0" } : env;
@@ -198,6 +202,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
           "COVE_PUBLICATION_SOURCE_READER_SECRET",
           "COVE_SOUNDS_SOURCE_READER_SECRET",
           "COVE_BIOSYNC_CLIENT_TOKEN_SHA256",
+          "OPS_HTTP_BUFFER",
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
@@ -209,6 +214,8 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
     currency: "USD",
   });
   if (productionQuarantineConfigured(env)) bindProductionQuarantineBusinessDb(db, env);
+  if (env.COVE_OPS_HTTP_BUFFER_ENABLED === "1" && env.OPS_HTTP_BUFFER)
+    bindHttpAuditBuffer(db, env.OPS_HTTP_BUFFER);
   return {
     ...bindings,
     DB: db,

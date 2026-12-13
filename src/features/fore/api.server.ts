@@ -449,7 +449,6 @@ import {
   recordCapacityTest,
   recordErrorEvent,
   recordHttpRequest,
-  type HttpAuditQueue,
   recordRestoreDrill,
   refreshSloMeasurements,
   replayDeadLetter,
@@ -546,8 +545,6 @@ export type CoveEnv = {
   };
   // Stage-only candidate: independent low-cardinality anonymous metrics.
   COVE_OPS_TELEMETRY_MODE?: string;
-  COVE_OPS_HTTP_BUFFER_ENABLED?: string;
-  OPS_HTTP_BUFFER?: HttpAuditQueue;
   OPS_ANALYTICS?: {
     writeDataPoint(point: { blobs: string[]; doubles: number[]; indexes: string[] }): void;
   };
@@ -2781,12 +2778,6 @@ export async function handleCoveApi(
   } else if (env.DB) {
     const work = recordHttpRequest(env.DB as any, trace, tracedRequest, response, {
       actorKind,
-      buffer:
-        env.FORE_ENVIRONMENT === "production" &&
-        env.COVE_SSR_STAGING !== "1" &&
-        env.COVE_OPS_HTTP_BUFFER_ENABLED === "1"
-          ? env.OPS_HTTP_BUFFER
-          : undefined,
     });
     if (execution?.waitUntil) {
       execution.waitUntil(work);

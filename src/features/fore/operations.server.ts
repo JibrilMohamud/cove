@@ -101,6 +101,11 @@ export function beginRequestTrace(request: Request): RequestTrace {
 export type HttpAuditQueue = {
   send(body: unknown, options: { contentType: "json" }): Promise<unknown>;
 };
+const httpAuditBuffers = new WeakMap<OpsDB, HttpAuditQueue>();
+export function bindHttpAuditBuffer(db: OpsDB, buffer: HttpAuditQueue) {
+  if (typeof buffer?.send !== "function") throw Error("ops_http_audit_buffer_unavailable");
+  httpAuditBuffers.set(db, buffer);
+}
 type HttpAuditEvent = {
   schema: "cove.ops.http.v1";
   eventId: string;
@@ -255,12 +260,7 @@ export async function recordHttpRequest(
   trace: RequestTrace,
   request: Request,
   response: Response,
-  input: {
-    actorKind?: string;
-    storefrontCountry?: string | null;
-    errorClass?: string | null;
-    buffer?: HttpAuditQueue;
-  } = {},
+  input: { actorKind?: string; storefrontCountry?: string | null; errorClass?: string | null } = {},
 ) {
   const endedAt = now(),
     duration = Math.max(0, Date.now() - trace.startedMs),
@@ -302,8 +302,9 @@ export async function recordHttpRequest(
         errorClass: input.errorClass || null,
       };
       let buffered = false;
+      const buffer = httpAuditBuffers.get(db);
       if (
-        input.buffer &&
+        buffer &&
         !request.headers.has("cookie") &&
         !request.headers.has("authorization") &&
         !request.headers.has("oai-authenticated-user-id") &&
@@ -311,7 +312,7 @@ export async function recordHttpRequest(
         bufferedHttpAudit.safeParse(event).success
       ) {
         try {
-          await input.buffer.send(event, { contentType: "json" });
+          await buffer.send(event, { contentType: "json" });
           buffered = true;
         } catch {
           // Same event ID for ambiguous acknowledgement and direct fallback.

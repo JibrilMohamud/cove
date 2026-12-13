@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { readShadowPopular } from "./catalog-shadow-reader.mjs";
-import probe from "./catalog-shadow-placement-probe.mjs";
-import { projectCatalogRow, runCatalogShadow } from "./catalog-metadata-shadow.mjs";
+import { readShadowPopular } from "./release/catalog-shadow-reader.mjs";
+import probe from "./release/catalog-shadow-placement-probe.mjs";
+import { projectCatalogRow, runCatalogShadow } from "./release/catalog-metadata-shadow.mjs";
 
 function fixture() {
   const target = new DatabaseSync(":memory:");
