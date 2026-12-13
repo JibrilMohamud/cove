@@ -266,7 +266,9 @@ test("private sync transport admits only a bounded closed primary read and strip
       return {
         prepare(sql) {
           assert.ok(
-            sql === REVISION_SQL || sql === DELTA_SQL || sql.startsWith("SELECT p.rowid source_rowid"),
+            sql === REVISION_SQL ||
+              sql === DELTA_SQL ||
+              sql.startsWith("SELECT p.rowid source_rowid"),
           );
           return {
             bind(...params) {
