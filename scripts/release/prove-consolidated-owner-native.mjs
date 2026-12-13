@@ -165,7 +165,13 @@ try {
           FORE_AUTH_MODE: "supabase",
           STRIPE_SECRET_KEY: "sk_test_native_schedule_fixture",
           COVE_RIGHTS_OWNER_ENABLED: quarantine ? "1" : "0",
-          ...(quarantine ? { COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1" } : {}),
+          ...(quarantine
+            ? {
+                COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1",
+                COVE_CATALOG_SHADOW_SERVING_ENABLED: "0",
+                CATALOG_SHADOW_PROBE_TOKEN: "a".repeat(64),
+              }
+            : {}),
           COVE_RIGHTS_OWNER_PRIMARY_ID: productionPrimaryLabel,
           COVE_LEGAL_WRITER_PRIMARY_ID: productionPrimaryLabel,
         }
@@ -207,6 +213,9 @@ try {
       ...(production ? { LITERARY_CONTENT_DB: literary } : {}),
     },
     durableObjects: { LEGAL_AUTHORITY: { className: "CoveLegalAuthority", useSQLite: true } },
+    ...(quarantine
+      ? { serviceBindings: { CATALOG_SHADOW_READER: "catalog-shadow-reader-fixture" } }
+      : {}),
     outboundService: async (request) => {
       const provider = nativeReaderProvider(request);
       if (provider) return provider;
@@ -252,7 +261,20 @@ try {
   };
   assert.equal(caller.d1Databases, undefined);
   const options = {
-    workers: [caller, owner],
+    workers: [
+      caller,
+      owner,
+      ...(quarantine
+        ? [
+            {
+              name: "catalog-shadow-reader-fixture",
+              modules: true,
+              script: "export default {fetch(){return new Response(null,{status:503})}}",
+              compatibilityDate: "2026-10-17",
+            },
+          ]
+        : []),
+    ],
     // Miniflare 5 uses resource paths; older v4 uses the per-product paths.
     // Both are explicit so a restart really reopens the same physical files.
     resourcePersistencePath: join(root, "resources"),
