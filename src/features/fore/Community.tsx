@@ -970,9 +970,14 @@ function PublicProfile({ ref }: { ref: string }) {
 }
 function Journey({ id }: { id: string }) {
   const ui = useUiText();
+  const { data: account, loading: accountLoading } = useAccount();
+  // The account-keyed locale provider remounts when identity is first
+  // resolved. Do not expose a private editable draft in that transient tree.
+  const viewer = account.user?.id || "guest";
   const q = useQuery<any>({
-    queryKey: ["journey", id],
+    queryKey: ["journey", id, viewer],
     queryFn: () => api(`/social/journeys/${encodeURIComponent(id)}`),
+    enabled: !accountLoading,
   });
   const [member, setMember] = useState<ShareMember | null>(null);
   const [memberConfirmed, setMemberConfirmed] = useState(false);
@@ -986,9 +991,9 @@ function Journey({ id }: { id: string }) {
       member: ShareMember | null;
     }[];
   }>({
-    queryKey: ["journey-recipients", id],
+    queryKey: ["journey-recipients", id, viewer],
     queryFn: () => api(`/social/journeys/${encodeURIComponent(q.data.id)}/recipients`),
-    enabled: !!q.data?.mine,
+    enabled: !accountLoading && !!account.user && !!q.data?.mine,
   });
   async function copyMemberLink(token: string) {
     try {
@@ -1078,7 +1083,8 @@ function Journey({ id }: { id: string }) {
   async function save() {
     const pending = latestDraft.current ?? draft,
       source = draftSource.current;
-    if (busy || !pending || !source || source.id !== q.data.id) return;
+    if (accountLoading || !account.user || busy || !pending || !source || source.id !== q.data.id)
+      return;
     // Read the visible native control at submit time. Firefox can defer the
     // select change event until blur; a ref to the React draft alone is not
     // enough to guarantee that the audience shown is the one being saved.
@@ -1258,6 +1264,7 @@ function Journey({ id }: { id: string }) {
       if ((error as Error).name !== "AbortError") toast.error((error as Error).message);
     }
   }
+  if (accountLoading) return <p className="muted">{ui("Loading Reading Journey…")}</p>;
   if (q.isError)
     return (
       <p role="alert">
