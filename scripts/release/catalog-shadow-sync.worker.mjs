@@ -1,6 +1,7 @@
 import { sourceSql } from "./catalog-metadata-shadow.mjs";
 import {
   REVISION_SQL,
+  DELTA_SQL,
   SOURCE_ID,
   TARGET_ID,
   refreshCatalogShadow,
@@ -26,6 +27,8 @@ export function shadowBindingAdapter(env) {
       if (body.sql === REVISION_SQL && !body.params?.length) input = { kind: "revision" };
       else if (body.sql === sourceSql && body.params?.length === 2)
         input = { kind: "page", cursor: body.params[0], limit: body.params[1] };
+      else if (body.sql === DELTA_SQL && body.params?.length === 1)
+        input = { kind: "delta", revision: body.params[0] };
       else throw Error("catalog_shadow_source_query_denied");
       const response = await env.CANONICAL_CATALOG_SOURCE.fetch(
         new Request(sourceRoute, {
@@ -65,6 +68,7 @@ export default {
       throw Error("catalog_shadow_sync_not_enrolled");
     const result = await refreshCatalogShadow(shadowBindingAdapter(env), {
       account: "private-binding",
+      deltaEnabled: true,
     });
     console.info(JSON.stringify({ event: "catalog_shadow_sync", ...result }));
   },
