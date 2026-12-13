@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "5037b1a9-2ee3-41e5-8c9a-8069b006ea20",
+    "version": "2bdeefce-e507-4c51-800c-5d0a233d0e28",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "6ecb44db7b241d384c26f1995d7cf3bed7cc6fad34dcbfcc5f76fbe59234c10d",
+    "moduleSha256": "74cdf6b6656cdc9d9062de52196340cf2b9158e3b804a50666d0a70ce141505b",
     "firstPaintProviderIdentity": {
-      "etag": "07425fa8087ce4234e2c9394b7824baddc2aaf4c445d17014a41c2a83eb0c8e7",
-      "sourceSha": "0a775619390413b9763df10ab93430f4479a78f4"
+      "etag": "c6a54eb1b7461ed8ae6e5f49025e98654f6c7f827d742afa002ddaece83f791d",
+      "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4"
     }
   },
   "gateway": {
@@ -108,15 +108,34 @@
     "primaryBound": false
   },
   "ownerMaintenanceRefresh": {
-    "sourceSha": "0a775619390413b9763df10ab93430f4479a78f4",
-    "testedPullRequest": 1023,
-    "ownerBuildRunId": 49132504682,
-    "previousServingOwnerVersion": "a6be0828-e8e3-47bf-9ebe-15f310dd624c",
+    "sourceSha": "f3e5da6591ba00e586060f2edb18d02161a08fa4",
+    "testedPullRequest": 1025,
+    "ownerBuildRunId": 49140360729,
+    "previousServingOwnerVersion": "5037b1a9-2ee3-41e5-8c9a-8069b006ea20",
     "bindingCountPreserved": 51,
-    "providerBindingsIdentical": true,
-    "providerVersionObservedAt": "2026-12-13T16:28:59.246Z",
+    "providerBindingsIdentical": false,
+    "providerVersionObservedAt": "2026-12-13T17:33:38.916Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
-    "providerVersionPreviewsDisabled": true
+    "providerVersionPreviewsDisabled": true,
+    "addedBindings": [
+      "OPS_HTTP_BUFFER",
+      "COVE_OPS_HTTP_BUFFER_ENABLED"
+    ],
+    "totalBindingCount": 53,
+    "queue": {
+      "name": "cove-ops-http-buffer-v1",
+      "id": "ece32bca0ec243c3a96de89b26f748de",
+      "consumer": "cove-legal-authority-production",
+      "consumerId": "96eb4bcc87844cf08dd80ba36f50e8d3",
+      "deadLetterQueue": "cove-ops-http-buffer-v1-dlq",
+      "maxConcurrency": 1,
+      "batchSize": 30,
+      "maxWaitTimeMs": 5000,
+      "maxRetries": 3,
+      "retryDelaySeconds": 10,
+      "hostedDuplicateAndRetryVerified": true,
+      "liveDeliveryVerified": true
+    }
   }
 }
