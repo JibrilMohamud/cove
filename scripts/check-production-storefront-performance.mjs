@@ -103,9 +103,7 @@ export function nativeFirstPaintProof(headers) {
  * primary receipt and a positive request-owned D1 call count. */
 export function nativeLiveRightsProof(headers) {
   if (!nativeFirstPaintProof(headers)) return false;
-  const parts = (headers.get("server-timing") || "")
-    .split(",")
-    .map((x) => x.trim());
+  const parts = (headers.get("server-timing") || "").split(",").map((x) => x.trim());
   const has = (name) => parts.includes(name + ";dur=0") || parts.includes(name + ";dur=0.0");
   const metric = (name) => {
     const matches = parts

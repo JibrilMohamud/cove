@@ -113,7 +113,10 @@ async function fetchOne(concurrency) {
       capacityHtmlFailureKind(response.status, response.headers.get("content-type") || "", html) ||
       "html-validation-failed";
     if (process.env.COVE_EXPECT_NATIVE_THIN_FIRST_PAINT === "1")
-      assert.ok(nativeLiveRightsProof(response.headers), "Native live rights/architecture proof missing");
+      assert.ok(
+        nativeLiveRightsProof(response.headers),
+        "Native live rights/architecture proof missing",
+      );
     const cards = validateHtml(response.status, response.headers.get("content-type") || "", html);
     assert.ok(cards >= 1);
     failureKind = "private-cache-policy-missing";

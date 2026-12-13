@@ -27,7 +27,10 @@ try {
   });
   const { stageStaticCoverPath } = await import(path.join(dir, "native.mjs"));
   assert.equal(stageStaticCoverPath("https://www.covereads.com/covers/1.jpg"), "/covers/1.jpg");
-  assert.equal(stageStaticCoverPath("https://www.covereads.com/covers/1000.png"), "/covers/1000.png");
+  assert.equal(
+    stageStaticCoverPath("https://www.covereads.com/covers/1000.png"),
+    "/covers/1000.png",
+  );
   for (const url of [
     "https://covereads.com/covers/1.jpg",
     "https://www.covereads.com/covers/1.jpg?token=private",

@@ -1,8 +1,7 @@
-import {
-  recordFirstPaintD1Metrics,
-  type CatalogDB,
-  type FirstPaintD1QueryMetrics,
-  type PrimaryStorefrontAuthorityRow,
+import type {
+  CatalogDB,
+  FirstPaintD1QueryMetrics,
+  PrimaryStorefrontAuthorityRow,
 } from "../features/fore/catalog-model.server";
 
 /** A conservative subset of the frozen snapshot's retail membership view.
@@ -86,6 +85,28 @@ export async function authorizeDetachedContractlessPrefix(
     )
     .bind(territory, JSON.stringify(ids), currency, currency, territory)
     .all<PrimaryStorefrontAuthorityRow>();
-  if (diagnostics) recordFirstPaintD1Metrics(result, diagnostics);
+  if (diagnostics) {
+    const meta = result.meta as
+      | {
+          duration?: number;
+          timings?: { sql_duration_ms?: number };
+          rows_read?: number;
+          total_attempts?: number;
+          served_by_primary?: boolean;
+          served_by_region?: string;
+        }
+      | undefined;
+    for (const [key, value] of Object.entries({
+      sqlDurationMs: meta?.timings?.sql_duration_ms ?? meta?.duration,
+      rowsRead: meta?.rows_read,
+      attempts: meta?.total_attempts,
+    }))
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0)
+        Object.assign(diagnostics, { [key]: value });
+    if (typeof meta?.served_by_primary === "boolean")
+      diagnostics.servedByPrimary = meta.served_by_primary;
+    if (/^[A-Za-z0-9-]{1,32}$/.test(meta?.served_by_region || ""))
+      diagnostics.servedByRegion = meta!.served_by_region;
+  }
   return result.results;
 }
