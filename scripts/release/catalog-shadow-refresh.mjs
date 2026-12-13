@@ -95,6 +95,34 @@ export async function refreshCatalogShadow(
       )
         throw Error("catalog_shadow_active_proof_invalid");
       await mutate("UPDATE cove_catalog_shadow_control SET checked_at=?", [before.at]);
+      // Retire only abandoned automatic generations, never the active or
+      // candidate pointer or a manually verified comparison snapshot.
+      const retired = await read(
+        TARGET_ID,
+        "SELECT generation FROM cove_catalog_shadow_progress WHERE generation LIKE 'sync-%' AND COALESCE(verified_at,created_at)<? AND generation NOT IN (SELECT active_generation FROM cove_catalog_shadow_control WHERE active_generation IS NOT NULL UNION SELECT candidate_generation FROM cove_catalog_shadow_control WHERE candidate_generation IS NOT NULL) ORDER BY created_at LIMIT 1",
+        [clock() - 86_400_000],
+      );
+      if (retired) {
+        const guard =
+          "EXISTS(SELECT 1 FROM cove_catalog_shadow_control WHERE singleton=1 AND lease_token=? AND lease_until>? AND active_generation IS NOT ? AND candidate_generation IS NOT ?)";
+        const args = [...lease(), retired.generation, retired.generation];
+        await query(TARGET_ID, {
+          batch: [
+            {
+              sql:
+                "DELETE FROM cove_catalog_shadow_rows WHERE generation=? AND source_rowid IN (SELECT source_rowid FROM cove_catalog_shadow_rows WHERE generation=? ORDER BY source_rowid LIMIT 1000) AND " +
+                guard,
+              params: [retired.generation, retired.generation, ...args],
+            },
+            {
+              sql:
+                "DELETE FROM cove_catalog_shadow_progress WHERE generation=? AND NOT EXISTS(SELECT 1 FROM cove_catalog_shadow_rows WHERE generation=?) AND " +
+                guard,
+              params: [retired.generation, retired.generation, ...args],
+            },
+          ],
+        });
+      }
       return { state: "fresh", generation: row.active_generation, revision: before.value.revision };
     }
     // A detected source change immediately invalidates the previous pointer.
