@@ -1,3 +1,13 @@
+import { readCatalogShadowSource } from "../src/storefront-strangler/catalog-shadow-source.mjs";
+import syncWorker, { shadowBindingAdapter } from "./release/catalog-shadow-sync.worker.mjs";
+import {
+  refreshCatalogShadow,
+  readFreshShadowPopular,
+  SOURCE_ID,
+  REVISION_SQL,
+  DELTA_SQL,
+  MAX_AGE_MS,
+} from "./release/catalog-shadow-refresh.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -154,4 +164,277 @@ test("closed projection excludes arbitrary source capability fields", () => {
   assert.ok(!("offer" in data));
   assert.ok(!("object_key" in data));
   assert.equal(data.visible, 1);
+});
+
+test("revision fence publishes only a fully verified generation, then heartbeats without recopying", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  let now = Date.now();
+  const clock = () => now;
+  const read = () => readFreshShadowPopular(f.db, "US", 1, 60, clock);
+  const tick = (request = f.request) =>
+    refreshCatalogShadow(request, { account: "fixture", pages: 1, clock });
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "building");
+  assert.equal((await tick()).state, "copied");
+  assert.equal((await tick()).state, "copied");
+  const published = await tick();
+  assert.equal(published.state, "published");
+  assert.equal(published.rows, 4);
+  assert.equal((await read()).count, 2);
+  now += 60_000;
+  const heartbeat = await tick();
+  assert.equal(heartbeat.state, "fresh");
+  assert.equal(heartbeat.generation, published.generation);
+  now += MAX_AGE_MS + 1;
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "fresh");
+
+  f.source.exec(
+    "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'",
+  );
+  assert.equal((await tick()).state, "building");
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  // A source change inside a copy/verification tick cannot advance the head.
+  let changed = false;
+  const racing = async (req) => {
+    if (!changed && req.path.includes(SOURCE_ID) && req.body.sql !== REVISION_SQL) {
+      changed = true;
+      f.source.exec("UPDATE editions SET title='Changed title' WHERE id='ed_gutenberg_2'");
+    }
+    return f.request(req);
+  };
+  assert.equal((await tick(racing)).state, "source_changed");
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  for (let i = 0; i < 3; i++) await tick();
+  const replacement = await tick();
+  assert.equal(replacement.state, "published");
+  assert.notEqual(replacement.generation, published.generation);
+  const data = await read();
+  assert.equal(data.count, 1);
+  assert.equal(data.results[0].title, "Changed title");
+  assert.equal(data.results[0].downloadable, false);
+
+  const unreachable = async (req) => {
+    if (req.path.includes(SOURCE_ID)) throw Error("source_unavailable");
+    return f.request(req);
+  };
+  await assert.rejects(tick(unreachable), /source_unavailable/);
+  await assert.rejects(read(), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "fresh");
+  f.target
+    .prepare("UPDATE cove_catalog_shadow_control SET lease_until=? WHERE singleton=1")
+    .run(now + 30_000);
+  assert.equal((await tick()).state, "busy");
+});
+
+test("every current shadow dependency advances its transactional source revision", () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  const revision = () => f.source.prepare(REVISION_SQL).get().revision;
+  const updates = [
+    "UPDATE products SET public_id='changed' WHERE id='prd_gutenberg_1'",
+    "UPDATE editions SET language='fr' WHERE id='ed_gutenberg_1'",
+    "UPDATE catalog_search_documents SET fore_bestseller_score=2 WHERE product_id='prd_gutenberg_1'",
+    "UPDATE digital_assets SET current_version_id='cover2' WHERE edition_id='ed_gutenberg_1'",
+    "UPDATE asset_versions SET source_url='https://example.invalid' WHERE id='cover1'",
+    "UPDATE edition_contributors SET role='editor' WHERE edition_id='ed_gutenberg_1'",
+    "UPDATE contributors SET name='Renamed' WHERE id='a'",
+  ];
+  for (const sql of updates) {
+    const before = revision();
+    f.source.exec(sql);
+    assert.equal(revision(), before + 1);
+  }
+  const before = revision();
+  f.source.exec(
+    "BEGIN; UPDATE products SET public_id='rollback' WHERE id='prd_gutenberg_1'; ROLLBACK;",
+  );
+  assert.equal(revision(), before);
+  f.source.exec("UPDATE products SET public_id=public_id WHERE id='prd_gutenberg_1'");
+  assert.equal(revision(), before);
+});
+
+test("private sync transport admits only a bounded closed primary read and strips private asset URLs", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const sourceDb = {
+    withSession(mode) {
+      assert.equal(mode, "first-primary");
+      return {
+        prepare(sql) {
+          assert.ok(
+            sql === REVISION_SQL ||
+              sql === DELTA_SQL ||
+              sql.startsWith("SELECT p.rowid source_rowid"),
+          );
+          return {
+            bind(...params) {
+              return {
+                async all() {
+                  return {
+                    success: true,
+                    results: f.source.prepare(sql).all(...params),
+                    meta: { served_by_primary: true, rows_written: 0, changes: 0 },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const makeRequest = (body) =>
+    new Request("https://legal-authority.internal/__cove/catalog-shadow/source", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const page = await readCatalogShadowSource(
+    makeRequest({ kind: "page", cursor: 0, limit: 500 }),
+    sourceDb,
+  );
+  assert.equal(page.status, 200);
+  const payload = await page.json();
+  assert.equal(payload.results.length, 4);
+  assert.equal(payload.results[1].cover_url, null);
+  assert.equal(JSON.stringify(payload).includes("private.invalid"), false);
+  assert.equal(
+    (await readCatalogShadowSource(makeRequest({ kind: "page", cursor: 0, limit: 501 }), sourceDb))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await readCatalogShadowSource(
+        makeRequest({ kind: "revision", sql: "SELECT * FROM users" }),
+        sourceDb,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await readCatalogShadowSource(makeRequest({ kind: "revision" }), {
+        withSession: () => ({
+          prepare: () => ({
+            bind: () => ({
+              all: async () => ({ success: true, results: [], meta: { served_by_primary: false } }),
+            }),
+          }),
+        }),
+      })
+    ).status,
+    503,
+  );
+
+  const prepare = (sql) => ({
+    bind(...params) {
+      return {
+        sql,
+        params,
+        async all() {
+          const s = f.target.prepare(sql);
+          if (/^SELECT/i.test(sql)) return { success: true, results: s.all(...params), meta: {} };
+          const x = s.run(...params);
+          return { success: true, results: [], meta: { changes: Number(x.changes) } };
+        },
+      };
+    },
+  });
+  const db = {
+    prepare,
+    async batch(stmts) {
+      f.target.exec("BEGIN");
+      try {
+        const result = await Promise.all(stmts.map((s) => s.all()));
+        f.target.exec("COMMIT");
+        return result;
+      } catch (e) {
+        f.target.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
+  const env = {
+    PUBLIC_SOURCE_DB: db,
+    CANONICAL_CATALOG_SOURCE: {
+      fetch: (request) => readCatalogShadowSource(request, sourceDb),
+    },
+    CATALOG_SHADOW_SOURCE_TOKEN: "a".repeat(64),
+    COVE_CATALOG_SHADOW_SYNC_ENABLED: "1",
+  };
+  const adapter = shadowBindingAdapter(env);
+  await assert.rejects(
+    adapter({
+      method: "POST",
+      path: "/accounts/private-binding/d1/database/" + SOURCE_ID + "/query",
+      body: { sql: "SELECT * FROM users" },
+    }),
+    /source_query_denied/,
+  );
+  await syncWorker.scheduled({ cron: "* * * * *" }, env);
+  await syncWorker.scheduled({ cron: "* * * * *" }, env);
+  assert.equal(
+    f.target.prepare("SELECT checked_at>0 fresh FROM cove_catalog_shadow_control").get().fresh,
+    1,
+  );
+  assert.equal(
+    (await syncWorker.fetch(new Request("https://catalog-shadow.internal/popular?market=US"), env))
+      .status,
+    404,
+  );
+});
+
+test("coalesced deltas patch the verified generation, including deletion and relation changes", async () => {
+  const f = fixture();
+  f.source.exec(readFileSync("scripts/release/catalog-shadow-source-revision.sql", "utf8"));
+  f.target.exec(readFileSync("infra/publication-source/0003_catalog_shadow_control.sql", "utf8"));
+  const tick = (request = f.request) =>
+    refreshCatalogShadow(request, { account: "fixture", deltaEnabled: true });
+  await tick();
+  const initial = await tick();
+  assert.equal(initial.state, "published");
+  f.source.exec("UPDATE contributors SET name='New Author' WHERE id='a'");
+  f.source.exec("UPDATE editions SET title='New Title' WHERE id='ed_gutenberg_1'");
+  f.source.exec("DELETE FROM products WHERE id='prd_gutenberg_2'");
+  const changed = f.source.prepare(DELTA_SQL).all(initial.revision);
+  assert.equal(changed.length, 2);
+  assert.equal(changed[1].source_rowid, null);
+  const patched = await tick();
+  assert.equal(patched.state, "patched");
+  assert.equal(patched.generation, initial.generation);
+  assert.equal(patched.rows, 2);
+  const data = await readFreshShadowPopular(f.db, "US", 1, 60);
+  assert.equal(data.count, 1);
+  assert.equal(data.results[0].title, "New Title");
+  assert.equal(data.results[0].authors[0].name, "New Author");
+  assert.equal(data.results[0].downloadable, false);
+
+  f.source.exec("UPDATE products SET storefront_status='inactive' WHERE id='prd_gutenberg_1'");
+  const badTarget = async (request) => {
+    if (request.body.batch?.some((x) => x.sql.includes("SET active_revision="))) {
+      request = {
+        ...request,
+        body: { batch: [...request.body.batch, { sql: "INSERT INTO missing_table VALUES(1)" }] },
+      };
+    }
+    return f.request(request);
+  };
+  await assert.rejects(tick(badTarget), /missing_table/);
+  await assert.rejects(readFreshShadowPopular(f.db, "US", 1, 60), /catalog_shadow_stale/);
+  assert.equal((await tick()).state, "patched");
+  assert.equal((await readFreshShadowPopular(f.db, "US", 1, 60)).count, 0);
+
+  // Mutating on every tick is no longer a reason to restart the full copy.
+  for (let i = 0; i < 5; i++) {
+    f.source.prepare("UPDATE editions SET title=? WHERE id='ed_au'").run("AU " + i);
+    const next = await tick();
+    assert.equal(next.state, "patched");
+    assert.equal(next.generation, initial.generation);
+    assert.equal((await readFreshShadowPopular(f.db, "AU", 1, 60)).results[0].title, "AU " + i);
+  }
 });

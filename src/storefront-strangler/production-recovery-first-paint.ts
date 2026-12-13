@@ -1,6 +1,6 @@
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
 import { resolveStorefrontContext } from "../features/fore/localization.server";
-import { quarantineCatalogReplicaResponse } from "./production-quarantine-metadata";
+import { quarantineCatalogPresentationResponse } from "./production-quarantine-metadata";
 import { recoveryCatalog, recoveryTerritory } from "./production-existing-free-recovery";
 import { ownerFirstPaintReadDb, type OwnerReadMetrics } from "./owner-first-paint";
 import { productionQuarantineConfigured, type QuarantineEnv } from "./production-quarantine-owner";
@@ -55,7 +55,7 @@ export async function productionRecoveryFirstPaint(
       undefined,
       includeUiMessages,
     ),
-    quarantineCatalogReplicaResponse(catalogRequest, primary, true),
+    quarantineCatalogPresentationResponse(catalogRequest, env, true),
   ]);
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;

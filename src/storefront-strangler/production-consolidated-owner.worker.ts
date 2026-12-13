@@ -44,10 +44,11 @@ import {
   type QuarantineEnv,
 } from "./production-quarantine-owner";
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { readCatalogShadowSource } from "./catalog-shadow-source.mjs";
 import { productionRecoveryFirstPaint } from "./production-recovery-first-paint";
 import {
   quarantineAccountResponse,
-  quarantineCatalogReplicaResponse,
+  quarantineCatalogPresentationResponse,
   quarantineUnavailable,
 } from "./production-quarantine-metadata";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
@@ -136,6 +137,8 @@ type Env = LegalEnv &
     COVE_SOUNDS_SOURCE_READER_SECRET?: string;
     COVE_OPS_HTTP_BUFFER_ENABLED?: string;
     OPS_HTTP_BUFFER?: HttpAuditQueue;
+    COVE_CATALOG_SHADOW_SOURCE_ENABLED?: string;
+    COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256?: string;
   };
 function maintenanceEnrollmentEnv(env: Env): Env {
   return productionQuarantineConfigured(env) ? { ...env, COVE_RIGHTS_OWNER_ENABLED: "0" } : env;
@@ -775,7 +778,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return await recoveryCatalog(
             env,
             request,
-            await quarantineCatalogReplicaResponse(request, env.PRIMARY_DB),
+            await quarantineCatalogPresentationResponse(request, env),
           );
         } catch (error) {
           if (error instanceof Error && "status" in error && error.status === 429)
@@ -1052,6 +1055,20 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
 export class CoveFrontendEntrypoint extends CoveBusinessEntrypoint {
   async fetch(request: Request): Promise<Response> {
     return this.respond(request, nativeFrontendCapability);
+  }
+}
+/** Dedicated private advisory source. No generic SQL or business/rights RPC. */
+export class CoveCatalogShadowSource extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    const env = this.env;
+    if (
+      !productionQuarantineConfigured(env) ||
+      env.COVE_CATALOG_SHADOW_SOURCE_ENABLED !== "1" ||
+      !env.PRIMARY_DB
+    ) return refuse();
+    if (!(await checkToken(bearer(request), env.COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256)))
+      return refuse(401);
+    return readCatalogShadowSource(request, env.PRIMARY_DB);
   }
 }
 export default {

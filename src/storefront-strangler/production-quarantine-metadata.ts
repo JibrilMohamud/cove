@@ -361,3 +361,207 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     search: { queryId: null, backend: "metadata-only", processingTimeMs: 0, pageSize: limit },
   });
 }
+
+// Independent presentation is intentionally enrolled only for the exact
+// currently verified popular catalog contract. Every other request keeps the
+// unchanged canonical query. The shadow never issues rights or asset grants.
+type ShadowCatalogEnv = RecoveryEnv & {
+  COVE_CATALOG_SHADOW_SERVING_ENABLED?: string;
+  CATALOG_SHADOW_READER?: { fetch(request: Request): Promise<Response> };
+  CATALOG_SHADOW_PROBE_TOKEN?: string;
+};
+type ShadowRevisionDb = {
+  withSession(mode: "first-primary"): CatalogDB;
+};
+type ShadowPageReceipt = {
+  generation: string;
+  sourceEpoch: string;
+  sourceRevision: number;
+  checkedAt: number;
+  count: number;
+  next: number | null;
+  results: CatalogBook[];
+};
+const shadowCatalogKeys = new Set([
+  "q",
+  "search",
+  "sort",
+  "page",
+  "limit",
+  "currency",
+  "territory",
+  "availability",
+  "deferCount",
+  "_vercel_share",
+]);
+async function independentPopularMetadata(
+  request: Request,
+  env: ShadowCatalogEnv,
+  preview: boolean,
+): Promise<Response | null> {
+  const p = new URL(request.url).searchParams;
+  const market = recoveryTerritory(request);
+  const page = Number(p.get("page") || 1);
+  const limit = Number(p.get("limit") || 24);
+  if (
+    request.method !== "GET" ||
+    !["US", "AU"].includes(market || "") ||
+    [...p.keys()].some((key) => !shadowCatalogKeys.has(key) || p.getAll(key).length !== 1) ||
+    !!p.get("q")?.trim() ||
+    !!p.get("search")?.trim() ||
+    !["popular", "bestselling"].includes(p.get("sort") || "popular") ||
+    (p.get("availability") || "available") !== "available" ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 60 ||
+    (page - 1) * limit >= recoveryCatalogRowLimit ||
+    !env.CATALOG_SHADOW_READER ||
+    !/^[a-f0-9]{64}$/.test(env.CATALOG_SHADOW_PROBE_TOKEN || "")
+  )
+    return null;
+  const primary = env.PRIMARY_DB as unknown as ShadowRevisionDb | undefined;
+  if (typeof primary?.withSession !== "function") return null;
+  const endpoint = new URL("https://catalog-shadow.internal/popular");
+  endpoint.search = new URLSearchParams({
+    market: market!,
+    page: String(page),
+    limit: String(limit),
+  }).toString();
+  const response = await env.CATALOG_SHADOW_READER.fetch(
+    new Request(endpoint, {
+      headers: { authorization: "Bearer " + env.CATALOG_SHADOW_PROBE_TOKEN },
+      signal: AbortSignal.timeout(350),
+    }),
+  );
+  if (!response.ok || response.headers.get("cache-control") !== "no-store") return null;
+  const data = (await response.json()) as ShadowPageReceipt;
+  const offset = (page - 1) * limit;
+  const age = Date.now() - data.checkedAt;
+  if (
+    !/^[A-Za-z0-9_-]{1,80}$/.test(data.generation || "") ||
+    !/^[a-f0-9]{32}$/.test(data.sourceEpoch || "") ||
+    !Number.isSafeInteger(data.sourceRevision) ||
+    data.sourceRevision < 0 ||
+    !Number.isSafeInteger(data.checkedAt) ||
+    age < 0 ||
+    age > 120_000 ||
+    !Number.isSafeInteger(data.count) ||
+    data.count < 0 ||
+    !Array.isArray(data.results) ||
+    data.results.length !== Math.min(limit, Math.max(0, data.count - offset)) ||
+    data.next !== (offset + limit < data.count ? page + 1 : null)
+  )
+    return null;
+
+  // The periodic heartbeat alone is not a current suppression receipt.
+  // Require a live-primary revision match before any metadata reaches users.
+  const receipt = (await primary
+    .withSession("first-primary")
+    .prepare("SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1")
+    .bind()
+    .all<{ epoch: string; revision: number }>()) as {
+    success?: boolean;
+    results: { epoch: string; revision: number }[];
+    meta?: { served_by_primary?: boolean; rows_written?: number; changes?: number };
+  };
+  if (
+    receipt.success !== true ||
+    receipt.meta?.served_by_primary !== true ||
+    (receipt.meta.rows_written ?? 0) !== 0 ||
+    (receipt.meta.changes ?? 0) !== 0 ||
+    receipt.results?.length !== 1 ||
+    receipt.results[0].epoch !== data.sourceEpoch ||
+    receipt.results[0].revision !== data.sourceRevision
+  )
+    return null;
+
+  const results: CatalogBook[] = data.results.map((book) => {
+    const id = book.sourceExternalId;
+    if (
+      typeof id !== "string" ||
+      !/^(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id) ||
+      book.productId !== "prd_gutenberg_" + id ||
+      typeof book.id !== "string" ||
+      book.publicProductId !== book.id ||
+      typeof book.editionId !== "string" ||
+      typeof book.title !== "string" ||
+      !Array.isArray(book.languages) ||
+      book.languages.length !== 1 ||
+      typeof book.languages[0] !== "string" ||
+      !Array.isArray(book.authors) ||
+      book.authors.some((author) => typeof author.name !== "string")
+    )
+      throw Error("shadow_catalog_metadata_invalid");
+    return {
+      id: book.id,
+      publicProductId: book.publicProductId,
+      publicEditionId: book.publicEditionId || undefined,
+      editionId: book.editionId,
+      sourceExternalId: id,
+      sourceName: "gutenberg",
+      title: book.title,
+      authors: book.authors.map((author) => ({ name: author.name })),
+      languages: book.languages,
+      subjects: [],
+      bookshelves: [],
+      formats: sourceCover({
+        public_id: book.id,
+        edition_public_id: book.publicEditionId || null,
+        edition_id: book.editionId,
+        source_external_id: id,
+        title: book.title,
+        language: book.languages[0],
+        cover_url: book.formats?.["image/jpeg"] || null,
+        authors_json: null,
+      }),
+      download_count: 0,
+      downloadable: false,
+      readingAvailability: { state: "unavailable" },
+    };
+  });
+  const hasNext = data.next !== null;
+  const defer = preview || p.get("deferCount") === "1";
+  p.delete("_vercel_share");
+  p.delete("deferCount");
+  p.set("page", String(page + 1));
+  return Response.json(
+    {
+      results,
+      count: defer && hasNext ? offset + limit + 1 : data.count,
+      countPending: defer && hasNext,
+      next:
+        hasNext && page * limit < recoveryCatalogRowLimit
+          ? "/api/fore/catalog?" + p.toString()
+          : null,
+      cached: false,
+      warning:
+        "Catalog metadata only. Reading, downloads and purchases are unavailable while distribution rights are verified.",
+      search: { queryId: null, backend: "metadata-only", processingTimeMs: 0, pageSize: limit },
+    },
+    { headers: { "cache-control": "private, no-store" } },
+  );
+}
+
+/** Feature-gated customer integration. Unavailable, stale, mismatched and
+ * unsupported independent reads retain the previous replica-eligible path.
+ * Callers still run the original durable owner's fresh rights authorization. */
+export async function quarantineCatalogPresentationResponse(
+  request: Request,
+  env: ShadowCatalogEnv,
+  preview = false,
+) {
+  if (env.COVE_CATALOG_SHADOW_SERVING_ENABLED === "1") {
+    try {
+      const result = await independentPopularMetadata(request, env, preview);
+      if (result) {
+        console.info(JSON.stringify({ event: "recovery_catalog_independent_hit" }));
+        return result;
+      }
+    } catch {
+      console.warn(JSON.stringify({ event: "recovery_catalog_independent_fallback" }));
+    }
+  }
+  return quarantineCatalogReplicaResponse(request, env.PRIMARY_DB, preview);
+}

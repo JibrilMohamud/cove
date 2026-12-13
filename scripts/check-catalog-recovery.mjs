@@ -9,7 +9,11 @@ const bundle = await build({
   format: "esm",
   platform: "node",
 });
-const { quarantineCatalogResponse, quarantineCatalogReplicaResponse } = await import(
+const {
+  quarantineCatalogResponse,
+  quarantineCatalogReplicaResponse,
+  quarantineCatalogPresentationResponse,
+} = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
 const db = new DatabaseSync(":memory:");
@@ -127,6 +131,118 @@ await assert.rejects(
   quarantineCatalogReplicaResponse(replicaRequest, adapter),
   /recovery_catalog_replica_session_unavailable/,
 );
+
+// Exact API-envelope parity for the opt-in popular path. Never trust a
+// stale shadow pointer or its capability fields, and retain canonical fallback.
+receiptMode = "primary";
+const epoch = "a".repeat(32);
+let shadowRevision = 10;
+let liveRevision = 10;
+let shadowCalls = 0;
+let primaryRevisionCalls = 0;
+const currentPrimary = {
+  withSession(mode) {
+    if (mode !== "first-primary") return native.withSession(mode);
+    primaryRevisionCalls++;
+    return {
+      prepare(sql) {
+        assert.equal(
+          sql,
+          "SELECT epoch,revision FROM cove_catalog_shadow_revision WHERE singleton=1",
+        );
+        return {
+          bind() {
+            return {
+              async all() {
+                return {
+                  success: true,
+                  results: [{ epoch, revision: liveRevision }],
+                  meta: { served_by_primary: true, rows_written: 0, changes: 0 },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  },
+};
+const isolated = {
+  PRIMARY_DB: currentPrimary,
+  COVE_CATALOG_SHADOW_SERVING_ENABLED: "1",
+  CATALOG_SHADOW_PROBE_TOKEN: "a".repeat(64),
+  CATALOG_SHADOW_READER: {
+    async fetch(request) {
+      shadowCalls++;
+      assert.equal(request.headers.get("authorization"), "Bearer " + "a".repeat(64));
+      const url = new URL(request.url);
+      const page = Number(url.searchParams.get("page"));
+      const canonical = await (await get(page)).json();
+      return Response.json(
+        {
+          generation: "sync-fixture",
+          sourceEpoch: epoch,
+          sourceRevision: shadowRevision,
+          checkedAt: Date.now(),
+          count: canonical.count,
+          next: canonical.next ? page + 1 : null,
+          results: canonical.results.map((book) => ({
+            ...book,
+            productId: "prd_gutenberg_" + book.sourceExternalId,
+            sourceExternalId: String(book.sourceExternalId),
+            editionId: String(book.editionId),
+            downloadable: true,
+            formats: { ...book.formats, "application/epub+zip": "https://private.invalid" },
+          })),
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    },
+  },
+};
+// The existing large fixture uses SQLite numeric IDs. Compare normalized
+// strings as used by production; the private route rejects non-string IDs.
+const shadowRequest = new Request("https://fixture.invalid/api/fore/catalog?page=2", {
+  headers: { "x-cove-client-country": "US" },
+});
+const expected = await (await get(2)).json();
+const sessionsBeforeIndependent = sessions;
+const normalize = (body) => ({
+  ...body,
+  results: body.results.map((book) => ({
+    ...book,
+    editionId: String(book.editionId),
+    sourceExternalId: String(book.sourceExternalId),
+  })),
+});
+assert.deepEqual(
+  normalize(await (await quarantineCatalogPresentationResponse(shadowRequest, isolated)).json()),
+  normalize(expected),
+);
+assert.equal(shadowCalls, 1);
+assert.equal(primaryRevisionCalls, 1);
+assert.equal(sessions, sessionsBeforeIndependent);
+assert.deepEqual(
+  normalize(
+    await (await quarantineCatalogPresentationResponse(shadowRequest, isolated, true)).json(),
+  ),
+  normalize(await (await get(2, true)).json()),
+);
+liveRevision++;
+const readsBeforeFallback = sessions;
+assert.deepEqual(
+  await (await quarantineCatalogPresentationResponse(shadowRequest, isolated)).json(),
+  expected,
+);
+assert.equal(sessions, readsBeforeFallback + 1);
+shadowRevision++;
+const beforeUnsupported = shadowCalls;
+const unsupported = new Request("https://fixture.invalid/api/fore/catalog?page=2&format=ebook", {
+  headers: { "x-cove-client-country": "US" },
+});
+assert.equal((await quarantineCatalogPresentationResponse(unsupported, isolated)).status, 200);
+assert.equal(shadowCalls, beforeUnsupported);
+
 const thin = readFileSync("src/storefront-strangler/experience.ts", "utf8");
 assert.ok(thin.includes('"/?page=2"'));
 assert.doesNotMatch(thin, /"\/store[?"]/);
