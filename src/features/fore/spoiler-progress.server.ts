@@ -117,13 +117,20 @@ async function alignedAudioProgress(
   const currentEpub = () =>
     db
       .prepare(
-        `SELECT p.id,p.source_external_id,av.id asset_version_id,av.sha256
+        `SELECT p.id,p.source_external_id,av.id asset_version_id,av.sha256,
+      (SELECT json_group_array(user_id) FROM reading_group_members WHERE group_id=? AND status='active') members_json
       FROM products p JOIN digital_assets da ON da.edition_id=p.edition_id AND da.kind='epub'
       JOIN asset_versions av ON av.id=da.current_version_id
       WHERE p.id=? AND p.source_name='gutenberg'`,
       )
-      .bind(ebookProductId)
-      .first<{ id: string; source_external_id: string; asset_version_id: string; sha256: string }>();
+      .bind("groupId" in scope ? scope.groupId : null, ebookProductId)
+      .first<{
+        id: string;
+        source_external_id: string;
+        asset_version_id: string;
+        sha256: string;
+        members_json: string;
+      }>();
   const epub = await currentEpub();
   const editions = epub
     ? (
@@ -162,15 +169,8 @@ async function alignedAudioProgress(
     }
   }
   if (metadata.size && epub) {
-    const activeMembers = async () =>
-      "groupId" in scope
-        ? (
-            await db
-              .prepare("SELECT user_id FROM reading_group_members WHERE group_id=? AND status='active'")
-              .bind(scope.groupId)
-              .all<{ user_id: string }>()
-          ).results.map((row) => row.user_id)
-        : [scope.userId];
+    const activeMembers = (row: typeof epub | null) =>
+      "groupId" in scope ? (JSON.parse(row?.members_json || "[]") as string[]) : [scope.userId];
     type Saved = {
       edition_id: string;
       user_id: string;
@@ -178,7 +178,7 @@ async function alignedAudioProgress(
       track_id: string;
       seconds: number;
     };
-    const users = await activeMembers();
+    const users = activeMembers(epub);
     const editionIds = [...metadata.keys()];
     const legacy: Saved[] = [];
     for (let u = 0; u < users.length; u += 100) {
@@ -204,8 +204,8 @@ async function alignedAudioProgress(
     }
     // A publication replacement or membership revocation during the
     // cross-database read must not unlock previously unavailable spoilers.
-    const [latest, currentMembers] = await Promise.all([currentEpub(), activeMembers()]);
-    const allowed = new Set(currentMembers);
+    const latest = await currentEpub();
+    const allowed = new Set(activeMembers(latest));
     if (latest?.asset_version_id !== epub.asset_version_id || latest.sha256 !== epub.sha256)
       legacy.length = 0;
     for (const row of legacy) {
