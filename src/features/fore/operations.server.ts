@@ -95,12 +95,172 @@ export function beginRequestTrace(request: Request): RequestTrace {
   };
 }
 
+// Routine HTTP observations are not authority commands or user mutations.
+// A delivery ID is shared by the queued event and its direct fallback, so
+// ambiguous enqueue acknowledgements cannot duplicate trace or metric rows.
+export type HttpAuditQueue = {
+  send(body: unknown, options: { contentType: "json" }): Promise<unknown>;
+};
+type HttpAuditEvent = {
+  schema: "cove.ops.http.v1";
+  eventId: string;
+  requestId: string;
+  traceId: string;
+  spanId: string;
+  parentSpanId: string | null;
+  startedAt: string;
+  endedAt: string;
+  duration: number;
+  method: string;
+  route: string;
+  status: number;
+  actorKind: string;
+  storefrontCountry: string | null;
+  errorClass: string | null;
+};
+const publicAuditPath = (path: string) =>
+  [
+    "/api/fore/catalog",
+    "/api/fore/audiobooks",
+    "/api/fore/social/posts",
+    "/api/fore/storefront/context",
+    "/api/fore/storefront/page",
+    "/api/fore/taxonomy",
+    "/api/fore/search/suggest",
+  ].includes(path) ||
+  /^\/api\/fore\/books\/[A-Za-z0-9_-]{1,160}\/(detail|cover)$/.test(path);
+
+const bufferedHttpAudit = z
+  .object({
+    schema: z.literal("cove.ops.http.v1"),
+    eventId: z.string().uuid(),
+    requestId: z.string().regex(/^[A-Za-z0-9._:-]{8,160}$/),
+    traceId: z.string().regex(/^[a-f0-9]{32}$/),
+    spanId: z.string().regex(/^[a-f0-9]{16}$/),
+    parentSpanId: z.string().regex(/^[a-f0-9]{16}$/).nullable(),
+    startedAt: z.string().datetime(),
+    endedAt: z.string().datetime(),
+    duration: z.number().int().nonnegative().max(3_600_000),
+    method: z.enum(["GET", "HEAD"]),
+    route: z.string().refine(publicAuditPath),
+    status: z.number().int().min(200).max(299),
+    actorKind: z.literal("anonymous"),
+    storefrontCountry: z.string().regex(/^[A-Z]{2}$/).nullable(),
+    errorClass: z.null(),
+  })
+  .strict();
+
+export const HTTP_AUDIT_QUEUE_NAME = "cove-ops-http-buffer-v1";
+const maxHttpAuditBatch = 30;
+type HttpAuditMessage = { body: unknown; ack(): void; retry(): void };
+export type HttpAuditMessageBatch = {
+  queue: string;
+  messages: readonly HttpAuditMessage[];
+};
+
+async function persistHttpAuditEvents(db: OpsDB, events: HttpAuditEvent[]) {
+  if (events.length < 1 || events.length > maxHttpAuditBatch)
+    throw Error("ops_http_audit_batch_size");
+  // Three statements per event: at most 90 in the single native atomic batch.
+  // No event is acknowledged before all its existing three audit rows commit.
+  await db.batch(
+    events.flatMap((event) => [
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO ops_http_requests(id,request_id,trace_id,span_id,parent_span_id,method,route,status_code,duration_ms,actor_kind,storefront_country,error_class,sampled,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+        )
+        .bind(
+          "httpreq_" + event.eventId,
+          event.requestId,
+          event.traceId,
+          event.spanId,
+          event.parentSpanId,
+          event.method,
+          event.route,
+          event.status,
+          event.duration,
+          event.actorKind,
+          event.storefrontCountry,
+          event.errorClass,
+          event.startedAt,
+        ),
+      db
+        .prepare(
+          "INSERT INTO ops_trace_spans(id,trace_id,span_id,parent_span_id,span_name,span_kind,status,started_at,ended_at,duration_ms,attributes_json) VALUES(?,?,?,?,?,'server',?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(
+          "span_" + event.eventId,
+          event.traceId,
+          event.spanId,
+          event.parentSpanId,
+          `${event.method} ${event.route}`,
+          event.status >= 500 ? "error" : "ok",
+          event.startedAt,
+          event.endedAt,
+          event.duration,
+          JSON.stringify({
+            statusCode: event.status,
+            requestId: event.requestId,
+            actorKind: event.actorKind,
+            storefrontCountry: event.storefrontCountry,
+          }),
+        ),
+      db
+        .prepare(
+          "INSERT INTO ops_metric_points(id,metric_name,metric_type,value,unit,labels_json,observed_at) VALUES(?, 'http.server.duration','histogram',?,'ms',?,?) ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(
+          "metric_" + event.eventId,
+          event.duration,
+          JSON.stringify({
+            method: event.method,
+            route: event.route,
+            statusClass: `${Math.floor(event.status / 100)}xx`,
+          }),
+          event.endedAt,
+        ),
+    ]),
+  );
+}
+
+/** Called only by the existing production writer, never an HTTP or SQL RPC. */
+export async function consumeBufferedHttpAudits(db: OpsDB, batch: HttpAuditMessageBatch) {
+  if (
+    batch.queue !== HTTP_AUDIT_QUEUE_NAME ||
+    batch.messages.length < 1 ||
+    batch.messages.length > maxHttpAuditBatch
+  )
+    throw Error("ops_http_audit_queue_not_admitted");
+  const valid: { event: HttpAuditEvent; message: HttpAuditMessage }[] = [];
+  for (const message of batch.messages) {
+    const parsed = bufferedHttpAudit.safeParse(message.body);
+    if (!parsed.success) {
+      // Retry invalid messages to the configured DLQ, not silent acknowledgement.
+      message.retry();
+      console.warn(JSON.stringify({ event: "ops_http_audit_invalid_message" }));
+      continue;
+    }
+    valid.push({ event: parsed.data, message });
+  }
+  if (!valid.length) return;
+  await persistHttpAuditEvents(
+    db,
+    valid.map(({ event }) => event),
+  );
+  for (const { message } of valid) message.ack();
+}
+
 export async function recordHttpRequest(
   db: OpsDB,
   trace: RequestTrace,
   request: Request,
   response: Response,
-  input: { actorKind?: string; storefrontCountry?: string | null; errorClass?: string | null } = {},
+  input: {
+    actorKind?: string;
+    storefrontCountry?: string | null;
+    errorClass?: string | null;
+    buffer?: HttpAuditQueue;
+  } = {},
 ) {
   const endedAt = now(),
     duration = Math.max(0, Date.now() - trace.startedMs),
@@ -123,63 +283,43 @@ export async function recordHttpRequest(
       errorClass: input.errorClass || null,
     });
     if (remote) await remote;
-    else
-      await db.batch([
-        db
-          .prepare(
-            "INSERT OR IGNORE INTO ops_http_requests(id,request_id,trace_id,span_id,parent_span_id,method,route,status_code,duration_ms,actor_kind,storefront_country,error_class,sampled,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
-          )
-          .bind(
-            id("httpreq"),
-            trace.requestId,
-            trace.traceId,
-            trace.spanId,
-            trace.parentSpanId,
-            request.method,
-            route,
-            response.status,
-            duration,
-            input.actorKind || "anonymous",
-            input.storefrontCountry || null,
-            input.errorClass || null,
-            trace.startedAt,
-          ),
-        db
-          .prepare(
-            "INSERT INTO ops_trace_spans(id,trace_id,span_id,parent_span_id,span_name,span_kind,status,started_at,ended_at,duration_ms,attributes_json) VALUES(?,?,?,?,?,'server',?,?,?,?,?)",
-          )
-          .bind(
-            id("span"),
-            trace.traceId,
-            trace.spanId,
-            trace.parentSpanId,
-            `${request.method} ${route}`,
-            response.status >= 500 ? "error" : "ok",
-            trace.startedAt,
-            endedAt,
-            duration,
-            JSON.stringify({
-              statusCode: response.status,
-              requestId: trace.requestId,
-              actorKind: input.actorKind || "anonymous",
-              storefrontCountry: input.storefrontCountry || null,
-            }),
-          ),
-        db
-          .prepare(
-            "INSERT INTO ops_metric_points(id,metric_name,metric_type,value,unit,labels_json,observed_at) VALUES(?, 'http.server.duration','histogram',?,'ms',?,?)",
-          )
-          .bind(
-            id("metric"),
-            duration,
-            JSON.stringify({
-              method: request.method,
-              route,
-              statusClass: `${Math.floor(response.status / 100)}xx`,
-            }),
-            endedAt,
-          ),
-      ]);
+    else {
+      const event: HttpAuditEvent = {
+        schema: "cove.ops.http.v1",
+        eventId: crypto.randomUUID(),
+        requestId: trace.requestId,
+        traceId: trace.traceId,
+        spanId: trace.spanId,
+        parentSpanId: trace.parentSpanId,
+        startedAt: trace.startedAt,
+        endedAt,
+        duration,
+        method: request.method,
+        route,
+        status: response.status,
+        actorKind: input.actorKind || "anonymous",
+        storefrontCountry: input.storefrontCountry || null,
+        errorClass: input.errorClass || null,
+      };
+      let buffered = false;
+      if (
+        input.buffer &&
+        !request.headers.has("cookie") &&
+        !request.headers.has("authorization") &&
+        !request.headers.has("oai-authenticated-user-id") &&
+        !request.headers.has("x-fore-authenticated-user-id") &&
+        bufferedHttpAudit.safeParse(event).success
+      ) {
+        try {
+          await input.buffer.send(event, { contentType: "json" });
+          buffered = true;
+        } catch {
+          // Same event ID for ambiguous acknowledgement and direct fallback.
+          console.warn(JSON.stringify({ event: "ops_http_audit_enqueue_failed" }));
+        }
+      }
+      if (!buffered) await persistHttpAuditEvents(db, [event]);
+    }
   } catch (error) {
     // The audit DB may be the component that just failed. Do not recursively
     // write an audit-of-the-audit to D1, but never hide failed persistence.

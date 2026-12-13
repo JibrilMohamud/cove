@@ -23,3 +23,11 @@ Generation dec13-pr1023 was copied and individually verified against the closed 
 | AU final page | 823.7 | 1.40 |
 
 These are single SQL measurements, not HTTP performance acceptance. The diagnostic reader admits only a verified explicit generation, US/AU popular ordering and bounded page sizes. The probe returns numeric timings and an ordered-ID digest rather than the catalog itself. This does not enable serving or bypass current rights/suppression. FTS, exact filter/facet parity and a current-generation publication protocol remain required.
+
+## Controlled placement experiment
+
+Six alternating paired Browser Rendering requests used identical source, bindings, generation and page criteria with default and targeted aws:us-east-1 placement. Every paired count, page size and ordered-ID digest matched. Median read-operation interval: 118 ms default / 85 ms targeted; median client TTFB: 256.4 ms default / 279.15 ms targeted. Small sample with repeated measurements and different observed ingress colos; no statistical production-performance or Smart Placement training claim. Both temporary bearer-gated numeric-only Workers were removed and absence confirmed. No customer route or production placement was modified.
+
+## Durable routine HTTP observation buffer
+
+Optional owner-enrolled Queue producer and consumer; only successful anonymous public metadata GET/HEAD requests on a fixed allowlist, with no identity headers/cookies. Existing QA dispatch and all protected/error/identity/financial/rights paths remain direct. All three existing operational rows are persisted in one native owner atomic batch, up to 30 messages / 90 statements. Stable per-event IDs cover redelivery and ambiguous send acknowledgement with direct fallback. Acks occur only after commit, invalid messages retry for DLQ, database failure retries the batch. The consumer is the existing canonical writer, not a second primary binding. No queue resources are attached and the feature remains disabled until reviewed production configuration, exact binding audit, bounded consumer concurrency (1), max batch 30, timeout 5s, retries with delay and DLQ are verified. The release must keep direct audit fallback and SLO readers unchanged; this is buffering rather than physical operational storage migration. Do not enable before actual hosted delivery and rollback tests.

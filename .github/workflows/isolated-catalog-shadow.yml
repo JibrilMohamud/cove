@@ -5,6 +5,8 @@ on:
       - "infra/publication-source/**"
       - "scripts/release/catalog-metadata-shadow*"
       - "scripts/release/catalog-shadow-*"
+      - "scripts/check-ops-http-buffer.mjs"
+      - "src/features/fore/operations.server.ts"
       - ".github/workflows/isolated-catalog-shadow.yml"
 permissions:
   contents: read
@@ -20,3 +22,5 @@ jobs:
         with:
           node-version: "22"
       - run: node --test scripts/release/catalog-metadata-shadow.test.mjs
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/check-ops-http-buffer.mjs

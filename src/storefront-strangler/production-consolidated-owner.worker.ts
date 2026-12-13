@@ -69,6 +69,10 @@ import legacyLegal, {
 } from "./legal-authority.worker";
 import backend, { type BackendEnv } from "../persistence-backend.worker";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
+import {
+  consumeBufferedHttpAudits,
+  type HttpAuditMessageBatch,
+} from "../features/fore/operations.server";
 import { bindPublicationOwner } from "./publication-owner-routing.server";
 import { attestDisabledOwnerFromBackend } from "./production-disabled-owner-attestation";
 import { publishCheckedBiosyncOwned } from "./owner-biosync-checked-publication.stage";
@@ -1082,6 +1086,15 @@ export default {
       return env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT).fetch(request);
     }
     return legacyLegal.fetch(request, env);
+  },
+  async queue(batch: HttpAuditMessageBatch, env: Env) {
+    if (
+      !productionOwnerConfigured(env) ||
+      env.COVE_OPS_HTTP_BUFFER_ENABLED !== "1" ||
+      !env.PRIMARY_DB
+    )
+      throw Error("ops_http_audit_owner_not_enrolled");
+    await consumeBufferedHttpAudits(nativeFencedBusinessDb(env.PRIMARY_DB), batch);
   },
   async scheduled(controller: { cron: string; scheduledTime: number }, env: Env) {
     if ([LITERARY_BUDGET_CRON, LITERARY_BUDGET_PROBE_CRON].includes(controller.cron)) {
