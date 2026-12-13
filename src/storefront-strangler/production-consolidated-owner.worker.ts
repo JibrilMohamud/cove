@@ -211,12 +211,16 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
         ].includes(key) && !key.startsWith("COVE_LITERARY_"),
     ),
   );
-  const primary = nativeFencedBusinessDb(env.PRIMARY_DB);
+  const scoped = (db: Parameters<typeof nativeFencedBusinessDb>[0]) => {
+    const fenced = nativeFencedBusinessDb(db);
+    return batchReads ? recoveryReadBatch(fenced) : fenced;
+  };
+  const primary = scoped(env.PRIMARY_DB);
   const fenced =
     env.COVE_LEGACY_AUDIO_ENABLED === "1"
-      ? partitionLegacyAudioDb(primary, nativeFencedBusinessDb(legacyAudioOwnerDb(env)))
+      ? partitionLegacyAudioDb(primary, scoped(legacyAudioOwnerDb(env)))
       : primary;
-  const db = bindPublicationOwner(batchReads ? recoveryReadBatch(fenced) : fenced, {
+  const db = bindPublicationOwner(fenced, {
     owner,
     secret: env.COVE_RIGHTS_OWNER_SECRET!,
     territory: "US",
