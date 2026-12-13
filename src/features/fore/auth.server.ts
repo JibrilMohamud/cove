@@ -441,6 +441,38 @@ export async function createAuth(request: Request, env: CoveEnv) {
         available: configured,
         google: configured && env.FORE_GOOGLE_ENABLED === "true",
       });
+    if (path === "/auth/provider-readiness" && request.method === "GET") {
+      // Only the ephemeral, detached, ingress-authenticated TEST application
+      // may expose this probe. No credentials, identity, or mutation involved.
+      if (
+        url.origin !== "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev" ||
+        env.COVE_SSR_STAGING !== "1" ||
+        (env as CoveEnv & { COVE_SSR_STAGING_COMMERCE_QA?: string }).COVE_SSR_STAGING_COMMERCE_QA !== "1" ||
+        env.STRIPE_LIVEMODE !== "false" ||
+        env.COVE_LEGAL_WRITER_PRIMARY_ID !== "f9354381-bd9f-496b-bd05-d6f62a32ec0c"
+      )
+        throw new ApiError(404, "Not found.");
+      if (!configured)
+        throw new ApiError(503, AUTH_UNAVAILABLE);
+      try {
+        // Always a fresh GET from this Worker, not a cached configuration
+        // read, and never a replay of a password or session mutation.
+        const response = await transport(env.SUPABASE_URL!.replace(/\/$/, "") + "/auth/v1/settings", {
+          headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
+          signal: AbortSignal.timeout(8000),
+          redirect: "error",
+        });
+        if (!response.ok) throw new Error("Provider unavailable");
+        const data = await response.json();
+        if (!data || typeof data.mailer_autoconfirm !== "boolean")
+          throw new Error("Provider settings unavailable");
+        return new Response(JSON.stringify({ available: true }), {
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      } catch {
+        throw new ApiError(503, AUTH_UNAVAILABLE);
+      }
+    }
     if (!client)
       throw new ApiError(503, "Account sign-in is being set up. Please try again later.");
     const origin = env.FORE_PUBLIC_URL ? new URL(env.FORE_PUBLIC_URL).origin : url.origin;

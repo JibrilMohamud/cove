@@ -4,6 +4,9 @@ import { commerceQaIngress } from "../../src/cloudflare/commerce-qa-ingress.mjs"
 import {
   prepareCommerceBrowser,
   waitForCommerceDeployment,
+  commerceIngressHeadersForRequest,
+  commerceLoginFailure,
+  assertCommerceAuthProviderReady,
 } from "./commerce-browser-readiness.mjs";
 
 const origin = "https://cove-commerce-customer-qa-stage.cove-qa-reads.workers.dev";
@@ -241,4 +244,37 @@ test("stale or split deployments expire at a hard bound; permission failure is n
     /control-plane read failed/,
   );
   assert.equal(denied.calls, 1);
+});
+
+test("QA headers are per-hop and cannot follow a redirect to Stripe or another host", () => {
+  const ingress = { authorization: "Bearer QA_ONLY", "x-vercel-protection-bypass": "QA_BYPASS" };
+  const headers = { Authorization: "Bearer QA_ONLY", Accept: "text/html" };
+  const same = commerceIngressHeadersForRequest(origin + "/", headers, origin, ingress);
+  assert.deepEqual(same, [
+    { name: "Accept", value: "text/html" },
+    { name: "authorization", value: "Bearer QA_ONLY" },
+    { name: "x-vercel-protection-bypass", value: "QA_BYPASS" },
+  ]);
+  for (const external of ["https://js.stripe.com/", origin + ".evil.example/"]) {
+    const out = commerceIngressHeadersForRequest(external, Object.fromEntries(same.map(({name,value}) => [name,value])), origin, ingress);
+    assert.deepEqual(out, [{ name: "Accept", value: "text/html" }]);
+  }
+  assert.match(commerceLoginFailure(503), /provider is unavailable/);
+  assert.doesNotMatch(commerceLoginFailure(503), /credentials/);
+});
+
+test("provider readiness must use exact run-bound endpoint and fails before login on provider outage", async () => {
+  let reads = 0;
+  const call = (status) => assertCommerceAuthProviderReady({
+    page: { context: () => ({ request: { get: async (url, options) => {
+      reads++;
+      assert.equal(url, origin + "/api/fore/auth/provider-readiness");
+      assert.equal(options.maxRedirects, 0);
+      return { ...response(status, {}, true), url: () => url };
+    } } }) },
+    origin, instance, headers: { authorization: "Bearer QA_ONLY" },
+  });
+  await call(200);
+  await assert.rejects(() => call(503), /provider is unavailable/);
+  assert.equal(reads, 2);
 });

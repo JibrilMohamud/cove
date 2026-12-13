@@ -10,6 +10,10 @@ on:
       - "scripts/staging/restore-canonical-phase-workers.test.mjs"
       - "scripts/staging/wait-canonical-phase-stage-version.mjs"
       - "src/lib/cloudflare-native-bindings.server.ts"
+      - "src/lib/canonical-phase-first-paint.server.ts"
+      - "src/server.ts"
+      - "src/storefront-strangler/render.ts"
+      - "scripts/check-storefront-strangler.mjs"
       - "scripts/check-cloudflare-native-bindings.mjs"
       - "scripts/performance/cloudflare-concurrency.mjs"
       - "scripts/performance/canonical-stage-thresholds.mjs"
@@ -56,6 +60,7 @@ jobs:
       - name: Confirm staging Wrangler dry-run and scoped parked-version restoration source
         run: |
           npm ci --no-audit --no-fund
+          node scripts/check-storefront-strangler.mjs
           # Run a real private Miniflare fetch binding, not only a source regex:
           # Cloudflare placement ignores RPC methods.
           # Miniflare is an optional Wrangler dependency, not a root package.

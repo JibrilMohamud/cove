@@ -78,6 +78,32 @@ try {
       if (request.signal.aborted) onAbort();
     });
 
+  let localDuplicateCalls = 0;
+  const localOnly = await hedgedStorefrontBootstrap(
+    source,
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return verified();
+    },
+    async () => {
+      localDuplicateCalls++;
+      return verified();
+    },
+    { verifiedLocalCountry: "CA", allowAlternate: false, hedgeAfterMs: 1, timeoutMs: 500 },
+  );
+  assert.ok(localOnly);
+  assert.equal(localDuplicateCalls, 0, "Local authority must not duplicate an in-flight primary read");
+  assert.equal(
+    await hedgedStorefrontBootstrap(
+      new Request("https://cove.test/api/fore/storefront/bootstrap"),
+      async () => verified(),
+      async () => assert.fail("No alternate for local authority"),
+      { verifiedLocalCountry: "US", allowAlternate: false, timeoutMs: 500 },
+    ),
+    null,
+    "A nonempty local shelf from a different country must fail closed",
+  );
+
   const receivedTimings = [];
   const verifiedWithTiming = () =>
     Response.json(payload, {

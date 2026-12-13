@@ -175,6 +175,7 @@ export const loadStorefrontBootstrap = createServerFn({ method: "GET" })
       // when the trusted platform-country assertion is available. The hedge
       // implementation still denies mismatched/unauthorized responses.
       hedgeAfterMs: 325,
+      allowAlternate: !localRightsAuthority && env.COVE_NATIVE_FRONTEND !== "1",
       verifiedLocalCountry:
         env.COVE_NATIVE_FRONTEND === "1"
           ? env.COVE_NATIVE_CLIENT?.country

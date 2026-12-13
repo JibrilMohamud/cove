@@ -27,14 +27,30 @@ export function stranglerBookPath(book: CatalogBook) {
 }
 export function stranglerCover(book: CatalogBook) {
   const ref = String(book.sourceExternalId ?? book.id);
+  const canonical = !book.uploaded && book.editionId === "ed_gutenberg_" + ref;
+  const legacy = !book.editionId && !book.uploaded && !book.sourceName && localCovers.has(ref);
+  const supplied = [
+    book.formats?.["image/jpeg"],
+    book.formats?.["image/png"],
+    book.formats?.["image/webp"],
+  ];
+  const extracted = canonical
+    ? supplied.find((url) => url === "https://covers.covereads.com/epub/" + ref + ".webp")
+    : undefined;
+  const bundled = canonical
+    ? (staticCoverPaths as Record<string, string>)[ref] ||
+      (localCovers.has(ref) ? `/covers/${ref}.jpg` : "")
+    : "";
+  const ownerPath = book.publicProductId
+    ? "/api/fore/books/" + encodeURIComponent(book.publicProductId) + "/cover"
+    : "";
+  const ownerCover = canonical && ownerPath
+    ? supplied.find((url) => url === ownerPath)
+    : undefined;
   const original =
-    (staticCoverPaths as Record<string, string>)[ref] ||
-    (localCovers.has(ref) ? `/covers/${ref}.jpg` : "") ||
-    book.formats?.["image/jpeg"] ||
-    book.formats?.["image/png"] ||
-    book.formats?.["image/webp"] ||
-    "";
-  const raw = /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
+    [extracted, bundled, ownerCover, legacy ? `/covers/${ref}.jpg` : "", ...supplied]
+      .find((url) => !!url && (/^\/(?!\/)/.test(url) || /^https:\/\//i.test(url))) || "";
+  const raw = (canonical || legacy) && /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
     ? original.replace(/\/([0-9]+)\.(jpg|png)$/, "/thumbs/$1.webp")
     : original;
   // Metadata never becomes executable markup, even on an isolated experiment.
@@ -76,7 +92,7 @@ function card(book: CatalogBook, index: number, origin: string) {
   const genre = (book.bookshelves?.[0] || book.subjects?.[0] || "Literature")
     .replace(/^.*?: /, "")
     .split(" -- ")[0];
-  return `<article class="book-card" data-product="${escape(book.productId)}"><a class="cover" href="${href}">${cover ? `<img src="${escape(cover)}" data-cover-alternatives="${escape(JSON.stringify(alternatives))}" data-cover-title="${escape(book.title)}" alt="${escape("Cover of " + book.title)}" width="240" height="360" loading="${index < 4 ? "eager" : "lazy"}" fetchpriority="${index < 2 ? "high" : index < 4 ? "auto" : "low"}">` : `<span class="cover-fallback">${escape(book.title)}</span>`}</a><p class="genre">${escape(genre)}</p><h3><a class="book-title" href="${href}">${escape(book.title)}</a></h3><p>${authors}</p><p>${escape(price)} <small>EPUB</small></p><a href="${href}">Explore book<span class="sr-only">: ${escape(book.title)}</span></a><button class="thin-save" type="button" aria-label="Add ${escape(book.title)} to library" data-thin-save-id="${escape(book.id)}" data-thin-edition-href="${href}">Add to library</button></article>`;
+  return `<article class="book-card" data-product="${escape(book.productId)}"><a class="cover" href="${href}">${cover ? `<img src="${escape(cover)}" data-cover-alternatives="${escape(JSON.stringify(alternatives))}" data-cover-title="${escape(book.title)}" alt="${escape("Cover of " + book.title)}" width="240" height="360" loading="${index < 2 ? "eager" : "lazy"}" decoding="async" fetchpriority="${index < 2 ? "high" : "low"}">` : `<span class="cover-fallback">${escape(book.title)}</span>`}</a><p class="genre">${escape(genre)}</p><h3><a class="book-title" href="${href}">${escape(book.title)}</a></h3><p>${authors}</p><p>${escape(price)} <small>EPUB</small></p><a href="${href}">Explore book<span class="sr-only">: ${escape(book.title)}</span></a><button class="thin-save" type="button" aria-label="Add ${escape(book.title)} to library" data-thin-save-id="${escape(book.id)}" data-thin-edition-href="${href}">Add to library</button></article>`;
 }
 
 /** No framework runtime, serialized grant, hydration payload, or shared HTML cache. */

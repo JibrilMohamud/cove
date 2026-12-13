@@ -1,7 +1,12 @@
 // Opt-in deployed-browser acceptance. NEVER target production or use live Stripe.
 // The origin, users, media fixtures and keys must be provisioned out of band.
 // The workflow must FAIL, not substitute local module-level identity mocks.
-import { prepareCommerceBrowser } from "./commerce-browser-readiness.mjs";
+import {
+  prepareCommerceBrowser,
+  installCommerceBrowserIngress,
+  assertCommerceAuthProviderReady,
+  commerceLoginFailure,
+} from "./commerce-browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
@@ -118,11 +123,12 @@ function qaIngressHeaders() {
 }
 async function openUser(email, password) {
   const context = await browser.newContext({
-    extraHTTPHeaders: qaIngressHeaders(),
+    serviceWorkers: "block",
     locale: "en-US",
   });
   contexts.push(context);
   const page = await context.newPage();
+  await installCommerceBrowserIngress(page, origin.href, qaIngressHeaders());
   if (isEphemeralQaWorker) {
     const preparation = await prepareCommerceBrowser({
       page,
@@ -132,6 +138,7 @@ async function openUser(email, password) {
     });
     report.browserIngressPreparations.push(preparation);
     console.log("QA_BROWSER_INGRESS_READY", JSON.stringify(preparation));
+    await assertCommerceAuthProviderReady({ page, origin: origin.href, headers: qaIngressHeaders(), instance: q.COVE_QA_INGRESS_INSTANCE });
   } else {
     const navigated = await page.goto(origin.href, { waitUntil: "domcontentloaded" });
     assert.equal(navigated.status(), 200, "QA preview must be browser-accessible");
@@ -152,9 +159,7 @@ async function openUser(email, password) {
   assert.equal(
     login.status,
     200,
-    login.status === 401
-      ? "Deployed Cove rejected the QA password or unconfirmed identity; verify Supabase QA users and four GitHub Actions QA credentials"
-      : "Deployed Cove auth routing failed; check API readiness and request status",
+    commerceLoginFailure(login.status),
   );
   assert.equal(login.data.signedIn, true);
   assert.notEqual(login.data.mfaRequired, true, "MFA QA login requires a genuine second factor");
@@ -367,9 +372,10 @@ try {
     }),
     "Buyer must not have commerce-admin refund privilege",
   );
-  const anonymous = await browser.newContext({ extraHTTPHeaders: qaIngressHeaders() });
+  const anonymous = await browser.newContext({ serviceWorkers: "block" });
   contexts.push(anonymous);
   const guest = await anonymous.newPage();
+  await installCommerceBrowserIngress(guest, origin.href, qaIngressHeaders());
   await guest.goto(origin.href, { waitUntil: "domcontentloaded" });
   expectDenied(
     await request(guest, "POST", "/delivery/epub/grant", {
