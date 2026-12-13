@@ -28,17 +28,17 @@ jobs:
         shell: bash
         run: |
           set +e
-          for path in / /api/fore/storefront/bootstrap '/api/fore/catalog?search=&sort=popular&page=1&currency=USD' '/api/fore/catalog?search=&sort=popular&page=2&currency=USD'; do
+          for path in / "/api/fore/catalog?page=2&deferCount=1" /api/fore/storefront/bootstrap '/api/fore/catalog?search=&sort=popular&page=1&currency=USD' '/api/fore/catalog?search=&sort=popular&page=2&currency=USD'; do
             echo "================= $path ================="
             for i in 1 2; do
               file="$(mktemp)"
               curl --http2 -fsS -o /dev/null -D "$file" \
                 --connect-timeout 6 --max-time 22 \
                 --write-out 'response_status=%{http_code} remote_ip=%{remote_ip} ttfb=%{time_starttransfer}s total=%{time_total}s\\n' \
-                "https://cove-jibrilmohamuds-projects.vercel.app$path"
+                "https://www.covereads.com$path"
               result=$?
               echo "attempt=$i curl_exit=$result"
-              grep -iE '^(server-timing|x-cove-persistence|cache-control|cf-ray|x-vercel-id|content-type):' "$file" | cut -c1-800 || true
+              grep -iE '^(server-timing|x-cove-persistence|cache-control|cf-ray|content-type):' "$file" | cut -c1-800 || true
               rm -f "$file"
             done
           done

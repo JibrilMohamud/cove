@@ -230,11 +230,12 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     .bind(...values, limit + 1, (page - 1) * limit)
     .all<CatalogRow>();
   const hasNext = result.results.length > limit;
-  // Only the SSR preview may return a lower bound. A pending full page
+  const defer = preview || p.get("deferCount") === "1";
+  // Return a lower bound only on explicit preview requests. A pending full page
   // triggers unending client polling. Reuse the exact market and filters,
   // without forcing the page's ordering index for an unordered aggregate.
   let count = (page - 1) * limit + Math.min(result.results.length, limit);
-  if (preview && hasNext) count++;
+  if (defer && hasNext) count++;
   else if (hasNext || (page > 1 && !result.results.length)) {
     const countFrom =
       index && territory !== "AU" && !q ? from.replace(" INDEXED BY " + index, "") : from;
@@ -264,11 +265,12 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     readingAvailability: { state: "unavailable" },
   }));
   p.delete("_vercel_share");
+  p.delete("deferCount");
   p.set("page", String(page + 1));
   return reply({
     results,
     count,
-    countPending: preview && hasNext,
+    countPending: defer && hasNext,
     next:
       hasNext && page * limit < recoveryCatalogRowLimit
         ? "/api/fore/catalog?" + p.toString()

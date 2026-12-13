@@ -54,6 +54,11 @@ const get = (page, preview = false, country = "US") =>
     preview,
   );
 assert.equal((await (await get(1, true)).json()).countPending, true);
+const deferred = await (await get("2&deferCount=1")).json();
+assert.equal(deferred.countPending, true);
+assert.equal(deferred.results.length, 24);
+assert.equal(deferred.results[0].id, "p25");
+assert.ok(!deferred.next.includes("deferCount"));
 assert.equal(totals, 0);
 for (const page of [1, 2, 501, 1000, 1001, 1002]) {
   const body = await (await get(page)).json();
