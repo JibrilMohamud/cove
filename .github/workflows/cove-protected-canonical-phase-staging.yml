@@ -5,6 +5,8 @@ on:
     paths:
       - ".github/workflows/cove-protected-canonical-phase-staging.yml"
       - "scripts/staging/phase-stage-control-plane.mjs"
+      - "docs/architecture/release-deployment.json"
+      - "scripts/release/release-deployment.mjs"
       - "scripts/staging/phase-stage-control-plane.test.mjs"
       - "scripts/staging/restore-canonical-phase-workers.mjs"
       - "scripts/staging/restore-canonical-phase-workers.test.mjs"
