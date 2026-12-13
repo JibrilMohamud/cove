@@ -295,7 +295,7 @@ export async function quarantineCatalogResponse(request: Request, db: CatalogDB,
     joins + " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " + where.join(" AND ");
   const order =
     input.sort === "relevance" && q
-      ? "rank"
+      ? "rank,d.product_id"
       : input.sort === "price_asc" || input.sort === "price_desc"
         ? "d.title COLLATE NOCASE,d.product_id"
         : d1Sort(input, false) + ",d.product_id";
