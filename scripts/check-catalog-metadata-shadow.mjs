@@ -1,6 +1,12 @@
 import { readCatalogShadowSource } from "../src/storefront-strangler/catalog-shadow-source.mjs";
 import syncWorker, { shadowBindingAdapter } from "./release/catalog-shadow-sync.worker.mjs";
-import { refreshCatalogShadow, readFreshShadowPopular, SOURCE_ID, REVISION_SQL, MAX_AGE_MS } from "./release/catalog-shadow-refresh.mjs";
+import {
+  refreshCatalogShadow,
+  readFreshShadowPopular,
+  SOURCE_ID,
+  REVISION_SQL,
+  MAX_AGE_MS,
+} from "./release/catalog-shadow-refresh.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -166,7 +172,8 @@ test("revision fence publishes only a fully verified generation, then heartbeats
   let now = Date.now();
   const clock = () => now;
   const read = () => readFreshShadowPopular(f.db, "US", 1, 60, clock);
-  const tick = (request = f.request) => refreshCatalogShadow(request, { account: "fixture", pages: 1, clock });
+  const tick = (request = f.request) =>
+    refreshCatalogShadow(request, { account: "fixture", pages: 1, clock });
   await assert.rejects(read(), /catalog_shadow_stale/);
   assert.equal((await tick()).state, "building");
   assert.equal((await tick()).state, "copied");
@@ -183,7 +190,9 @@ test("revision fence publishes only a fully verified generation, then heartbeats
   await assert.rejects(read(), /catalog_shadow_stale/);
   assert.equal((await tick()).state, "fresh");
 
-  f.source.exec("UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'");
+  f.source.exec(
+    "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_1'",
+  );
   assert.equal((await tick()).state, "building");
   await assert.rejects(read(), /catalog_shadow_stale/);
   // A source change inside a copy/verification tick cannot advance the head.
@@ -213,7 +222,9 @@ test("revision fence publishes only a fully verified generation, then heartbeats
   await assert.rejects(tick(unreachable), /source_unavailable/);
   await assert.rejects(read(), /catalog_shadow_stale/);
   assert.equal((await tick()).state, "fresh");
-  f.target.prepare("UPDATE cove_catalog_shadow_control SET lease_until=? WHERE singleton=1").run(now + 30_000);
+  f.target
+    .prepare("UPDATE cove_catalog_shadow_control SET lease_until=? WHERE singleton=1")
+    .run(now + 30_000);
   assert.equal((await tick()).state, "busy");
 });
 
@@ -236,7 +247,9 @@ test("every current shadow dependency advances its transactional source revision
     assert.equal(revision(), before + 1);
   }
   const before = revision();
-  f.source.exec("BEGIN; UPDATE products SET public_id='rollback' WHERE id='prd_gutenberg_1'; ROLLBACK;");
+  f.source.exec(
+    "BEGIN; UPDATE products SET public_id='rollback' WHERE id='prd_gutenberg_1'; ROLLBACK;",
+  );
   assert.equal(revision(), before);
   f.source.exec("UPDATE products SET public_id=public_id WHERE id='prd_gutenberg_1'");
   assert.equal(revision(), before);
@@ -252,55 +265,121 @@ test("private sync transport admits only a bounded closed primary read and strip
       return {
         prepare(sql) {
           assert.ok(sql === REVISION_SQL || sql.startsWith("SELECT p.rowid source_rowid"));
-          return { bind(...params) {
-            return { async all() {
-              return { success: true, results: f.source.prepare(sql).all(...params), meta: { served_by_primary: true, rows_written: 0, changes: 0 } };
-            } };
-          } };
+          return {
+            bind(...params) {
+              return {
+                async all() {
+                  return {
+                    success: true,
+                    results: f.source.prepare(sql).all(...params),
+                    meta: { served_by_primary: true, rows_written: 0, changes: 0 },
+                  };
+                },
+              };
+            },
+          };
         },
       };
     },
   };
-  const makeRequest = (body) => new Request("https://legal-authority.internal/__cove/catalog-shadow/source", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
-  const page = await readCatalogShadowSource(makeRequest({ kind: "page", cursor: 0, limit: 500 }), sourceDb);
+  const makeRequest = (body) =>
+    new Request("https://legal-authority.internal/__cove/catalog-shadow/source", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const page = await readCatalogShadowSource(
+    makeRequest({ kind: "page", cursor: 0, limit: 500 }),
+    sourceDb,
+  );
   assert.equal(page.status, 200);
   const payload = await page.json();
   assert.equal(payload.results.length, 4);
   assert.equal(payload.results[1].cover_url, null);
   assert.equal(JSON.stringify(payload).includes("private.invalid"), false);
-  assert.equal((await readCatalogShadowSource(makeRequest({ kind: "page", cursor: 0, limit: 501 }), sourceDb)).status, 400);
-  assert.equal((await readCatalogShadowSource(makeRequest({ kind: "revision", sql: "SELECT * FROM users" }), sourceDb)).status, 400);
-  assert.equal((await readCatalogShadowSource(makeRequest({ kind: "revision" }), { withSession: () => ({
-    prepare: () => ({ bind: () => ({ all: async () => ({ success: true, results: [], meta: { served_by_primary: false } }) }) }),
-  }) })).status, 503);
+  assert.equal(
+    (await readCatalogShadowSource(makeRequest({ kind: "page", cursor: 0, limit: 501 }), sourceDb))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await readCatalogShadowSource(
+        makeRequest({ kind: "revision", sql: "SELECT * FROM users" }),
+        sourceDb,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await readCatalogShadowSource(makeRequest({ kind: "revision" }), {
+        withSession: () => ({
+          prepare: () => ({
+            bind: () => ({
+              all: async () => ({ success: true, results: [], meta: { served_by_primary: false } }),
+            }),
+          }),
+        }),
+      })
+    ).status,
+    503,
+  );
 
   const prepare = (sql) => ({
     bind(...params) {
-      return { sql, params, async all() {
-        const s = f.target.prepare(sql);
-        if (/^SELECT/i.test(sql)) return { success: true, results: s.all(...params), meta: {} };
-        const x = s.run(...params);
-        return { success: true, results: [], meta: { changes: Number(x.changes) } };
-      } };
+      return {
+        sql,
+        params,
+        async all() {
+          const s = f.target.prepare(sql);
+          if (/^SELECT/i.test(sql)) return { success: true, results: s.all(...params), meta: {} };
+          const x = s.run(...params);
+          return { success: true, results: [], meta: { changes: Number(x.changes) } };
+        },
+      };
     },
   });
-  const db = { prepare, async batch(stmts) {
-    f.target.exec("BEGIN");
-    try {
-      const result = await Promise.all(stmts.map((s) => s.all()));
-      f.target.exec("COMMIT");
-      return result;
-    } catch (e) { f.target.exec("ROLLBACK"); throw e; }
-  } };
-  const env = { PUBLIC_SOURCE_DB: db, CANONICAL_CATALOG_SOURCE: {
-    fetch: (request) => readCatalogShadowSource(request, sourceDb),
-  }, CATALOG_SHADOW_SOURCE_TOKEN: "a".repeat(64), COVE_CATALOG_SHADOW_SYNC_ENABLED: "1" };
+  const db = {
+    prepare,
+    async batch(stmts) {
+      f.target.exec("BEGIN");
+      try {
+        const result = await Promise.all(stmts.map((s) => s.all()));
+        f.target.exec("COMMIT");
+        return result;
+      } catch (e) {
+        f.target.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
+  const env = {
+    PUBLIC_SOURCE_DB: db,
+    CANONICAL_CATALOG_SOURCE: {
+      fetch: (request) => readCatalogShadowSource(request, sourceDb),
+    },
+    CATALOG_SHADOW_SOURCE_TOKEN: "a".repeat(64),
+    COVE_CATALOG_SHADOW_SYNC_ENABLED: "1",
+  };
   const adapter = shadowBindingAdapter(env);
-  await assert.rejects(adapter({ method: "POST", path: "/accounts/private-binding/d1/database/" + SOURCE_ID + "/query", body: { sql: "SELECT * FROM users" } }), /source_query_denied/);
+  await assert.rejects(
+    adapter({
+      method: "POST",
+      path: "/accounts/private-binding/d1/database/" + SOURCE_ID + "/query",
+      body: { sql: "SELECT * FROM users" },
+    }),
+    /source_query_denied/,
+  );
   await syncWorker.scheduled({ cron: "* * * * *" }, env);
   await syncWorker.scheduled({ cron: "* * * * *" }, env);
-  assert.equal(f.target.prepare("SELECT checked_at>0 fresh FROM cove_catalog_shadow_control").get().fresh, 1);
-  assert.equal((await syncWorker.fetch(new Request("https://catalog-shadow.internal/popular?market=US"), env)).status, 404);
+  assert.equal(
+    f.target.prepare("SELECT checked_at>0 fresh FROM cove_catalog_shadow_control").get().fresh,
+    1,
+  );
+  assert.equal(
+    (await syncWorker.fetch(new Request("https://catalog-shadow.internal/popular?market=US"), env))
+      .status,
+    404,
+  );
 });
