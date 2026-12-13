@@ -111,7 +111,9 @@ try {
         async batch(statements) {
           if (attempt === 1 && mode === "error") throw Error("primary failed");
           if (attempt === 1 && mode !== "fast") {
-            await new Promise((resolve) => { releaseSlow = resolve; });
+            await new Promise((resolve) => {
+              releaseSlow = resolve;
+            });
           }
           const rows = await native.batch(statements);
           if (attempt === 2 && mode === "invalid") rows.at(-1).meta.served_by_primary = false;
@@ -139,12 +141,18 @@ try {
   assert.equal(measured.hedgeAttempts, undefined);
   attempts = 0;
   mode = "invalid";
-  await assert.rejects(query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)), /primary_unverified/);
+  await assert.rejects(
+    query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)),
+    /primary_unverified/,
+  );
   assert.equal(attempts, 2, "Invalid winning receipt is denied, not replaced by a later success");
   releaseSlow();
   attempts = 0;
   mode = "error";
-  await assert.rejects(query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)), /primary failed/);
+  await assert.rejects(
+    query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)),
+    /primary failed/,
+  );
   assert.equal(attempts, 1, "Immediate failures are not retried");
   const product = first.catalog.results[0];
   await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
