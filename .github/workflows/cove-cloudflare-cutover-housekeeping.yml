@@ -64,8 +64,9 @@ jobs:
           }
           dispatch cloudflare-native-ssr-staging.yml confirm_isolated_stage_only
           dispatch cove-protected-canonical-phase-staging.yml confirm_isolated_readonly_only
-          # The frontend has already been built, tested and promoted. Do not
-          # manufacture redundant zero-traffic uploads during stage repair.
+          # This reviewed revision includes a customer-facing privacy fix.
+          # Upload immutable candidate only; promotion remains separately verified.
+          dispatch cloudflare-full-app-candidate.yml confirm_frontend_upload
   request-current-verification:
     if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
