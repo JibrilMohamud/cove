@@ -2,7 +2,7 @@ import {
   hasProductionQuarantineBusinessDb,
   recoveryAudioScope,
 } from "../../storefront-strangler/production-quarantine-owner";
-import { storedAudioCoverage } from "./audio-coverage.server";
+import { audioChecks, checkedCoverage } from "./audio-coverage.server";
 import { mirrorUrl } from "./gutenberg-source";
 import { z } from "zod/v3";
 import type { CoveEnv } from "./api.server";
@@ -157,22 +157,36 @@ export function insertEdition(env: CoveEnv, e: AudioEdition, seed = false) {
     now(),
   );
 }
+async function hydratePage(env: CoveEnv, editions: AudioEdition[]) {
+  if (!editions.length) return [];
+  const ids = editions.map((e) => e.id);
+  const placeholders = ids.map(() => "?").join(",");
+  const [rows, checks] = await Promise.all([
+    env.DB.prepare(
+      `SELECT edition_id,epub_sha256,track_id,audio_sha256,summary_json FROM audio_timing WHERE edition_id IN (${placeholders})`,
+    )
+      .bind(...ids)
+      .all<any>(),
+    audioChecks(env, ids),
+  ]);
+  return editions.map((e) => {
+    const maps = rows.results
+      .filter((r) => r.edition_id === e.id && r.epub_sha256 === (e.epubSha256 || ""))
+      .filter((r) => e.tracks.some((t) => t.id === r.track_id && t.sha256 === r.audio_sha256))
+      .map((r) => JSON.parse(r.summary_json));
+    maps.sort(
+      (a, b) =>
+        e.tracks.findIndex((t) => t.id === a.trackId) -
+        e.tracks.findIndex((t) => t.id === b.trackId),
+    );
+    if (maps.length)
+      e.alignment = { version: 2, precision: "word", verified: true, cues: [], maps };
+    e.coverage = checkedCoverage(e, checks);
+    return e;
+  });
+}
 async function hydrateEdition(env: CoveEnv, e: AudioEdition) {
-  const rows = await env.DB.prepare(
-    "SELECT * FROM audio_timing WHERE edition_id=? AND epub_sha256=?",
-  )
-    .bind(e.id, e.epubSha256 || "")
-    .all<any>();
-  const maps = rows.results
-    .filter((r) => e.tracks.some((t) => t.id === r.track_id && t.sha256 === r.audio_sha256))
-    .map((r) => JSON.parse(r.summary_json));
-  maps.sort(
-    (a, b) =>
-      e.tracks.findIndex((t) => t.id === a.trackId) - e.tracks.findIndex((t) => t.id === b.trackId),
-  );
-  if (maps.length) e.alignment = { version: 2, precision: "word", verified: true, cues: [], maps };
-  e.coverage = await storedAudioCoverage(env, e);
-  return e;
+  return (await hydratePage(env, [e]))[0];
 }
 async function seedAudio(env: CoveEnv) {
   if (hasProductionQuarantineBusinessDb(env.DB)) return;
@@ -180,7 +194,7 @@ async function seedAudio(env: CoveEnv) {
   if (!missing && audioSeed.length)
     await env.DB.batch((audioSeed as AudioEdition[]).map((e) => insertEdition(env, e, true)));
 }
-export async function getEdition(env: CoveEnv, id: string) {
+async function readEdition(env: CoveEnv, id: string) {
   idSchema.parse(id);
   if (hasProductionQuarantineBusinessDb(env.DB) && !recoveryAudioScope(env.DB)?.includes(id))
     throw new ApiError(404, "This audiobook is unavailable.");
@@ -188,7 +202,10 @@ export async function getEdition(env: CoveEnv, id: string) {
   const row = await env.DB.prepare("SELECT * FROM audio_editions WHERE id=?").bind(id).first<any>();
   if (!row || row.rights !== "Public domain in the USA.")
     throw new ApiError(404, "This audiobook is unavailable.");
-  return hydrateEdition(env, rowEdition(row));
+  return rowEdition(row);
+}
+export async function getEdition(env: CoveEnv, id: string) {
+  return hydrateEdition(env, await readEdition(env, id));
 }
 export function objectKey(e: AudioEdition, t: AudioTrack) {
   return `audio/${e.id}/${t.id}-${t.sha256 || encodeURIComponent(t.url)}`;
@@ -337,9 +354,7 @@ export async function handleAudio(
         .first<any>(),
     ]);
     const legacyResults =
-      storefrontTerritory === "US"
-        ? await Promise.all(rows.results.map((row) => hydrateEdition(env, rowEdition(row))))
-        : [];
+      storefrontTerritory === "US" ? await hydratePage(env, rows.results.map(rowEdition)) : [];
     const commercial = recovery
       ? { results: [], count: 0 }
       : await listCommercialAudiobooks(db, userId, storefrontTerritory, {
@@ -356,7 +371,9 @@ export async function handleAudio(
   }
   const match = path.match(/^\/audio\/([^/]+)(?:\/(tracks|playback|prepare)(?:\/([^/]+))?)?$/);
   if (!match) return null;
-  const e = await getEdition(env, match[1]);
+  // Track delivery and position writes need the authorized track manifest,
+  // not the separate timing map and coverage used by the detail page.
+  const e = match[2] ? await readEdition(env, match[1]) : await getEdition(env, match[1]);
   if (method === "GET" && !match[2]) return json(e);
   if (match[2] === "tracks" && ["GET", "HEAD"].includes(method)) {
     const t = e.tracks.find((t) => t.id === match[3]);

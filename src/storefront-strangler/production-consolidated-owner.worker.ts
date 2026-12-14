@@ -1,3 +1,4 @@
+import { authorProfile } from "../features/fore/retail-intelligence.server";
 import { readerProjection, drainReaderProjection } from "./reader-projection.mjs";
 import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
@@ -935,6 +936,27 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       // Anonymous SEO requires only current bibliographic metadata, not the
       // full commerce/account/alternate-edition graph. The fresh owner check
       // immediately before projection remains the authority.
+      // Anonymous author SEO needs the public biography, links and affiliation.
+      // Do not hydrate a second copy of up to 200 full books or private state.
+      const authorMatch = request.method === "GET" &&
+        new URL(request.url).search === "?view=presentation" &&
+        path.match(/^\/api\/fore\/authors\/([A-Za-z0-9_-]{1,160})$/);
+      if (authorMatch) {
+        const territory = recoveryTerritory(request);
+        if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
+        try {
+          const business = nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true);
+          await enforceFirstPaintRateLimit(business, "author-presentation:" +
+            (request.headers.get("x-cove-client-ip") || "anonymous").slice(0, 128), 180);
+          const { author } = await authorProfile(business.DB, authorMatch[1], null, territory, true);
+          const { id, slug, name, biography, photoUrl, links, publisher } = author;
+          return recoveryJson({ author: { id, slug, name, biography, photoUrl, links, publisher } });
+        } catch (error) {
+          const status = error instanceof Error && "status" in error ? error.status : 503;
+          return recoveryJson({ error: "Author presentation unavailable." },
+            status === 404 || status === 429 ? status : 503);
+        }
+      }
       const presentationMatch = request.method === "GET" &&
         path.match(/^\/api\/fore\/books\/([A-Za-z0-9_-]{1,160})\/presentation$/);
       if (presentationMatch) {
@@ -1006,10 +1028,13 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           commerce?: { offer?: CatalogBook["offer"]; available?: boolean; canReadFull?: boolean };
           editions?: { productId: string }[];
         };
-        if (!(await recoveryOwnerRows(env, territory, [id])).length)
+        const current = (await recoveryOwnerRows(env, territory, [id]))[0];
+        const returned = data.book ?? data;
+        if (!current || current.editionId !== allowed.editionId ||
+          returned.productId !== current.productId || returned.editionId !== current.editionId)
           return recoveryJson({ error: "Edition unavailable." }, 451);
         if (data.book) {
-          data.book = recoveryAvailableBook(data.book, allowed);
+          data.book = recoveryAvailableBook(data.book, current);
           if (data.commerce) {
             data.commerce.offer = data.book.offer;
             data.commerce.available = true;
@@ -1017,9 +1042,9 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           }
           if (Array.isArray(data.editions))
             data.editions = data.editions.filter((e) => e.productId === id);
-          return project(data);
+          return project({ ...data, recommendationsEnabled: false });
         }
-        return project(recoveryAvailableBook(data, allowed));
+        return project(recoveryAvailableBook(data, current));
       }
       // A text-profile request must pass the same fresh source/evidence and
       // durable withdrawal checks as opening its book. Recording delivery has
@@ -1067,9 +1092,11 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
     } else if (!maintenanceBusinessRoute(request)) return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
     // no remotely supplied SQL, no second primary binding.
+    const discoveryReads = request.method === "GET" &&
+      /^\/api\/fore\/(?:authors|works|series|publishers|imprints)\/[A-Za-z0-9_-]{1,160}$/.test(new URL(request.url).pathname);
     const response = await businessFetch(
       request,
-      nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+      nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), discoveryReads),
       this.ctx,
     );
     if (

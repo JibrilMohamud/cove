@@ -51,12 +51,13 @@ export async function verifyAudioStorage(env: CoveEnv, limit = 24) {
   }
   return { checked: rows.results.length };
 }
-export async function storedAudioCoverage(env: CoveEnv, edition: AudioEdition) {
-  const rows = await env.DB.prepare(
-    "SELECT track_id,audio_sha256,epub_sha256,timing_sha256,audio_present,timing_present FROM audio_media_checks WHERE edition_id=? AND checked_at>=?",
+export async function audioChecks(env: CoveEnv, ids: string[]) {
+  return env.DB.prepare(
+    `SELECT edition_id,track_id,audio_sha256,epub_sha256,timing_sha256,audio_present,timing_present FROM audio_media_checks WHERE edition_id IN (${ids.map(() => "?").join(",")}) AND checked_at>=?`,
   )
-    .bind(edition.id, new Date(Date.now() - 86400_000).toISOString())
+    .bind(...ids, new Date(Date.now() - 86400_000).toISOString())
     .all<{
+      edition_id: string;
       track_id: string;
       audio_sha256: string;
       epub_sha256: string;
@@ -64,8 +65,15 @@ export async function storedAudioCoverage(env: CoveEnv, edition: AudioEdition) {
       audio_present: number;
       timing_present: number;
     }>();
-  const current = rows.results.filter((r) =>
-    edition.tracks.some((t) => t.id === r.track_id && t.sha256 === r.audio_sha256),
+}
+export function checkedCoverage(
+  edition: AudioEdition,
+  rows: Awaited<ReturnType<typeof audioChecks>>,
+) {
+  const current = rows.results.filter(
+    (r) =>
+      r.edition_id === edition.id &&
+      edition.tracks.some((t) => t.id === r.track_id && t.sha256 === r.audio_sha256),
   );
   const stored = current.filter((r) => r.audio_present === 1).map((r) => r.track_id);
   const maps =
@@ -82,4 +90,8 @@ export async function storedAudioCoverage(env: CoveEnv, edition: AudioEdition) {
     { ...edition, alignment: edition.alignment ? { ...edition.alignment, maps } : null },
     stored,
   );
+}
+
+export async function storedAudioCoverage(env: CoveEnv, edition: AudioEdition) {
+  return checkedCoverage(edition, await audioChecks(env, [edition.id]));
 }

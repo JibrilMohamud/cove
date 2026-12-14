@@ -528,6 +528,7 @@ export async function authorProfile(
   ref: string,
   userId: string | null,
   territory = "US",
+  presentationOnly = false,
 ) {
   const contributorId = await resolveEntityId(db, "author", ref),
     author = await db
@@ -544,18 +545,22 @@ export async function authorProfile(
       )
       .bind(contributorId)
       .all<any>(),
-    db
-      .prepare(
-        `SELECT DISTINCT s.id,s.slug,s.name,s.description,s.series_type,s.hero_image_url,COUNT(sm.edition_id) books FROM series s JOIN series_memberships sm ON sm.series_id=s.id JOIN edition_contributors ec ON ec.edition_id=sm.edition_id WHERE ec.contributor_id=? AND ec.role='author' AND s.status='active' GROUP BY s.id ORDER BY MIN(COALESCE(sm.reading_order,sm.position,999999)),s.name LIMIT 50`,
-      )
-      .bind(contributorId)
-      .all<any>(),
-    db
-      .prepare(
-        `SELECT p.id product_id,e.release_date,e.preorder_date,e.release_status FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE ec.contributor_id=? AND ec.role='author' AND p.storefront_status='active' AND p.source_name<>'upload' ORDER BY COALESCE(e.release_date,e.publication_date,p.created_at) DESC LIMIT 200`,
-      )
-      .bind(contributorId)
-      .all<any>(),
+    presentationOnly
+      ? { results: [] }
+      : db
+          .prepare(
+            `SELECT DISTINCT s.id,s.slug,s.name,s.description,s.series_type,s.hero_image_url,COUNT(sm.edition_id) books FROM series s JOIN series_memberships sm ON sm.series_id=s.id JOIN edition_contributors ec ON ec.edition_id=sm.edition_id WHERE ec.contributor_id=? AND ec.role='author' AND s.status='active' GROUP BY s.id ORDER BY MIN(COALESCE(sm.reading_order,sm.position,999999)),s.name LIMIT 50`,
+          )
+          .bind(contributorId)
+          .all<any>(),
+    presentationOnly
+      ? { results: [] }
+      : db
+          .prepare(
+            `SELECT p.id product_id,e.release_date,e.preorder_date,e.release_status FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE ec.contributor_id=? AND ec.role='author' AND p.storefront_status='active' AND p.source_name<>'upload' ORDER BY COALESCE(e.release_date,e.publication_date,p.created_at) DESC LIMIT 200`,
+          )
+          .bind(contributorId)
+          .all<any>(),
     userId
       ? db
           .prepare(
@@ -570,13 +575,15 @@ export async function authorProfile(
       )
       .bind(contributorId)
       .first<any>(),
-    db
-      .prepare("SELECT COUNT(*) n FROM author_follows WHERE contributor_id=?")
-      .bind(contributorId)
-      .first<any>(),
+    presentationOnly
+      ? null
+      : db
+          .prepare("SELECT COUNT(*) n FROM author_follows WHERE contributor_id=?")
+          .bind(contributorId)
+          .first<any>(),
   ]);
   const productIds = productRows.results.map((r: any) => String(r.product_id)),
-    books = await canonicalBooksByProductIds(db, productIds),
+    books = await authorBooks(db, productIds),
     byId = new Map(books.map((b: any) => [String(b.productId), b]));
   const nowMs = Date.now(),
     upcoming: any[] = [],
@@ -2253,4 +2260,12 @@ export async function retailIntelligenceStatus(db: CatalogDB) {
     activeRankingPolicy: activePolicy || null,
     activeReviewIntegrityPolicy: activeReviewPolicy || null,
   };
+}
+
+// Author bibliographies contain up to 200 books. D1 accepts 100 parameters per statement.
+async function authorBooks(db: CatalogDB, ids: string[]) {
+  const pages = [];
+  for (let i = 0; i < ids.length; i += 100)
+    pages.push(canonicalBooksByProductIds(db, ids.slice(i, i + 100)));
+  return (await Promise.all(pages)).flat();
 }

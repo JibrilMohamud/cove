@@ -652,6 +652,16 @@ try {
       assert.equal(approved.offer.type, "public-domain");
       assert.equal(approved.offer.amountMinor, 0);
       assert.equal(approved.sourceName, "gutenberg");
+      const detailPath = "/api/fore/books/" + approved.id + "/detail";
+      const detailResponse = await request(detailPath);
+      assert.equal(detailResponse.status, 200, await detailResponse.clone().text());
+      const detail = await detailResponse.json();
+      assert.equal(detail.book.productId, approved.productId);
+      assert.equal(detail.book.editionId, approved.editionId);
+      assert.equal(detail.commerce.offer.type, "public-domain");
+      assert.equal(detail.commerce.offer.amountMinor, 0);
+      assert.equal(detail.recommendationsEnabled, false);
+      assert.ok(detail.editions.every((e) => e.productId === approved.productId));
       quarantineReaderRows = await proveNativeOwnerReader({
         client,
         db,
@@ -664,6 +674,7 @@ try {
       // Revoke only in this disposable native fixture: recovery must consult
       // current evidence instead of treating its earlier response as a grant.
       await revokeLocalRecoveryRights(db, approved.editionId);
+      assert.equal((await request(detailPath)).status, 451);
       const latest = await (await request("/api/fore/catalog?limit=2")).json();
       const withdrawn = latest.results.find((book) => book.id === approved.id);
       assert.ok(withdrawn && !withdrawn.offer && !withdrawn.downloadable);

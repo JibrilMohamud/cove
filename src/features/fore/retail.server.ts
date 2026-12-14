@@ -117,6 +117,9 @@ export async function productDetail(db: any, externalId: any, userId: any, terri
   const at2 = now();
   const source4 = String(product.source_name),
     publicDomain = source4 === "gutenberg";
+  // The recovery owner only returns this edition and projects its own
+  // public-domain price after the final live check. Never quote other SKUs.
+  const recovery = publicDomain && hasProductionQuarantineBusinessDb(db);
   const [
     [offer, entitled, ratings, rankingRows, taxonomyRows, policy, wishlist],
     [rights2, channelFlags, preorder],
@@ -199,14 +202,17 @@ export async function productDetail(db: any, externalId: any, userId: any, terri
   book.subscriptionEligible = channelFlags.subscriptionEligible;
   book.libraryEligible = channelFlags.libraryEligible;
   const canReadFull = source4 === "upload" || entitled || (publicDomain && !!rights2?.allowed);
+  const visibleRows = recovery
+    ? editionRows.results.filter((r: any) => r.product_id === product.id)
+    : editionRows.results;
   const editionOffers = await Promise.all(
-    editionRows.results.map((r: any) =>
+    visibleRows.map((r: any) =>
       String(r.product_id) === product.id
         ? Promise.resolve(offer)
         : effectiveOffer(db, String(r.product_id), territory3),
     ),
   );
-  const editions = editionRows.results.map((r: any, i: any) => ({
+  const editions = visibleRows.map((r: any, i: any) => ({
     editionId: String(r.edition_public_id || r.edition_id),
     internalEditionId: String(r.edition_id),
     externalBookId: String(r.source_external_id),

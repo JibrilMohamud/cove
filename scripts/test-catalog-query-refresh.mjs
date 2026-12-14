@@ -226,3 +226,32 @@ test("language category materialization exactly matches self-excluding scope, ca
   assert.deepEqual(JSON.parse(lookup("en").categories),expected("en"));
   s.close();t.close();
 });
+
+test("language cutover verifies a sealed revision, reconciles lost acknowledgement and refuses drift", async () => {
+  const { activateLanguageSummary } = await import("./staging/catalog-language-cutover.mjs");
+  const { s, t } = fixture();
+  t.exec(file("0008_target_filter_indexes.sql"));
+  for (const name of ["publish","seal_insert","seal_update","seal_delete"])
+    t.exec("DROP TRIGGER cove_query_language_categories_" + name);
+  t.exec("DROP VIEW cove_query_language_category_build; DROP TABLE cove_query_language_categories");
+  let applied = 0;
+  const options = {
+    expectedProducts: 1,
+    query: async (id, sql) => (id === "4bd657ac-8789-403e-a28c-93aba8d0a989" ? s : t).prepare(sql).all(),
+    apply: async (id, sql) => {
+      assert.equal(id, "bbcc3141-9d92-4799-b30d-9b99d6e5529d");
+      applied++;
+      t.exec(sql);
+      throw Error("lost acknowledgement");
+    },
+  };
+  const receipt = await activateLanguageSummary(options);
+  assert.equal(receipt.languages, 1);
+  assert.deepEqual(await activateLanguageSummary(options), receipt);
+  assert.equal(applied, 1);
+  t.exec("DROP TRIGGER cove_query_language_categories_seal_update");
+  await assert.rejects(activateLanguageSummary(options), /Partial migration/);
+  s.exec("UPDATE catalog_search_documents SET title='Changed'");
+  await assert.rejects(activateLanguageSummary(options), /Primary revision changed/);
+  assert.equal(applied, 1);
+});
