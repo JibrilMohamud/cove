@@ -1,0 +1,144 @@
+{
+  "schema": "cove.production-workload-closeout-evidence.v1",
+  "observedAt": "2026-12-14T06:37:00Z",
+  "ownerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+  "frontendVersion": "96f841cb-72c9-4aaa-bac9-32ca89409d80",
+  "catalog": {
+    "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+    "sourceEpoch": "279f7ead781c4411d398f886999561a9",
+    "sourceRevision": 0,
+    "targetRevision": 0,
+    "targetState": "verified",
+    "freshAtObservation": true,
+    "automaticRefreshCertified": false,
+    "fullLiveApiParityCertified": false
+  },
+  "reader": {
+    "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
+    "state": "active",
+    "completeAccountIsolationCertified": false
+  },
+  "placement": {
+    "runId": 49218779975,
+    "artifactId": 16720242397,
+    "artifactZipSha256": "0e64649b0e037439dee56532d7a996c41aadb3a9a9be9e7db85d03a7e3fdcc6a",
+    "evidenceJsonSha256": "6b3696fd7c7100721bf5788d9fd6828805a834deadfc1ba8c49e986e79fa0a5e",
+    "revision": "799a10cbe014b42515c4bd333c1f9999211da18e",
+    "passed": true,
+    "methodology": "12 alternating paired service calls per actual-ingress receipt",
+    "digest": "b1bb88e82c82122df05cd53cc19448c62141f59ea57f4b5d4c2b431fecdd6a49",
+    "regions": [
+      {
+        "colo": "ORD",
+        "pairs": 72,
+        "receipts": 6,
+        "edgeP50": 25,
+        "edgeP95": 79,
+        "smartP50": 24,
+        "smartP95": 38,
+        "placement": "local-ORD",
+        "measurementId": "2gC1tvkPxPRryzFdH00021gLB"
+      },
+      {
+        "colo": "LAX",
+        "pairs": 36,
+        "receipts": 3,
+        "edgeP50": 71,
+        "edgeP95": 126,
+        "smartP50": 73,
+        "smartP95": 126,
+        "placement": "local-LAX",
+        "measurementId": "2RMxka0ijSW7eOwml00021gLD"
+      },
+      {
+        "colo": "DFW",
+        "pairs": 36,
+        "receipts": 3,
+        "edgeP50": 44,
+        "edgeP95": 64,
+        "smartP50": 45,
+        "smartP95": 59,
+        "placement": "local-DFW",
+        "measurementId": "2f27HQd8eeS7U7jRP00021gLD"
+      },
+      {
+        "colo": "IAD",
+        "pairs": 36,
+        "receipts": 3,
+        "edgeP50": 36,
+        "edgeP95": 55,
+        "smartP50": 35,
+        "smartP95": 52,
+        "placement": "local-IAD",
+        "measurementId": "24r8HmQsR7yZ70Ho300021gLE"
+      }
+    ],
+    "productionPlacementChanged": false,
+    "diagnosticWorkers": [
+      "cove-query-geo",
+      "cove-query-edge",
+      "cove-query-smart"
+    ]
+  },
+  "capacity": {
+    "runId": 49188551261,
+    "scope": "detached synthetic staging, not public production",
+    "coldSuitesPassed": 3,
+    "phases": [
+      {
+        "transport": "native",
+        "rps": 100,
+        "seconds": 20,
+        "valid": 2000,
+        "dropped": 0,
+        "p95": 76,
+        "p99": 124,
+        "max": 413
+      },
+      {
+        "transport": "http2",
+        "rps": 100,
+        "seconds": 20,
+        "valid": 2000,
+        "dropped": 0,
+        "p95": 83,
+        "p99": 122,
+        "max": 266
+      }
+    ],
+    "productionCapacityCertified": false
+  },
+  "productionTrace": {
+    "traceId": "bfff0502609966e3d69f584d24862e4f",
+    "observedTtfbMs": 6522,
+    "pageSqlMs": 12.3215,
+    "countSqlMs": 4463.738,
+    "facetSqlMs": 1557.6993,
+    "countRowsRead": 585959,
+    "facetRowsRead": 1490135,
+    "cause": "correlated taxonomy membership lookup in exact count and facet query"
+  },
+  "isolatedSqlComparison": [
+    {
+      "taxonomy": "fiction/adventure",
+      "count": 8918,
+      "oldSqlMs": 3851.7076,
+      "newSqlMs": 79.3745,
+      "oldRowsRead": 707171,
+      "newRowsRead": 44593
+    },
+    {
+      "taxonomy": "nonfiction",
+      "count": 41140,
+      "oldSqlMs": 396.7303,
+      "newSqlMs": 240.2402,
+      "oldRowsRead": 647618,
+      "newRowsRead": 205703
+    }
+  ],
+  "limitations": [
+    "Production route smoke only; no authenticated journeys or live production capacity certification.",
+    "SQL comparison is not a measurement of deployed replacement HTTP code.",
+    "Catalog refresh and commerce-coupled user-state migration remain open."
+  ]
+}
