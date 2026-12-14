@@ -145,7 +145,7 @@ test("repository manifest satisfies the same identity contract as the live verif
       id: receipt.previousServingOwnerVersion,
       resources: { bindings: baseline },
     };
-    if (receipt.transition === "legacy-audio-domain-serving") {
+    if (["catalog-query-reader-sync", "legacy-audio-domain-serving"].includes(receipt.transition)) {
       baseline[1] = {
         name: "OPS_HTTP_BUFFER",
         type: "queue",
@@ -177,6 +177,19 @@ test("repository manifest satisfies the same identity contract as the live verif
         { name: "COVE_LEGACY_AUDIO_ENABLED", type: "plain_text", text: "1" },
         { name: "COVE_LEGACY_AUDIO_DB_ID", type: "plain_text", text: target },
       ];
+      if (receipt.transition === "catalog-query-reader-sync") {
+        baseline.splice(-3, 3, ...bindings.slice(-3));
+        bindings = [...baseline];
+        for (const [name, id] of [
+          ["CATALOG_QUERY_DB", releaseDeployment.relationalCatalog.targetDb],
+          ["READER_STATE_DB", releaseDeployment.readerSync.targetDb],
+        ]) {
+          bindings.push(
+            { name, type: "d1", id, database_id: id },
+            { name: "COVE_" + name + "_ID", type: "plain_text", text: id },
+          );
+        }
+      }
     } else if (receipt.transition === "catalog-shadow-reader-serving") {
       baseline[1] = {
         name: "OPS_HTTP_BUFFER",
@@ -274,7 +287,7 @@ test("repository manifest satisfies the same identity contract as the live verif
       assert.throws(() => assertReviewedServingOwner(a, version, m, p));
     }
     assert.throws(() => assertReviewedServingOwner(active, version, releaseDeployment));
-    if (receipt.transition === "legacy-audio-domain-serving") {
+    if (["catalog-query-reader-sync", "legacy-audio-domain-serving"].includes(receipt.transition)) {
       for (const [name, field, value] of [
         ["LEGACY_AUDIO_DB", "id", "wrong"],
         ["LEGACY_AUDIO_DB", "database_id", "wrong"],
@@ -289,6 +302,15 @@ test("repository manifest satisfies the same identity contract as the live verif
         const m = structuredClone(releaseDeployment);
         m.legacyAudioIsolationEnrollment[key] = false;
         assert.throws(() => assertReviewedServingOwner(active, version, m, previous));
+      }
+    }
+    if (receipt.transition === "catalog-query-reader-sync") {
+      for (const binding of receipt.addedBindings) {
+        const a = structuredClone(active);
+        const b = a.bindings.find((row) => row.name === binding);
+        if (b.type === "d1") b.database_id = "wrong";
+        else b.text = "wrong";
+        assert.throws(() => assertReviewedServingOwner(a, version, releaseDeployment, previous));
       }
     }
     if (receipt.transition === "catalog-shadow-reader-serving") {

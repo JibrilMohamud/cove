@@ -54,11 +54,11 @@ assertDetachedCommerceIdentitySource(readFileSync("src/storefront-strangler/owne
  // verify every other legal-owner byte against the previous historical chain.
 function reverseAudioErasureDelta(bytes){
   const edits=[
-    ['import {eraseIsolatedLegacyAudioPlayback} from "./production-audio-domain.mjs";\n','\n'],
-    ['        await eraseIsolatedLegacyAudioPlayback(env as CoveEnv&ProductionPersistenceEnv,r.user_id); await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")','        await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")']
+    ['import {eraseReaderState,eraseIsolatedLegacyAudioPlayback} from "./production-audio-domain.mjs";\n','\n'],
+    ['        await eraseReaderState(env as CoveEnv&ProductionPersistenceEnv,r.user_id);\n        await eraseIsolatedLegacyAudioPlayback(env as CoveEnv&ProductionPersistenceEnv,r.user_id); await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")','        await db.batch([\n          db.prepare("DELETE FROM notification_inbox WHERE user_id=?")']
   ];
   for(const [introduced,original] of edits){
-    assert.equal(bytes.split(introduced).length,2,"Isolated audio erasure delta drifted");
+    assert.equal(bytes.split(introduced).length,2,"Isolated reader and audio erasure delta drifted");
     bytes=bytes.replace(introduced,original);
   }
   return bytes;

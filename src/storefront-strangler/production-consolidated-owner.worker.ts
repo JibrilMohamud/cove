@@ -74,6 +74,7 @@ import {
   activeLegacyAudioDb,
   legacyAudioOwnerDb,
   partitionLegacyAudioDb,
+  partitionReaderState,
 } from "./production-audio-domain.mjs";
 import {
   bindHttpAuditBuffer,
@@ -206,6 +207,8 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
           "PRIMARY_DB",
           "LITERARY_CONTENT_DB",
           "LEGACY_AUDIO_DB",
+          "READER_STATE_DB",
+          "CATALOG_QUERY_DB",
           "LITERARY_BUCKET",
           "DB",
           "COVE_PUBLICATION_SOURCE_READER_SECRET",
@@ -222,7 +225,10 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
     const fenced = audio ? activeLegacyAudioDb(native) : native;
     return batchReads ? recoveryReadBatch(fenced) : fenced;
   };
-  const primary = scoped(env.PRIMARY_DB);
+  const canonical = scoped(env.PRIMARY_DB);
+  const primary = env.READER_STATE_DB
+    ? partitionReaderState(canonical, scoped(env.READER_STATE_DB))
+    : canonical;
   const fenced =
     env.COVE_LEGACY_AUDIO_ENABLED === "1"
       ? partitionLegacyAudioDb(primary, scoped(env.LEGACY_AUDIO_DB!, true))

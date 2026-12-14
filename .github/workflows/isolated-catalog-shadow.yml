@@ -6,6 +6,7 @@ on:
       - "scripts/release/catalog-metadata-shadow*"
       - "scripts/check-catalog-metadata-shadow.mjs"
       - "scripts/check-catalog-recovery.mjs"
+      - "src/storefront-strangler/production-query-facets.ts"
       - "src/storefront-strangler/production-quarantine-metadata.ts"
       - "src/storefront-strangler/production-recovery-first-paint.ts"
       - "scripts/release/catalog-shadow-*"

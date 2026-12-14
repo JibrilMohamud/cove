@@ -1,0 +1,104 @@
+import type { CatalogDB } from "../features/fore/catalog-model.server";
+import {
+  buildSqlFilters,
+  parseSearchInput,
+  type SearchInput,
+  type SearchFacets,
+} from "../features/fore/search.server";
+
+export type QuerySummary = { total: number } & Record<keyof SearchFacets, string | null>;
+const baseline = buildSqlFilters({
+  ...parseSearchInput(new URL("https://catalog.invalid/")),
+  territory: "",
+  currency: "",
+});
+export function defaultScope(filters: ReturnType<typeof buildSqlFilters>) {
+  return JSON.stringify(filters) === JSON.stringify(baseline);
+}
+// Filter from the matching edition index instead of probing every product
+// when a selected category has few or no members.
+export function categorySource(input: SearchInput) {
+  return (
+    " FROM (SELECT DISTINCT ec.edition_id FROM categories c JOIN edition_categories ec ON ec.category_id=c.id WHERE c.name IN (" +
+    input.categories.map(() => "?").join(",") +
+    ")) selected CROSS JOIN products p ON p.edition_id=selected.edition_id CROSS JOIN catalog_search_documents d ON d.product_id=p.id CROSS JOIN editions e ON e.id=p.edition_id"
+  );
+}
+// Share one scan across dimensions with identical predicates. An active facet
+// excludes its own selection while retaining territory, FTS and all other filters.
+export async function queryFacets(
+  db: CatalogDB,
+  input: SearchInput,
+  joins: string,
+  scope: string[],
+  params: unknown[],
+  summary?: QuerySummary,
+): Promise<SearchFacets> {
+  const specs = {
+    categories:
+      "SELECT c.name value,count(DISTINCT x.product_id) count FROM candidate x JOIN edition_categories ec ON ec.edition_id=x.edition_id JOIN categories c ON c.id=ec.category_id GROUP BY c.name ORDER BY count DESC,value LIMIT 40",
+    languages:
+      "SELECT el.language_code value,count(DISTINCT x.product_id) count FROM candidate x JOIN edition_languages el ON el.edition_id=x.edition_id AND el.kind='content' GROUP BY el.language_code ORDER BY count DESC,value LIMIT 30",
+    publishers:
+      "SELECT publisher value,count(*) count FROM candidate WHERE publisher<>'' GROUP BY publisher ORDER BY count DESC,value LIMIT 30",
+    series:
+      "SELECT s.name value,count(DISTINCT x.product_id) count FROM candidate x JOIN series_memberships sm ON sm.edition_id=x.edition_id JOIN series s ON s.id=sm.series_id GROUP BY s.name ORDER BY count DESC,value LIMIT 30",
+    formats:
+      "SELECT format value,count(*) count FROM candidate GROUP BY format ORDER BY count DESC,value LIMIT 20",
+    availability:
+      "SELECT availability value,count(*) count FROM candidate GROUP BY availability ORDER BY count DESC,value LIMIT 10",
+    price:
+      "SELECT json_object('min',min(price_minor),'max',max(price_minor),'currency',max(currency)) FROM candidate HAVING count(*)>0",
+  };
+  const result: Record<string, unknown> = {};
+  const groups = new Map<
+    string,
+    { where: string[]; binds: unknown[]; fields: string[]; source: string }
+  >();
+  for (const key of Object.keys(specs) as (keyof typeof specs)[]) {
+    const selected =
+      key === "price"
+        ? { ...input, minPrice: undefined, maxPrice: undefined }
+        : key === "availability"
+          ? input
+          : { ...input, [key]: [] };
+    const filters = buildSqlFilters(selected);
+    if (summary && defaultScope(filters)) {
+      const value = summary[key];
+      result[key] = value === null ? null : JSON.parse(value);
+      continue;
+    }
+    const { where, binds } = filters;
+    const id = JSON.stringify([where, binds]);
+    const indexed = selected.categories.length > 0 && !joins.includes("catalog_search_fts");
+    const group = groups.get(id) ?? {
+      where,
+      binds: indexed ? [...selected.categories, ...binds] : binds,
+      fields: [] as string[],
+      source: indexed ? categorySource(selected) : joins,
+    };
+    group.fields.push(
+      key === "price"
+        ? "(" + specs.price + ") price"
+        : `(SELECT json_group_array(json_object('value',value,'count',count)) FROM (${specs[key]})) ${key}`,
+    );
+    groups.set(id, group);
+  }
+  for (const { where, binds, fields, source } of groups.values()) {
+    const row = await db
+      .prepare(
+        "WITH candidate AS MATERIALIZED (SELECT d.product_id,e.id edition_id,p.format,pub.name publisher,d.availability,d.price_minor,d.currency" +
+          source +
+          " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " +
+          [...where, ...scope].join(" AND ") +
+          ") SELECT " +
+          fields.join(","),
+      )
+      .bind(...binds, ...params)
+      .first<Record<string, string | null>>();
+    if (!row) throw Error("catalog_facet_missing");
+    for (const [name, value] of Object.entries(row))
+      result[name] = value === null ? null : JSON.parse(value);
+  }
+  return result as SearchFacets;
+}
