@@ -62,6 +62,7 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   COVE_LEGACY_AUDIO_DB_ID?:string;
   READER_STATE_DB?:BackendEnv["DB"];
   COVE_READER_STATE_DB_ID?:string;
+  COVE_READER_ACTIVITY_ENABLED?:string;
   CATALOG_QUERY_DB?:BackendEnv["DB"];
   COVE_CATALOG_QUERY_DB_ID?:string;
   LEGACY_AUDIO_DB?:BackendEnv["DB"];
@@ -120,6 +121,8 @@ export function productionPersistenceEnrolled(env:ProductionPersistenceEnv){
     env.FORE_BACKEND_TOKEN_SHA256!==env.COVE_RIGHTS_OWNER_SECRET&&
     !env.FORE_BACKEND_TOKEN&&
     (!env.COVE_READER_STATE_DB_ID||!!env.READER_STATE_DB)&&
+    ([undefined,"0"].includes(env.COVE_READER_ACTIVITY_ENABLED)||
+      (env.COVE_READER_ACTIVITY_ENABLED==="1"&&!!env.READER_STATE_DB&&allowedProductionBinding("READER_STATE_DB",env.READER_STATE_DB,env)))&&
     native(env.PRIMARY_DB)&&typeof env.PRIMARY_DB?.batch==="function"&&
     native(env.LITERARY_CONTENT_DB)&&env.PRIMARY_DB!==env.LITERARY_CONTENT_DB&&
     ([undefined,"0"].includes(env.COVE_LEGACY_AUDIO_ENABLED)||

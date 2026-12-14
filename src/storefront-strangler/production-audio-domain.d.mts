@@ -15,8 +15,16 @@ export function eraseIsolatedLegacyAudioPlayback(
   userId: string,
 ): Promise<void>;
 export const READER_STATE_DB_ID: string;
-export function partitionReaderState(primary: CatalogDB, state: CatalogDB): CatalogDB;
+export function partitionReaderState(
+  primary: CatalogDB,
+  state: CatalogDB,
+  activity?: boolean,
+): CatalogDB;
 export function eraseReaderState(
-  env: { READER_STATE_DB?: CatalogDB; COVE_READER_STATE_DB_ID?: string },
+  env: {
+    READER_STATE_DB?: CatalogDB;
+    COVE_READER_STATE_DB_ID?: string;
+    COVE_READER_ACTIVITY_ENABLED?: string;
+  },
   userId: string,
 ): Promise<void>;

@@ -207,6 +207,7 @@ export async function restoreReadingBackup(db: DB, userId: string, raw: unknown)
   };
   if (input.dryRun) return report;
   const statements: ReturnType<DB["prepare"]>[] = [];
+  const activity: ReturnType<DB["prepare"]>[] = [];
   const at = now();
   for (const row of eligible) {
     const p = products.get(row.bookId)!;
@@ -269,7 +270,7 @@ export async function restoreReadingBackup(db: DB, userId: string, raw: unknown)
         end = Date.parse(v.ended_at);
       if (start > end || end > Date.now() + 60000 || v.active_seconds > (end - start) / 1000 + 2)
         throw new ApiError(400, "Backup contains invalid session timing.");
-      statements.push(
+      activity.push(
         db
           .prepare(
             "INSERT OR IGNORE INTO reading_sessions(id,user_id,book_id,mode,started_at,ended_at,active_seconds,words_read) VALUES(?,?,?,?,?,?,?,?)",
@@ -317,13 +318,17 @@ export async function restoreReadingBackup(db: DB, userId: string, raw: unknown)
     }
   }
   for (const g of reading.goals) {
-    statements.push(
+    activity.push(
       db
         .prepare("INSERT OR IGNORE INTO reading_goals(user_id,year,books) VALUES(?,?,?)")
         .bind(userId, g.year, g.books),
     );
   }
   // Idempotent chunking: interrupted imports can safely be retried with the same backup.
-  for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
+  // Keep each chunk inside one physical domain. Both phases are idempotent;
+  // an interrupted restore can retry without replaying commerce operations.
+  for (const phase of [statements, activity]) {
+    for (let i = 0; i < phase.length; i += 50) await db.batch(phase.slice(i, i + 50));
+  }
   return report;
 }
