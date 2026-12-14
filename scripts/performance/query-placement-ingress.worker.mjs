@@ -10,7 +10,8 @@ export default {
     const colo = request.cf?.colo ?? null;
     const country = request.cf?.country ?? null;
     const expires = Number(env.EXPIRES);
-    const expected = /^\/compare\/(ORD|IAD|DFW|LAX)$/.exec(url.pathname)?.[1];
+    const expected =
+      url.pathname === "/compare" ? "ANY" : /^\/compare\/(ORD|IAD|DFW|LAX)$/.exec(url.pathname)?.[1];
     if (request.method !== "GET" || url.search || (!expected && url.pathname !== "/route"))
       return reply({ error: "not-found" }, 404);
     if (
@@ -32,7 +33,7 @@ export default {
         upstreamRequests: 0,
       });
     }
-    if (colo !== expected || !colos.includes(colo))
+    if (!colos.includes(colo) || (expected !== "ANY" && colo !== expected))
       return reply(
         {
           schema: "cove.query-placement-rejected.v2",
