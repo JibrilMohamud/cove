@@ -94,8 +94,8 @@ export function timedPairs(item, revision, expected, digest) {
   return { rows: b.rows, digest, colo: b.colo };
 }
 
-export async function measure(locations, path, ipVersion) {
-  const start = await fetch(endpoint, {
+export async function measure(locations, path, ipVersion, { fetcher = fetch, wait = sleep } = {}) {
+  const start = await fetcher(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
@@ -116,8 +116,22 @@ export async function measure(locations, path, ipVersion) {
   assert.match(id, /^[a-zA-Z0-9-]{10,100}$/);
   console.log("Measurement", path, ipVersion, id);
   for (let i = 0; i < 45; i++) {
-    await sleep(1000);
-    const response = await fetch(endpoint + "/" + id, { signal: AbortSignal.timeout(15000) });
+    await wait(1000);
+    let response;
+    try {
+      response = await fetcher(endpoint + "/" + id, { signal: AbortSignal.timeout(10000) });
+    } catch (error) {
+      if (i === 44) throw error;
+      await wait(2000);
+      continue;
+    }
+    // Polling an existing measurement is safe to retry. Never resubmit a
+    // possibly admitted POST or discard an unsuccessful timed result.
+    if ([429, 502, 503, 504].includes(response.status)) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      await wait(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000);
+      continue;
+    }
     assert.equal(response.status, 200);
     const result = await response.json();
     if (result.status !== "in-progress") {
@@ -129,9 +143,9 @@ export async function measure(locations, path, ipVersion) {
 }
 
 const initialLocations = [
-  location("Chicago", 12),
-  ...midwest.slice(0, 5).map((c) => location(c, 4)),
-  ...["LAX", "DFW", "IAD"].map((c) => location(cities[c], 5)),
+  location("Chicago", 6),
+  ...midwest.slice(0, 3).map((c) => location(c, 3)),
+  ...["LAX", "DFW", "IAD"].map((c) => location(cities[c], 3)),
 ];
 const requiredPairs = 12;
 const probeBudget = 220;
@@ -173,6 +187,7 @@ export async function collectPlacement({
   measure: run,
   save = () => {},
   pause = sleep,
+  now = Date.now,
   budget = probeBudget,
 }) {
   assert.match(revision, /^[a-f0-9]{40}$/);
@@ -192,13 +207,39 @@ export async function collectPlacement({
   const missing = () => colos.filter((c) => rows[c].length < requiredPairs);
   const canSpend = (count) => report.budget.reserved + count <= budget;
   const ids = new Set();
+  const windows = {
+    route: { count: 0, completed: 0 },
+    timed: { count: 0, completed: 0 },
+  };
+
+  async function pace(path, count) {
+    // The diagnostic binding allows 24 requests per minute. Even if all
+    // selected networks unexpectedly converge on one colo, our own batches
+    // cannot exhaust its allowance. Route and timed keys are independent.
+    assert.ok(count <= 24);
+    const window = path === "/route" ? windows.route : windows.timed;
+    const remaining = Math.max(0, window.completed + 65000 - now());
+    if (!remaining) window.count = 0;
+    if (window.count + count > 24) {
+      await pause(remaining);
+      window.count = 0;
+    }
+    window.count += count;
+    return window;
+  }
 
   async function admitted(locations, path, ip, count) {
     if (!canSpend(count)) return null;
+    const window = await pace(path, count);
     // Reserve requested rather than returned probes, including rejected creation.
     report.budget.reserved += count;
     save(report);
-    const m = await run(locations, path, ip);
+    let m;
+    try {
+      m = await run(locations, path, ip);
+    } finally {
+      window.completed = now();
+    }
     if (!m) {
       report.admissions.push({ path, ip, count, accepted: false });
       save(report);
@@ -216,7 +257,7 @@ export async function collectPlacement({
 
   async function discover(pool, expected) {
     const count = pool.locations.reduce((sum, l) => sum + l.limit, 0);
-    assert.ok(count > 0 && count <= 50);
+    assert.ok(count > 0 && count <= 24);
     const m = await admitted(pool.locations, "/route", pool.ip, count);
     if (!m) return null;
     const observations = m.results.map(observation);
@@ -291,10 +332,7 @@ export async function collectPlacement({
         }
       }
     }
-    assert.ok(
-      !missing().length,
-      "Insufficient actual ingress coverage: " + missing().join(", "),
-    );
+    assert.ok(!missing().length, "Insufficient actual ingress coverage: " + missing().join(", "));
     report.passed = true;
     return report;
   } catch (error) {

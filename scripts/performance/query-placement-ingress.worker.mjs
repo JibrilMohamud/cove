@@ -11,7 +11,9 @@ export default {
     const country = request.cf?.country ?? null;
     const expires = Number(env.EXPIRES);
     const expected =
-      url.pathname === "/compare" ? "ANY" : /^\/compare\/(ORD|IAD|DFW|LAX)$/.exec(url.pathname)?.[1];
+      url.pathname === "/compare"
+        ? "ANY"
+        : /^\/compare\/(ORD|IAD|DFW|LAX)$/.exec(url.pathname)?.[1];
     if (request.method !== "GET" || url.search || (!expected && url.pathname !== "/route"))
       return reply({ error: "not-found" }, 404);
     if (
