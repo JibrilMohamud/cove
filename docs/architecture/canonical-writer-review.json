@@ -17,6 +17,20 @@
       "reason": "Browser QA seeds an isolated temporary database through localBindings; this development server is not a deployed production writer."
     },
     {
+      "domain": "source_catalog",
+      "file": "scripts/release/catalog-query-refresh.mjs",
+      "functionName": "documentDelta",
+      "line": 97,
+      "literal": true,
+      "operation": "DELETE FROM",
+      "siteId": "3727fd5ee2f4c5f2f14ee9af786d8737a698a243b4b6567bf864b3419fce76e0",
+      "sqlSha256": "2980773de1b8208e2fb71dffbd08f7e4037fa7113da9b1332f7c7cfe6fe4194c",
+      "table": "catalog_search_documents",
+      "disposition": "isolated-relational-query-executor",
+      "productionOwnerGuarded": false,
+      "reason": "Exact target-side document deletion inside the lease-guarded atomic refresh batch. The only production caller is the existing exclusive owner cron, with a distinct explicitly enrolled relational D1 binding; source reads use fresh primary sessions and no canonical mutation occurs. Exact replacement and FTS verification precede publication; no rights or commerce authority. Source inventory remains release-blocking."
+    },
+    {
       "siteId": "8bc3ddf967b246fe05f5ec2c3e814407329a534427269859eed972cd2368861b",
       "file": "src/features/fore/commercial-audio.server.ts",
       "line": 1053,

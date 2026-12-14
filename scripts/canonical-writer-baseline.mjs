@@ -59,6 +59,9 @@ export function canonicalWriterBaseline() {
       JSON.stringify(["src/storefront-strangler/production-existing-free-recovery.ts", table, "UPDATE"]),
       1,
     );
+  // Exact reviewed derived-database deletion. Keep it visible and release
+  // blocking in the conservative scanner; never exempt the file or a table.
+  counts.set(JSON.stringify(["scripts/release/catalog-query-refresh.mjs","catalog_search_documents","DELETE FROM"]),1);
   return counts;
 }
 export function canonicalWriterDrift(findings, baseline = canonicalWriterBaseline()) {

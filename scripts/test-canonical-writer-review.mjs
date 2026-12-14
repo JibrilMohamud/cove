@@ -23,6 +23,7 @@ assert.ok((counts["owner-command-required"]||0)<=426,"Open protected writer coun
 assert.ok((counts["non-authorizing-write"]||0)<=33,"Nonauthorizing exception count increased");
 assert.ok((counts["private-owner-qa-executor"]||0)<=23,"Private QA exception count increased");
 assert.ok((counts["isolated-test-fixture"]||0)<=1,"Test fixture exception count increased");
+assert.ok((counts["isolated-relational-query-executor"]||0)<=1);
 assert.equal(Object.values(counts).reduce((a,b)=>a+b,0),current.length);
 assert.equal(assertFrozenExceptionLineage(review.sites),true);
 const versionEvents=review.sites.filter(x=>x.table==="publishing_owner_version_events");
