@@ -75,6 +75,45 @@ export async function updateQuarantinedOwner({ request, inspect, manifest, sha, 
       candidate.bindings.map((x) => x.name).sort(),
       original.bindings.map((x) => x.name).sort(),
     );
+    // Names alone cannot detect a binding silently pointing at a different
+    // database or a disabled workload after inheritance. Compare non-secret
+    // routing properties to the actual serving version before any traffic.
+    for (const originalBinding of original.bindings) {
+      const inherited = candidate.bindings.find((x) => x.name === originalBinding.name);
+      assert.equal(
+        inherited.type,
+        originalBinding.type,
+        "Binding type drift: " + originalBinding.name,
+      );
+      if (
+        originalBinding.type === "d1" ||
+        originalBinding.type === "service" ||
+        originalBinding.type === "queue" ||
+        originalBinding.type === "r2_bucket" ||
+        originalBinding.type === "durable_object_namespace" ||
+        /^COVE_.+_ENABLED$/.test(originalBinding.name)
+      ) {
+        for (const key of [
+          "database_id",
+          "id",
+          "service",
+          "entrypoint",
+          "queue_name",
+          "bucket_name",
+          "namespace_id",
+          "class_name",
+          "script_name",
+          "text",
+        ]) {
+          assert.equal(
+            inherited[key],
+            originalBinding[key],
+            "Routing drift: " + originalBinding.name + "." + key,
+          );
+        }
+      }
+    }
+    assert.ok(value.id && value.id !== old && !candidates.includes(value.id));
     candidates.push(value.id);
   }
   let current = old;

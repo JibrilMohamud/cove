@@ -285,7 +285,9 @@ export const loadAuthorSeo = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<SeoPayload | null> => {
     const request = getRequest(),
       origin = seoOrigin();
-    const result: any = await publicFetch(`/api/fore/authors/${encodeURIComponent(data.ref)}`);
+    const result: any = await publicFetch(
+      `/api/fore/authors/${encodeURIComponent(data.ref)}?view=presentation`,
+    );
     if (!result?.author) return null;
     const a = result.author,
       canonical = `${origin}/author/${encodeURIComponent(String(a.slug || a.id))}`,

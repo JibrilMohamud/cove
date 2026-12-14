@@ -387,16 +387,16 @@
       "reason": "Legal notification delivery queue changes notification status only; dispute and publication transitions remain separate owner-required writes."
     },
     {
-      "siteId": "e23e7fd0209b57039063dd730cca375811439d0a8ffd7b66a3e111d2310fe7b4",
+      "siteId": "6dd01ab088db5fd5a212f1ae2de107df9a9dc4e8ab0b12f2cf22cda9f7aee71e",
       "file": "src/features/fore/retail-intelligence.server.ts",
-      "line": 2076,
+      "line": 2083,
       "functionName": "refreshRetailRankings",
       "table": "catalog_search_documents",
       "operation": "UPDATE",
       "sqlSha256": "2e700841c68e5e6ba658e33363aa8e36d7eb4beb37c108385f1a1689f0c58161",
       "disposition": "non-authorizing-write",
       "productionOwnerGuarded": false,
-      "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
+      "reason": "Rechecked the public SEO and author bibliography read split. The publishing-worker rankings caller and refreshRetailRankings body are unchanged. This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
     },
     {
       "siteId": "6d953e2457e60573804d5c021320c7868c45bd2c99855de1e7fd5e35895bf56a",

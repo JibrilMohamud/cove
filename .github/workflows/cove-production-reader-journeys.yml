@@ -1,0 +1,62 @@
+name: Cove production reader journeys
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: Reviewed and deployed main SHA
+        required: true
+        type: string
+      native_run:
+        description: Successful native acceptance run ID at this SHA
+        required: true
+        type: string
+      confirm_production_qa:
+        description: Confirm deployment and QA-only accounts for persistent reader activity
+        required: true
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: cove-production-reader-journeys
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_main_sha && inputs.confirm_production_qa
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require successful isolated native acceptance of current main
+        env:
+          RUN_ID: ${{ inputs.native_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '.head_sha==$sha and .head_branch=="main" and .path==".github/workflows/cove-workload-native-acceptance.yml" and .event=="workflow_dispatch" and .conclusion=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e 'any(.jobs[]; .name=="hosted-native-acceptance" and .conclusion=="success")'
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Verify dedicated reader accounts against deployed public domain
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
+          COVE_QA_BUYER_EMAIL: ${{ secrets.COVE_QA_BUYER_EMAIL }}
+          COVE_QA_BUYER_PASSWORD: ${{ secrets.COVE_QA_BUYER_PASSWORD }}
+          COVE_QA_OUTSIDER_EMAIL: ${{ secrets.COVE_QA_OUTSIDER_EMAIL }}
+          COVE_QA_OUTSIDER_PASSWORD: ${{ secrets.COVE_QA_OUTSIDER_PASSWORD }}
+        run: node scripts/staging/production-reader-journeys.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-reader-journeys
+          path: artifacts/reader/results.json
+          retention-days: 14
+          if-no-files-found: error

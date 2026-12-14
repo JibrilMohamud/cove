@@ -152,6 +152,7 @@ function RelatedRailView({ rail, visitor }: { rail: RelatedRail; visitor: string
 }
 
 type ProductDetail = {
+  recommendationsEnabled?: boolean;
   book: CatalogBook;
   commerce: {
     territory: string;
@@ -413,18 +414,19 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
   useEffect(() => {
     setRecVisitor(visitorId());
   }, []);
+  const recommendationsEnabled = detail.data?.recommendationsEnabled !== false;
   const related = useQuery<RelatedResponse>({
     queryKey: ["book-recommendations", id, recVisitor],
     queryFn: () =>
       api(
         `/recommendations/book?bookId=${encodeURIComponent(id)}&visitor=${encodeURIComponent(recVisitor)}`,
       ),
-    enabled: !!recVisitor && !!b?.productId,
+    enabled: recommendationsEnabled && !!recVisitor && !!b?.productId,
     staleTime: 5 * 60_000,
     retry: 1,
   });
   useEffect(() => {
-    if (recVisitor && b?.productId) {
+    if (recommendationsEnabled && recVisitor && b?.productId) {
       void api("/recommendations/event", "POST", {
         type: "book_view",
         productId: b.productId,
@@ -440,7 +442,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         dedupeKey: `product-view:${recVisitor}:${b.productId}:${Math.floor(Date.now() / 1800000)}`,
       }).catch(() => {});
     }
-  }, [recVisitor, b?.productId, b?.id]);
+  }, [recommendationsEnabled, recVisitor, b?.productId, b?.id, b?.sourceExternalId]);
   const promotionImpressionId = useRef(
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()

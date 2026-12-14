@@ -6,9 +6,6 @@ import { resolveProductRights } from "./rights.server";
 function now() {
   return new Date().toISOString();
 }
-function placeholders(n: number) {
-  return Array.from({ length: n }, () => "?").join(",");
-}
 
 export async function resolveEntityId(
   db: CatalogDB,
@@ -181,35 +178,65 @@ export async function workDetail(
   const workContributors = workContributorResult.results;
   const rows = editionResult.results;
   const productIds = rows.map((r: any) => String(r.product_id));
-  const [offers, rights] = await Promise.all([
+  const loadOwned = async () => {
+    const at = now();
+    let owned = new Set<string>();
+    if (userId && productIds.length) {
+      const ents = await db
+        .prepare(
+          `SELECT DISTINCT product_id FROM entitlements WHERE user_id=? AND status='active' AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) AND product_id IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(userId, at, at, JSON.stringify(productIds))
+        .all<any>();
+      owned = new Set(ents.results.map((r: any) => String(r.product_id)));
+    }
+    return owned;
+  };
+  const editionIds = rows.map((r: any) => String(r.edition_id));
+  const loadContributors = async () =>
+    editionIds.length
+      ? (
+          await db
+            .prepare(
+              `SELECT ec.edition_id,c.id,c.name,c.slug,ec.role,ec.position FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id IN (SELECT value FROM json_each(?)) ORDER BY ec.edition_id,ec.position`,
+            )
+            .bind(JSON.stringify(editionIds))
+            .all<any>()
+        ).results
+      : [];
+  // Legacy Gutenberg/Librivox recordings are an edition family of the same Work, not a
+  // separate top-level title. Keep their US-only public-domain policy explicit until
+  // each source has jurisdiction-specific rights evidence like commercial audio does.
+  const audioBookIds = [
+    ...new Set(
+      rows
+        .filter(
+          (r: any) =>
+            String(r.source_name || "") === "gutenberg" && String(r.source_external_id || ""),
+        )
+        .map((r: any) => String(r.source_external_id)),
+    ),
+  ];
+  const loadAudio = async () =>
+    territory.toUpperCase() === "US" && audioBookIds.length
+      ? (
+          await db
+            .prepare(
+              `SELECT id,gutenberg_id,book_id,title,authors_json,language,narration,narrator,rights,updated_at FROM audio_editions WHERE book_id IN (SELECT value FROM json_each(?)) ORDER BY CASE narration WHEN 'human' THEN 0 ELSE 1 END,title,id LIMIT 100`,
+            )
+            .bind(JSON.stringify(audioBookIds))
+            .all<any>()
+        ).results
+      : [];
+  const [offers, rights, owned, contributors, legacyAudio] = await Promise.all([
     Promise.all(productIds.map((pid) => effectiveOffer(db, pid, territory))),
     Promise.all(
       productIds.map((pid) => resolveProductRights(db, pid, territory, { salesChannel: "retail" })),
     ),
+    loadOwned(),
+    loadContributors(),
+    loadAudio(),
   ]);
-  const at = now();
-  let owned = new Set<string>();
-  if (userId && productIds.length) {
-    const q = placeholders(productIds.length),
-      ents = await db
-        .prepare(
-          `SELECT DISTINCT product_id FROM entitlements WHERE user_id=? AND status='active' AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) AND product_id IN (${q})`,
-        )
-        .bind(userId, at, at, ...productIds)
-        .all<any>();
-    owned = new Set(ents.results.map((r: any) => String(r.product_id)));
-  }
-  const editionIds = rows.map((r: any) => String(r.edition_id));
-  const contributors = editionIds.length
-    ? (
-        await db
-          .prepare(
-            `SELECT ec.edition_id,c.id,c.name,c.slug,ec.role,ec.position FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id IN (${placeholders(editionIds.length)}) ORDER BY ec.edition_id,ec.position`,
-          )
-          .bind(...editionIds)
-          .all<any>()
-      ).results
-    : [];
   const byEdition = new Map<string, any[]>();
   for (const c of contributors) {
     const a = byEdition.get(String(c.edition_id)) || [];
@@ -249,30 +276,6 @@ export async function workDetail(
     rightsReason: String(rights[i]?.reasonCode || ""),
     owned: owned.has(String(r.product_id)),
   }));
-  // Legacy Gutenberg/Librivox recordings are an edition family of the same Work, not a
-  // separate top-level title. Keep their US-only public-domain policy explicit until
-  // each source has jurisdiction-specific rights evidence like commercial audio does.
-  const audioBookIds = [
-    ...new Set(
-      rows
-        .filter(
-          (r: any) =>
-            String(r.source_name || "") === "gutenberg" && String(r.source_external_id || ""),
-        )
-        .map((r: any) => String(r.source_external_id)),
-    ),
-  ];
-  const legacyAudio =
-    territory.toUpperCase() === "US" && audioBookIds.length
-      ? (
-          await db
-            .prepare(
-              `SELECT id,gutenberg_id,book_id,title,authors_json,language,narration,narrator,rights,updated_at FROM audio_editions WHERE book_id IN (${placeholders(audioBookIds.length)}) ORDER BY CASE narration WHEN 'human' THEN 0 ELSE 1 END,title,id LIMIT 100`,
-            )
-            .bind(...audioBookIds)
-            .all<any>()
-        ).results
-      : [];
   const audioEditions = legacyAudio.map((r: any) => ({
     id: String(r.id),
     gutenbergId: String(r.gutenberg_id || ""),
@@ -346,54 +349,67 @@ export async function seriesDetail(
     .bind(id)
     .all<any>();
   const productIds = rows.results.map((r: any) => String(r.product_id));
-  const books = await canonicalBooksByProductIds(db, productIds),
-    bookByProduct = new Map(books.map((b) => [String(b.productId), b]));
-  let states = new Map<string, any>(),
-    wish = new Set<string>(),
-    ownedProducts = new Set<string>(),
-    channels = new Map<string, Set<string>>();
-  if (productIds.length) {
-    const p = placeholders(productIds.length);
-    const channelRows = await db
-      .prepare(
-        `SELECT product_id,sales_channel FROM product_channel_availability WHERE territory_code=upper(?) AND product_id IN (${p}) AND sales_channel IN ('subscription','library')`,
-      )
-      .bind(territory, ...productIds)
-      .all<any>();
-    for (const r of channelRows.results) {
-      const key = String(r.product_id),
-        set = channels.get(key) || new Set<string>();
-      set.add(String(r.sales_channel));
-      channels.set(key, set);
-    }
-    if (userId) {
+  const loadMembership = async () => {
+    let states = new Map<string, any>(),
+      wish = new Set<string>(),
+      ownedProducts = new Set<string>(),
+      channels = new Map<string, Set<string>>();
+    if (productIds.length) {
+      // Bind the 100 member IDs once per statement. Expanding the list alongside
+      // user and time predicates exceeds the D1 parameter limit.
+      const ids = JSON.stringify(productIds);
       const at = now();
-      const [stateRows, wishRows, entitlementRows] = await Promise.all([
+      const [channelRows, personal] = await Promise.all([
         db
           .prepare(
-            `SELECT product_id,status,progress,cfi,in_library,updated_at FROM reading_states WHERE user_id=? AND product_id IN (${p})`,
+            `SELECT product_id,sales_channel FROM product_channel_availability WHERE territory_code=upper(?) AND product_id IN (SELECT value FROM json_each(?)) AND sales_channel IN ('subscription','library')`,
           )
-          .bind(userId, ...productIds)
+          .bind(territory, ids)
           .all<any>(),
-        db
-          .prepare(
-            `SELECT product_id FROM wishlist_items WHERE user_id=? AND product_id IN (${p}) AND converted_at IS NULL`,
-          )
-          .bind(userId, ...productIds)
-          .all<any>(),
-        db
-          .prepare(
-            `SELECT DISTINCT product_id FROM entitlements WHERE user_id=? AND status='active' AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) AND product_id IN (${p})`,
-          )
-          .bind(userId, at, at, ...productIds)
-          .all<any>(),
+        userId
+          ? Promise.all([
+              db
+                .prepare(
+                  `SELECT product_id,status,progress,cfi,in_library,updated_at FROM reading_states WHERE user_id=? AND product_id IN (SELECT value FROM json_each(?))`,
+                )
+                .bind(userId, ids)
+                .all<any>(),
+              db
+                .prepare(
+                  `SELECT product_id FROM wishlist_items WHERE user_id=? AND product_id IN (SELECT value FROM json_each(?)) AND converted_at IS NULL`,
+                )
+                .bind(userId, ids)
+                .all<any>(),
+              db
+                .prepare(
+                  `SELECT DISTINCT product_id FROM entitlements WHERE user_id=? AND status='active' AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) AND product_id IN (SELECT value FROM json_each(?))`,
+                )
+                .bind(userId, at, at, ids)
+                .all<any>(),
+            ])
+          : null,
       ]);
-      states = new Map(stateRows.results.map((r: any) => [String(r.product_id), r]));
-      wish = new Set(wishRows.results.map((r: any) => String(r.product_id)));
-      ownedProducts = new Set(entitlementRows.results.map((r: any) => String(r.product_id)));
+      for (const r of channelRows.results) {
+        const key = String(r.product_id),
+          set = channels.get(key) || new Set<string>();
+        set.add(String(r.sales_channel));
+        channels.set(key, set);
+      }
+      if (personal) {
+        const [stateRows, wishRows, entitlementRows] = personal;
+        states = new Map(stateRows.results.map((r: any) => [String(r.product_id), r]));
+        wish = new Set(wishRows.results.map((r: any) => String(r.product_id)));
+        ownedProducts = new Set(entitlementRows.results.map((r: any) => String(r.product_id)));
+      }
     }
-  }
-  const offers = await Promise.all(productIds.map((pid) => effectiveOffer(db, pid, territory)));
+    return { states, wish, ownedProducts, channels };
+  };
+  const [books, offers, { states, wish, ownedProducts, channels }] = await Promise.all([
+    canonicalBooksByProductIds(db, productIds),
+    Promise.all(productIds.map((pid) => effectiveOffer(db, pid, territory))),
+    loadMembership(),
+  ]);
+  const bookByProduct = new Map(books.map((b) => [String(b.productId), b]));
   const members = rows.results
     .map((r: any, i: number) => {
       const productId = String(r.product_id),
