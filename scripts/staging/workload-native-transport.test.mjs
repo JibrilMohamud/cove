@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {build} from "esbuild";
-import {PROTOCOL,PROTOCOL_HEADER,COMMAND_BODY,commandOptions} from "./workload-native-protocol.mjs";
+import {PROTOCOL,PROTOCOL_HEADER,COMMAND_BODY,commandOptions,classifyUnauthorizedResponse} from "./workload-native-protocol.mjs";
 const bundle=await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",write:false});
 const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const env={EXPIRES:String(Date.now()+60000),QA_ONLY:"1",GATE:"test-only-secret"};
@@ -44,4 +44,21 @@ test("protocol denials are explicit only after auth; malformed or extra payload 
     [request("/tick",options),{...e,GATE:undefined}],
   ]){const r=await worker.fetch(req,bindings);assert.equal(r.status,404);assert.equal(await r.text(),"");}
   assert.equal(attempted,0);
+});
+
+test("hosted denial classification does not mistake an intermediary 404 for application execution",async()=>{
+  const marked={[PROTOCOL_HEADER]:PROTOCOL};
+  assert.equal(await classifyUnauthorizedResponse(new Response(null,{status:404,headers:marked})),"worker-http-404");
+  assert.equal(await classifyUnauthorizedResponse(new Response("provider denial",{status:404})),"unmarked-http-404");
+  assert.equal(await classifyUnauthorizedResponse(new Response(null,{status:404})),"unmarked-http-404");
+  for(const status of [200,302,401,403,429,500,503]){
+    await assert.rejects(()=>classifyUnauthorizedResponse(new Response(null,{status})),new RegExp("qa_unauthorized_http_"+status));
+  }
+  await assert.rejects(()=>classifyUnauthorizedResponse(new Response(null,{status:404,headers:{[PROTOCOL_HEADER]:"unexpected"}})),/qa_unauthorized_protocol_mismatch/);
+  await assert.rejects(()=>classifyUnauthorizedResponse(new Response("unexpected body",{status:404,headers:marked})),/qa_unauthorized_nonempty_body/);
+  const denied=await worker.fetch(request("/ready",commandOptions("/ready","invalid-token")),env);
+  assert.equal(await classifyUnauthorizedResponse(denied),"worker-http-404");
+  const ready=await worker.fetch(request("/ready",commandOptions("/ready",env.GATE)),env);
+  assert.equal(ready.status,200);assert.equal(ready.headers.get(PROTOCOL_HEADER),PROTOCOL);
+  assert.deepEqual(await ready.json(),{ready:true,protocol:PROTOCOL});
 });
