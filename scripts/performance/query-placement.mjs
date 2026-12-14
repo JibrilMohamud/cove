@@ -273,7 +273,12 @@ export async function collectPlacement({
       report.outcomes[o.outcome] = (report.outcomes[o.outcome] || 0) + 1;
     }
     save(report);
-    console.log("Regional cohort", colo, m.id, entry.observations.map((o) => o.outcome));
+    console.log(
+      "Regional cohort",
+      colo,
+      m.id,
+      entry.observations.map((o) => o.outcome),
+    );
     if (errors.length) throw Error(errors.join("; "));
   }
 
