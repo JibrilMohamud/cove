@@ -1,23 +1,35 @@
-// Temporary diagnostic endpoint with two private service bindings. It cannot
-// accept SQL, URLs, user identifiers, query text or request counts.
+// Temporary diagnostic endpoint. Route discovery never calls either private
+// service. Timed requests can use only an exact, admitted ingress.
+const colos = ["ORD", "IAD", "DFW", "LAX"];
+const reply = (body, status = 200) =>
+  Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const colo = request.cf?.colo;
+    const colo = request.cf?.colo ?? null;
+    const country = request.cf?.country ?? null;
     const expires = Number(env.EXPIRES);
-    if (
-      !Number.isFinite(expires) ||
-      expires <= Date.now() ||
-      expires > Date.now() + 4 * 60 * 60 * 1000 ||
-      request.method !== "GET" ||
-      url.search ||
-      url.pathname !== "/compare" ||
-      request.cf?.country !== "US" ||
-      !["ORD", "IAD", "DFW", "LAX"].includes(colo)
-    )
-      return new Response(null, { status: 404 });
+    const expected = /^\/compare\/(ORD|IAD|DFW|LAX)$/.exec(url.pathname)?.[1];
+    if (request.method !== "GET" || url.search || (!expected && url.pathname !== "/route"))
+      return reply({ error: "not-found" }, 404);
+    if (!Number.isFinite(expires) || expires <= Date.now() ||
+        expires > Date.now() + 4 * 60 * 60 * 1000)
+      return reply({ error: "expired" }, 410);
+    if (country !== "US") return reply({ error: "country" }, 404);
+    if (!/^[a-f0-9]{40}$/.test(env.REVISION || ""))
+      return reply({ error: "configuration" }, 503);
+    if (url.pathname === "/route") {
+      if (!(await env.LIMITER.limit({ key: "route" })).success)
+        return reply({ error: "rate-limit" }, 429);
+      return reply({ schema: "cove.query-placement-route.v2", colo, country,
+        revision: env.REVISION, upstreamRequests: 0 });
+    }
+    if (colo !== expected || !colos.includes(colo))
+      return reply({ schema: "cove.query-placement-rejected.v2", colo, country,
+        expected, revision: env.REVISION, upstreamRequests: 0 }, 409);
     if (!(await env.LIMITER.limit({ key: "campaign" })).success)
-      return new Response(null, { status: 429 });
+      return reply({ error: "rate-limit" }, 429);
     const rows = [];
     for (let i = 0; i < 4; i++) {
       const pair = {};
@@ -26,18 +38,13 @@ export default {
         const response = await env[mode].fetch("https://catalog.internal/measure");
         if (!response.ok) throw Error("placement arm failed");
         const result = await response.json();
-        pair[mode] = {
-          ...result,
-          ms: performance.now() - started,
-          placement: response.headers.get("cf-placement"),
-        };
+        pair[mode] = { ...result, ms: performance.now() - started,
+          placement: response.headers.get("cf-placement") };
       }
       if (pair.edge.digest !== pair.smart.digest) throw Error("catalog divergence");
       rows.push(pair);
     }
-    return Response.json(
-      { colo, rows, revision: env.REVISION },
-      { headers: { "cache-control": "no-store" } },
-    );
+    return reply({ schema: "cove.query-placement.v2", colo, country,
+      revision: env.REVISION, rows });
   },
 };
