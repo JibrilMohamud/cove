@@ -50,18 +50,28 @@ function partition(primary, audio, matches, domain) {
 export function activeLegacyAudioDb(db) {
   return activeDomain(db, audioStatement, "cove_legacy_audio_migration", "legacy_audio");
 }
-function activeDomain(db, matches, receipt, domain) {
+function activeDomain(db, matches, receipt, domain, extraReceipt) {
   let admitted;
   const ready = () =>
-    (admitted ||= db
-      .prepare(
-        "SELECT source_id,verified_at FROM " + receipt + " WHERE singleton=1 AND state='active'",
-      )
-      .first()
-      .then((row) => {
-        if (row?.source_id !== LEGACY_AUDIO_SOURCE_ID || !(row.verified_at > 0))
-          throw Error(domain + "_cutover_not_active");
-      }));
+    (admitted ||= (async () => {
+      const extra = extraReceipt
+        ? " AND EXISTS(SELECT 1 FROM " +
+          extraReceipt +
+          " WHERE singleton=1 AND state='active' AND source_id='" +
+          LEGACY_AUDIO_SOURCE_ID +
+          "' AND verified_at>0)"
+        : "";
+      const row = await db
+        .prepare(
+          "SELECT source_id,verified_at FROM " +
+            receipt +
+            " WHERE singleton=1 AND state='active'" +
+            extra,
+        )
+        .first();
+      if (row?.source_id !== LEGACY_AUDIO_SOURCE_ID || !(row.verified_at > 0))
+        throw Error(domain + "_cutover_not_active");
+    })());
   const issued = new WeakMap();
   const wrap = (stmt) => {
     const out = Object.freeze({
@@ -94,7 +104,10 @@ function activeDomain(db, matches, receipt, domain) {
       return db.batch(items.map((item) => issued.get(item)));
     },
     ...(typeof db.withSession === "function"
-      ? { withSession: (mode) => activeDomain(db.withSession(mode), matches, receipt, domain) }
+      ? {
+          withSession: (mode) =>
+            activeDomain(db.withSession(mode), matches, receipt, domain, extraReceipt),
+        }
       : {}),
   });
 }
@@ -147,13 +160,29 @@ const readerPattern = new RegExp(
 function readerStatement(sql) {
   return readerPattern.test(sql.replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " "));
 }
-export function partitionReaderState(primary, state) {
-  return partition(
-    primary,
-    activeDomain(state, readerStatement, "cove_reader_cutover", "reader_state"),
-    readerStatement,
-    "reader_state",
-  );
+const readerActivityTables = ["reading_sessions", "reading_goals"];
+const readerActivityPattern = /\b(?:reading_sessions|reading_goals)\b/i;
+function readerActivityStatement(sql) {
+  return readerActivityPattern.test(sql.replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " "));
+}
+function readerDomain(db, activity) {
+  const matches = activity
+    ? (sql) => readerStatement(sql) || readerActivityStatement(sql)
+    : readerStatement;
+  return {
+    matches,
+    db: activeDomain(
+      db,
+      matches,
+      "cove_reader_cutover",
+      "reader_state",
+      activity ? "cove_reader_activity_cutover" : undefined,
+    ),
+  };
+}
+export function partitionReaderState(primary, state, activity = false) {
+  const domain = readerDomain(state, activity);
+  return partition(primary, domain.db, domain.matches, "reader_state");
 }
 export async function eraseReaderState(env, userId) {
   if (!env.READER_STATE_DB && !env.COVE_READER_STATE_DB_ID) return;
@@ -165,25 +194,22 @@ export async function eraseReaderState(env, userId) {
     userId.length > 160
   )
     throw Error("reader_state_erasure_invalid");
-  const db = activeDomain(
-    env.READER_STATE_DB,
-    readerStatement,
-    "cove_reader_cutover",
-    "reader_state",
-  );
+  const activity = env.COVE_READER_ACTIVITY_ENABLED === "1";
+  const db = readerDomain(env.READER_STATE_DB, activity).db;
+  const eraseTables = activity ? [...readerTables, ...readerActivityTables] : readerTables;
   await db.batch([
     db
       .prepare("INSERT OR IGNORE INTO cove_reader_erased(user_id,erased_at) VALUES(?,?)")
       .bind(userId, new Date().toISOString()),
-    ...readerTables.map((t) => db.prepare("DELETE FROM " + t + " WHERE user_id=?").bind(userId)),
+    ...eraseTables.map((t) => db.prepare("DELETE FROM " + t + " WHERE user_id=?").bind(userId)),
   ]);
   const check = await db
     .prepare(
       "SELECT " +
-        readerTables.map((t) => "(SELECT COUNT(*) FROM " + t + " WHERE user_id=?)").join("+") +
+        eraseTables.map((t) => "(SELECT COUNT(*) FROM " + t + " WHERE user_id=?)").join("+") +
         " AS remaining",
     )
-    .bind(...readerTables.map(() => userId))
+    .bind(...eraseTables.map(() => userId))
     .first();
   if (check?.remaining !== 0) throw Error("reader_state_erasure_failed");
 }

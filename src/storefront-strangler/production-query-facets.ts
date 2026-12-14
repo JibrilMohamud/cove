@@ -52,14 +52,14 @@ export function catalogAggregatePlan(input: SearchInput, joins: string) {
 }
 // Share one scan across dimensions with identical predicates. An active facet
 // excludes its own selection while retaining territory, FTS and all other filters.
-export async function queryFacets(
+export async function queryFacetsWithCount(
   db: CatalogDB,
   input: SearchInput,
   joins: string,
   scope: string[],
   params: unknown[],
   summary?: QuerySummary,
-): Promise<SearchFacets> {
+): Promise<{ facets: SearchFacets; total: number }> {
   const specs = {
     categories:
       "SELECT c.name value,count(DISTINCT x.product_id) count FROM candidate x JOIN edition_categories ec ON ec.edition_id=x.edition_id JOIN categories c ON c.id=ec.category_id GROUP BY c.name ORDER BY count DESC,value LIMIT 40",
@@ -77,6 +77,9 @@ export async function queryFacets(
       "SELECT json_object('min',min(price_minor),'max',max(price_minor),'currency',max(currency)) FROM candidate HAVING count(*)>0",
   };
   const result: Record<string, unknown> = {};
+  const full = buildSqlFilters(input);
+  const fullId = JSON.stringify([full.where, full.binds]);
+  let total: number | undefined;
   const groups = new Map<
     string,
     { where: string[]; binds: unknown[]; fields: string[]; source: string }
@@ -89,14 +92,18 @@ export async function queryFacets(
           ? input
           : { ...input, [key]: [] };
     const filters = buildSqlFilters(selected);
+    const id = JSON.stringify([filters.where, filters.binds]);
     if (summary && defaultScope(filters)) {
+      if (id === fullId) total = summary.total;
       const value = summary[key];
       result[key] = value === null ? null : JSON.parse(value);
       continue;
     }
-    const id = JSON.stringify([filters.where, filters.binds]);
     const plan = catalogAggregatePlan(selected, joins);
-    const group = groups.get(id) ?? { ...plan, fields: [] as string[] };
+    const group = groups.get(id) ?? {
+      ...plan,
+      fields: id === fullId ? ["(SELECT COUNT(*) FROM candidate) total"] : [],
+    };
     group.fields.push(
       key === "price"
         ? "(" + specs.price + ") price"
@@ -115,10 +122,32 @@ export async function queryFacets(
           fields.join(","),
       )
       .bind(...binds, ...params)
-      .first<Record<string, string | null>>();
+      .first<Record<string, string | number | null>>();
     if (!row) throw Error("catalog_facet_missing");
-    for (const [name, value] of Object.entries(row))
-      result[name] = value === null ? null : JSON.parse(value);
+    for (const [name, value] of Object.entries(row)) {
+      if (name === "total") {
+        if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+          throw Error("catalog_count_unavailable");
+        total = value;
+      } else {
+        if (value !== null && typeof value !== "string") throw Error("catalog_facet_invalid");
+        result[name] = value === null ? null : JSON.parse(value);
+      }
+    }
   }
-  return result as SearchFacets;
+  if (total === undefined || !Number.isSafeInteger(total) || total < 0)
+    throw Error("catalog_count_unavailable");
+  return { facets: result as SearchFacets, total };
+}
+
+// Retain the standalone facets contract for callers that do not need totals.
+export async function queryFacets(
+  db: CatalogDB,
+  input: SearchInput,
+  joins: string,
+  scope: string[],
+  params: unknown[],
+  summary?: QuerySummary,
+): Promise<SearchFacets> {
+  return (await queryFacetsWithCount(db, input, joins, scope, params, summary)).facets;
 }

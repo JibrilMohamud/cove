@@ -121,11 +121,31 @@ export function reconcileWriterSites(sites, review) {
     "isolated-test-fixture",
     "private-owner-qa-executor",
     "private-production-owner-executor",
+    "isolated-relational-query-executor",
   ]);
   if (review.sites.some((s) => s.disposition === "private-owner-qa-executor"))
     assertPrivateSettlementSourceBoundary();
   if (review.sites.some((s) => s.disposition === "private-production-owner-executor"))
     assertProductionRecoverySourceBoundary();
+  const isolatedQuery=review.sites.filter(s=>s.disposition==="isolated-relational-query-executor");
+  assert.ok(isolatedQuery.length<=1,"Only one reviewed derived catalog SQL site");
+  if(isolatedQuery.length){
+    const site=isolatedQuery[0];
+    assert.equal(site.file,"scripts/release/catalog-query-refresh.mjs");
+    assert.equal(site.functionName,"documentDelta");
+    assert.equal(site.table,"catalog_search_documents");
+    assert.equal(site.operation,"DELETE FROM");
+    assert.equal(site.sqlSha256,"2980773de1b8208e2fb71dffbd08f7e4037fa7113da9b1332f7c7cfe6fe4194c");
+    const owner=readFileSync("src/storefront-strangler/production-consolidated-owner.worker.ts","utf8").replace(/\s+/g,"");
+    const refresh=readFileSync(site.file,"utf8").replace(/\s+/g,"");
+    assert.ok(owner.includes("env.COVE_CATALOG_QUERY_DB_ID!==REFRESH_DB_ID"));
+    assert.ok(owner.includes("env.PRIMARY_DB===env.CATALOG_QUERY_DB"));
+    assert.ok(owner.includes("refreshCatalogQueryTick(env.PRIMARY_DB,env.CATALOG_QUERY_DB)"));
+    assert.ok(owner.includes('env.COVE_CATALOG_QUERY_REFRESH_ENABLED==="1"'));
+    assert.ok(refresh.includes('target.prepare("DELETEFROMcatalog_search_documentsWHERE"+filter).bind(publicIds)'));
+    assert.ok(refresh.includes('target.prepare("INSERTINTOcove_query_delta_guard(product_ids,expected_rows)VALUES(?,?)")'));
+    assert.ok(refresh.includes('if(!source||!target||source===target'));
+  }
   for (const site of review.sites) {
     assert.ok(validStatuses.has(site.disposition), "Unknown review disposition");
     assert.equal(typeof site.reason, "string");

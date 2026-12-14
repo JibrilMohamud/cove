@@ -136,7 +136,7 @@ try {
   const baseline = canonicalWriterBaseline();
   assert.equal(
     [...baseline.values()].reduce((a, b) => a + b, 0),
-    486,
+    487,
   );
   assert.deepEqual(
     canonicalWriterDrift(result.findings, baseline),

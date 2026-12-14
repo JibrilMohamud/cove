@@ -63,6 +63,46 @@ function insertStatements(db,spec,values){
   }
   flush();return out;
 }
+// Small, identity-preserving document updates have a complete contiguous
+// journal. Every other mutation (including REPLACE and key changes) leaves
+// a gap and uses the existing verified full rebuild. Never infer coverage.
+export const MAX_DELTA_REVISIONS=64;
+export const MAX_DELTA_DOCUMENTS=32;
+async function documentDelta(source,target,build,live,clock){
+  const from=build.source_revision,to=live.revision;
+  if(build.source_epoch!==live.epoch||!Number.isSafeInteger(from)||from<0||to<=from||to-from>MAX_DELTA_REVISIONS)return null;
+  const journal=await read(source,"SELECT revision,product_id FROM cove_query_document_delta WHERE revision>? AND revision<=? ORDER BY revision",[from,to],true);
+  if(journal.length!==to-from||journal.some((r,i)=>r.revision!==from+i+1||typeof r.product_id!=="string"||!r.product_id))return null;
+  const ids=[...new Set(journal.map(r=>r.product_id))].sort();
+  if(ids.length>MAX_DELTA_DOCUMENTS)return null;
+  const spec=queryTables.find(s=>s.table==="catalog_search_documents");
+  const filter="product_id IN (SELECT value FROM json_each(?))";
+  const cols=spec.columns.map(q).join(",");
+  const key=JSON.stringify(ids);
+  const current=await read(source,"SELECT "+cols+" FROM catalog_search_documents WHERE "+spec.where+" AND "+filter+" ORDER BY product_id",[key],true);
+  const before=await read(target,"SELECT product_id,external_book_id FROM catalog_search_documents WHERE "+filter+" ORDER BY product_id",[key]);
+  // Nonpublic changes may be omitted from both sides. A membership or
+  // identifier change requires a full rebuild, not a best-effort delta.
+  if(JSON.stringify(before.map(r=>[r.product_id,r.external_book_id]))!==JSON.stringify(current.map(r=>[r.product_id,r.external_book_id])))return null;
+  if(!same(await revision(source),live))return {changed:true};
+  const values=projected(spec,current);
+  const publicIds=JSON.stringify(current.map(r=>r.product_id));
+  const expected=JSON.stringify(values);
+  if(new TextEncoder().encode(expected).length>60000)return null;
+  // FTS does not index product_id. Scan it once per bounded batch, then
+  // let the original document INSERT trigger rebuild only changed rows.
+  const writes=[
+    target.prepare("UPDATE cove_query_build SET state='building',verified_at=NULL WHERE singleton=1 AND state='verified'"),
+    target.prepare("DELETE FROM catalog_search_fts WHERE product_id IN (SELECT value FROM json_each(?))").bind(publicIds),
+    target.prepare("DELETE FROM catalog_search_documents WHERE "+filter).bind(publicIds),
+    ...insertStatements(target,spec,values),
+    target.prepare("INSERT INTO cove_query_delta_guard(product_ids,expected_rows) VALUES(?,?)").bind(publicIds,expected),
+    target.prepare("DELETE FROM cove_query_summary"),
+    target.prepare("INSERT INTO cove_query_summary "+SUMMARY_SELECT),
+    target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=?,verified_at=? WHERE singleton=1 AND state='building'").bind(live.epoch,live.revision,clock()),
+  ];
+  return {writes,documents:current.length,revisions:journal.length};
+}
 /** One owner cron invocation. No new primary writer or remote SQL endpoint.
  * At most two pages per tick in production; a changing source restarts the
  * bounded rebuild, never certifies an inconsistent corpus. While building,
@@ -91,6 +131,14 @@ export async function refreshCatalogQueryTick(source,target,{maxPages=2,maxWallM
     };
     if(r.phase==="idle"&&b.state==="verified"&&same(stamp(b),sourceStamp))return {state:"current",pages,revision:sourceStamp.revision};
     if(r.phase==="idle"&&b.state!=="verified")throw Error("catalog_refresh_initial_build_not_verified");
+    if(r.phase==="idle"&&b.state==="verified"){
+      const delta=await documentDelta(source,target,b,sourceStamp,clock);
+      if(delta?.changed)return {state:"source-changed",pages};
+      if(delta){
+        await advance("idle",0,null,delta.writes,sourceStamp);
+        return {state:"delta-published",pages:1,revision:sourceStamp.revision,documents:delta.documents,revisions:delta.revisions};
+      }
+    }
     if(r.phase!=="idle"&&b.state!=="building")throw Error("catalog_refresh_build_state");
     if(r.phase==="idle"||!same(stamp(r),sourceStamp)){
       await advance("clear",0,null,[

@@ -1,5 +1,5 @@
 import {
-  queryFacets,
+  queryFacetsWithCount,
   defaultScope,
   categorySource,
   catalogAggregatePlan,
@@ -334,7 +334,21 @@ export async function quarantineCatalogResponse(
   // without forcing the page's ordering index for an unordered aggregate.
   let count = (page - 1) * limit + Math.min(result.results.length, limit);
   const defaults = territory === "US" && !q ? summary : undefined;
-  if (defer && hasNext) count++;
+  // The availability facet retains every selected predicate. Its materialized
+  // candidate is also the exact count set: never scan the same set twice.
+  const aggregates =
+    includeFacets && !defer
+      ? await queryFacetsWithCount(
+          db,
+          projection,
+          index && !q && territory !== "AU" ? joins.replace(" INDEXED BY " + index, "") : joins,
+          where.slice(filters.where.length),
+          values.slice(filters.binds.length),
+          defaults,
+        )
+      : null;
+  if (aggregates) count = aggregates.total;
+  else if (defer && hasNext) count++;
   else if (defaults && defaultScope(filters)) count = defaults.total;
   else if (hasNext || (page > 1 && !result.results.length)) {
     const countJoins =
@@ -373,19 +387,7 @@ export async function quarantineCatalogResponse(
   p.delete("deferCount");
   p.set("page", String(page + 1));
   return reply({
-    ...(includeFacets && !defer
-      ? {
-          facets: await queryFacets(
-            db,
-            projection,
-            index && !q && territory !== "AU" ? joins.replace(" INDEXED BY " + index, "") : joins,
-            where.slice(filters.where.length),
-            values.slice(filters.binds.length),
-            defaults,
-          ),
-          facetsPending: false,
-        }
-      : {}),
+    ...(aggregates ? { facets: aggregates.facets, facetsPending: false } : {}),
     results,
     count,
     countPending: defer && hasNext,

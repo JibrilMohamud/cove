@@ -1026,9 +1026,9 @@ async function readingStats(env: CoveEnv, userId: string, url: URL) {
   const recent = sessionRows.results.slice(0, 50);
   const recentTitles = await db
     .prepare(
-      "SELECT d.external_book_id,d.title FROM catalog_search_documents d WHERE d.external_book_id IN (SELECT s.book_id FROM reading_sessions s WHERE s.user_id=? AND s.ended_at>=? AND s.started_at<=? ORDER BY s.started_at DESC LIMIT 50)",
+      "SELECT d.external_book_id,d.title FROM catalog_search_documents d WHERE d.external_book_id IN (SELECT value FROM json_each(?))",
     )
-    .bind(userId, since, until)
+    .bind(JSON.stringify([...new Set(recent.map((session) => session.book_id))]))
     .all<{ external_book_id: string; title: string }>();
   const titles = new Map(
     recentTitles.results.map((entry) => [entry.external_book_id, entry.title]),

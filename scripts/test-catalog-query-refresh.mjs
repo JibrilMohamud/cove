@@ -17,7 +17,7 @@ function adapter(db,{before=()=>{},after=()=>{},primary=true}={}){
   const a={prepare,async batch(items){db.exec("BEGIN");try{const results=items.map(x=>x.execute());db.exec("COMMIT");return results;}catch(e){db.exec("ROLLBACK");throw e;}},withSession(mode){assert.equal(mode,"first-primary");return a;}};
   return a;
 }
-function fixture(){
+function fixture(populate=()=>{}){
   const s=new DatabaseSync(":memory:"),t=new DatabaseSync(":memory:");
   for(const db of [s,t]){
     db.exec(schema);
@@ -31,11 +31,13 @@ function fixture(){
       INSERT INTO catalog_search_documents VALUES('prd_gutenberg_1','1','Old','','Jane Austen','','','','Fiction','classic','description','available',0,'USD',0,0,0,'2026-01-01','2026-01-01',NULL,NULL,1,2,3,4,5,6);
     `);
   }
+  populate(s);populate(t);
   s.exec("ALTER TABLE asset_versions ADD COLUMN asset_id TEXT");
   s.exec(file("0002_source_revision.sql"));
+  s.exec(file("0006_source_document_delta.sql"));
   t.exec(summary);
   t.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1").run(s.prepare("SELECT epoch FROM cove_query_revision").get().epoch);
-  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));
+  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));t.exec(file("0007_target_document_delta.sql"));
   return {s,t,a:adapter(s),b:adapter(t)};
 }
 async function finish(a,b,maxPages=2){
@@ -107,7 +109,7 @@ test("replica receipts, concurrent lease and stale guard fail closed",async()=>{
 
 test("an equal-count corrupt FTS corpus cannot be published",async()=>{
   const {s,t,a,b}=fixture();
-  s.exec("UPDATE catalog_search_documents SET title='New'");
+  s.exec("UPDATE editions SET title='New'; UPDATE catalog_search_documents SET title='New'");
   for(let i=0;i<140;i++){
     const r=await refreshCatalogQueryTick(a,b,{maxPages:1});
     if(r.state==="publish")break;
@@ -116,5 +118,84 @@ test("an equal-count corrupt FTS corpus cannot be published",async()=>{
   t.exec("UPDATE catalog_search_fts SET title='Corrupt'");
   await assert.rejects(refreshCatalogQueryTick(a,b),/fts_content_mismatch/);
   assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"building");
+  s.close();t.close();
+});
+
+test("identity-preserving document updates publish atomically without full catalog rebuild",async()=>{
+  const {s,t,a,b}=fixture();
+  s.exec("UPDATE catalog_search_documents SET title='New',fore_bestseller_score=10");
+  s.exec("UPDATE catalog_search_documents SET description='changed'");
+  const r=await refreshCatalogQueryTick(a,b,{maxPages:1});
+  assert.equal(r.state,"delta-published");
+  assert.equal(r.documents,1);
+  assert.equal(r.revisions,2);
+  assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,2);
+  assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"New");
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'new'").get().n,1);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'old'").get().n,0);
+  s.exec("UPDATE catalog_search_documents SET suppressed=1");
+  assert.equal((await refreshCatalogQueryTick(a,b)).state,"delta-published");
+  assert.equal(t.prepare("SELECT total FROM cove_query_summary").get().total,0);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts").get().n,0);
+  s.exec("UPDATE catalog_search_documents SET suppressed=0");
+  assert.equal((await refreshCatalogQueryTick(a,b)).state,"delta-published");
+  assert.equal(t.prepare("SELECT total FROM cove_query_summary").get().total,1);
+  s.close();t.close();
+});
+test("journal gaps, structural changes and identifier changes cannot use delta",async()=>{
+  for(const mutation of ["UPDATE editions SET title='New'","UPDATE catalog_search_documents SET external_book_id='different'","UPDATE catalog_search_documents SET rowid=rowid+10","UPDATE catalog_search_documents SET title='New'; DELETE FROM cove_query_document_delta"]){
+    const {s,t,a,b}=fixture();s.exec(mutation);
+    assert.equal((await refreshCatalogQueryTick(a,b,{maxPages:1})).state,"clear");
+    assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"building");
+    s.close();t.close();
+  }
+});
+test("delta verification aborts the whole transaction on wrong FTS output",async()=>{
+  const {s,t,a,b}=fixture();
+  t.exec("DROP TRIGGER cove_query_fts_insert");
+  s.exec("UPDATE catalog_search_documents SET title='New'");
+  await assert.rejects(refreshCatalogQueryTick(a,b),/catalog delta exact verification failed/);
+  assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"verified");
+  assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,0);
+  assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"Old");
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'old'").get().n,1);
+  s.close();t.close();
+});
+
+test("bounded delta at 82,247-document synthetic catalog scale",async()=>{
+  const {s,t,a,b}=fixture(db=>db.exec(`
+    BEGIN;
+    WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<82247)
+    INSERT INTO products SELECT 'prd_gutenberg_'||i,'ed_gutenberg_'||i,'ebook','active','gutenberg',CAST(i AS TEXT),'p'||i FROM n;
+    INSERT INTO editions SELECT edition_id,NULL,'Synthetic '||source_external_id,'en','available','press',NULL,NULL,NULL,NULL FROM products WHERE id<>'prd_gutenberg_1';
+    INSERT INTO edition_categories SELECT edition_id,'c',0 FROM products WHERE id<>'prd_gutenberg_1';
+    INSERT INTO edition_languages SELECT edition_id,'en','content' FROM products WHERE id<>'prd_gutenberg_1';
+    INSERT INTO catalog_search_documents SELECT id,source_external_id,'Synthetic '||source_external_id,'','Author','','','','Fiction','classic','synthetic description','available',0,'USD',0,0,0,'2026-01-01','2026-01-01',NULL,NULL,1,2,3,4,5,6 FROM products WHERE id<>'prd_gutenberg_1';
+    COMMIT;
+  `));
+  s.exec("UPDATE catalog_search_documents SET title='Updated unique',suppressed=1 WHERE product_id='prd_gutenberg_82247'");
+  s.exec("UPDATE catalog_search_documents SET title='Updated visible' WHERE product_id='prd_gutenberg_82246'");
+  const start=performance.now(),r=await refreshCatalogQueryTick(a,b,{maxPages:1});
+  const elapsed=performance.now()-start;
+  assert.equal(r.state,"delta-published");
+  assert.equal(r.documents,2);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_documents").get().n,82247);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts").get().n,82246);
+  assert.equal(t.prepare("SELECT total FROM cove_query_summary").get().total,82246);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'updated'").get().n,1);
+  assert.deepEqual(t.prepare("SELECT product_id,title,suppressed FROM catalog_search_documents ORDER BY product_id").all(),s.prepare("SELECT product_id,title,suppressed FROM catalog_search_documents ORDER BY product_id").all());
+  console.log("COVE_SYNTHETIC_DELTA "+JSON.stringify({documents:82247,changed:r.documents,elapsedMs:Math.round(elapsed)}));
+  s.close();t.close();
+});
+test("source changes after journal capture cannot publish the captured delta",async()=>{
+  const {s,t,b}=fixture();
+  s.exec("UPDATE catalog_search_documents SET title='First'");
+  let changed=false;
+  const racing=adapter(s,{after(sql){if(!changed&&sql.startsWith('SELECT "product_id","external_book_id"')){changed=true;s.exec("UPDATE catalog_search_documents SET title='Second'");}}});
+  assert.equal((await refreshCatalogQueryTick(racing,b)).state,"source-changed");
+  assert.ok(changed);
+  assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,0);
+  assert.equal((await refreshCatalogQueryTick(adapter(s),b)).state,"delta-published");
+  assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"Second");
   s.close();t.close();
 });

@@ -229,7 +229,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
   };
   const canonical = scoped(env.PRIMARY_DB);
   const primary = env.READER_STATE_DB
-    ? partitionReaderState(canonical, scoped(env.READER_STATE_DB))
+    ? partitionReaderState(canonical, scoped(env.READER_STATE_DB), env.COVE_READER_ACTIVITY_ENABLED === "1")
     : canonical;
   const fenced =
     env.COVE_LEGACY_AUDIO_ENABLED === "1"
