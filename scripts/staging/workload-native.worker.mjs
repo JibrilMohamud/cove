@@ -1,11 +1,14 @@
 /* eslint-disable prettier/prettier -- Fixed, ephemeral QA commands; no arbitrary SQL or customer data. */
+import {PROTOCOL,PROTOCOL_HEADER,PATHS,commandBodyValid} from "./workload-native-protocol.mjs";
 import {refreshCatalogQueryTick} from "../release/catalog-query-refresh.mjs";
 import {partitionReaderState,eraseReaderState,READER_STATE_DB_ID} from "../../src/storefront-strangler/production-audio-domain.mjs";
 import {restoreReadingBackup} from "../../src/features/fore/reading-restore.server.ts";
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const deny=async(fn,code)=>{let denied=false;try{await fn();}catch(e){denied=String(e).includes(code);}check(denied,"expected_denial_"+code);};
 const count=async(db,sql)=>(await db.prepare(sql).first()).n;
-const result=body=>Response.json(body,{headers:{"cache-control":"no-store"}});
+const responseHeaders={"cache-control":"no-store",[PROTOCOL_HEADER]:PROTOCOL};
+const result=(body,status=200)=>Response.json(body,{status,headers:responseHeaders});
+const denied=()=>new Response(null,{status:404,headers:responseHeaders});
 async function activity(env){
   const p=env.SOURCE,s=env.READER;
   const old=partitionReaderState(p,s,false);
@@ -42,38 +45,18 @@ async function activity(env){
   check(await count(s,"SELECT COUNT(*) n FROM reading_goals")===0,"old_owner_erasure");
   return {sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true};
 }
-// Workers may expose a zero-length POST as a stream, not null. Reject
-// any payload without buffering it. Only authenticated fixed commands reach
-// this check; no request bytes become SQL or other command parameters.
-async function emptyCommandBody(req){
-  const length=req.headers.get("content-length");
-  if(length!==null&&length!=="0")return false;
-  if(req.body===null)return true;
-  const reader=req.body.getReader();
-  try{
-    for(let i=0;i<8;i++){
-      const {done,value}=await reader.read();
-      if(done)return true;
-      if(value?.byteLength!==0)return false;
-    }
-    return false;
-  }catch{return false;}
-  finally{
-    // Do not wait for a hostile stream producer to acknowledge cancellation.
-    void reader.cancel().catch(()=>{});
-    reader.releaseLock();
-  }
-}
 export default {async fetch(req,env){
-  const url=new URL(req.url);
-  const expires=Number(env.EXPIRES);
-  if(!Number.isFinite(expires)||Date.now()>=expires||env.QA_ONLY!=="1"||typeof env.GATE!=="string"||!env.GATE||url.search||req.headers.get("authorization")!=="Bearer "+env.GATE)return new Response(null,{status:404});
-  if(req.method==="GET"&&url.pathname==="/ready")return result({ready:true});
-  if(req.method!=="POST"||!["/tick","/activity"].includes(url.pathname)||!(await emptyCommandBody(req)))return new Response(null,{status:404});
+  const url=new URL(req.url),expires=Number(env.EXPIRES);
+  if(!Number.isFinite(expires)||Date.now()>=expires||env.QA_ONLY!=="1"||typeof env.GATE!=="string"||!env.GATE||req.headers.get("authorization")!=="Bearer "+env.GATE)return denied();
+  if(url.search||req.method!=="POST"||!PATHS.includes(url.pathname))return result({error:"native_command_route_or_method"},400);
+  if(!(await commandBodyValid(req)))return result({error:"native_command_protocol_body"},400);
   try{
+    // Readiness uses exactly the same HTTP method, auth, content type and
+    // body parser as the mutating commands, but does not mutate a database.
+    if(url.pathname==="/ready")return result({ready:true,protocol:PROTOCOL});
     if(url.pathname==="/activity")return result({activity:await activity(env)});
     const start=Date.now();
     const refresh=await refreshCatalogQueryTick(env.SOURCE,env.CATALOG,{maxPages:16,maxWallMs:15000});
     return result({refresh,elapsedMs:Date.now()-start});
-  }catch(e){return Response.json({error:String(e?.message||"native_acceptance_error").slice(0,200)},{status:500,headers:{"cache-control":"no-store"}});}
+  }catch(e){return result({error:String(e?.message||"native_acceptance_error").slice(0,200)},500);}
 }};

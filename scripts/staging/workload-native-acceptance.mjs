@@ -4,6 +4,7 @@ import {randomBytes} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {mkdirSync,readFileSync,writeFileSync,existsSync,rmSync} from "node:fs";
 import {build} from "esbuild";
+import {PROTOCOL,PROTOCOL_HEADER,commandOptions} from "./workload-native-protocol.mjs";
 import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,seedBatch} from "./workload-native-fixture.mjs";
 const account="f51e8ccbc394e2d6016ff8c2c303d54b";
 const env=process.env,run=env.GITHUB_RUN_ID,attempt=env.GITHUB_RUN_ATTEMPT;
@@ -83,6 +84,53 @@ if(process.argv.includes("--cleanup")){
       const check=await api("GET",pathOf(role),d1Token);
       assert.equal(check.name,safeName(role));assert.equal(check.uuid,d.uuid);
     }
+    await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",outfile:dir+"/worker.mjs"});
+    const gate=randomBytes(32).toString("hex"),expires=Date.now()+55*60000;
+    const config={name,account_id:account,main:"worker.mjs",compatibility_date:"2026-11-15",workers_dev:true,preview_urls:false,routes:[],observability:{enabled:false},vars:{QA_ONLY:"1",EXPIRES:String(expires)},d1_databases:Object.entries(state.databases).map(([role,database_id])=>({binding:role.toUpperCase(),database_id,database_name:safeName(role)}))};
+    writeFileSync(dir+"/wrangler.jsonc",JSON.stringify(config),{mode:0o600});
+    writeFileSync(dir+"/secrets.json",JSON.stringify({GATE:gate}),{mode:0o600});
+    // Track before deployment: cleanup is run-scoped even if Wrangler returns an error.
+    state.worker=true;persist();
+    try{execFileSync("npm",["exec","--yes","--package=wrangler@4.151.0","--","wrangler","deploy","--config",dir+"/wrangler.jsonc","--secrets-file",dir+"/secrets.json"],{env:{...env,CLOUDFLARE_API_TOKEN:workerToken,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_SEND_METRICS:"false"},stdio:"pipe",timeout:180000});}
+    catch{throw Error("qa_worker_deploy_failed");}
+    const settings=await api("GET","/workers/scripts/"+name+"/settings",workerToken);
+    const actual=settings.bindings.filter(b=>b.type==="d1").map(b=>[b.name,b.database_id]).sort();
+    assert.deepEqual(actual,config.d1_databases.map(b=>[b.binding,b.database_id]).sort());
+    assert.ok(settings.bindings.every(b=>["d1","plain_text","secret_text"].includes(b.type)));
+    assert.ok(settings.bindings.some(b=>b.name==="GATE"&&b.type==="secret_text"));
+    assert.ok(settings.bindings.some(b=>b.name==="QA_ONLY"&&b.type==="plain_text"&&b.text==="1"));
+    assert.ok(settings.bindings.some(b=>b.name==="EXPIRES"&&b.type==="plain_text"&&b.text===String(expires)));
+    const origin="https://"+name+".cove-qa-reads.workers.dev";
+    const call=async(path)=>{
+      const r=await fetch(origin+path,{...commandOptions(path,gate),signal:AbortSignal.timeout(30000)});
+      const marker=r.headers.get(PROTOCOL_HEADER);
+      // Distinguish a provider/intermediary rejection or wrong deployed
+      // module from an explicit rejection by the current QA Worker.
+      if(marker!==PROTOCOL)throw Error("qa_transport_"+path.slice(1)+"_unmarked_http_"+r.status);
+      const body=await r.json().catch(()=>null);
+      if(r.status!==200||!body)throw Error("qa_worker_"+path.slice(1)+"_http_"+r.status+"_"+String(body?.error||"invalid_response").slice(0,200));
+      return body;
+    };
+    let ready=false,last="unavailable";
+    for(let i=0;i<20&&!ready;i++){
+      try{const response=await call("/ready");ready=response.ready===true&&response.protocol===PROTOCOL;if(!ready)throw Error("qa_readiness_protocol_mismatch");}
+      catch(e){
+        last=String(e?.message||"transport");
+        // Do not retry authenticated protocol denials or application errors.
+        if(last.startsWith("qa_worker_")||last==="qa_readiness_protocol_mismatch")throw e;
+      }
+      if(!ready)await new Promise(r=>setTimeout(r,1000));
+    }
+    assert.ok(ready,"native QA readiness: "+last);
+    const unauthorized=await fetch(origin+"/ready",{...commandOptions("/ready","invalid-token"),signal:AbortSignal.timeout(5000)});
+    assert.equal(unauthorized.status,404);
+    assert.equal(unauthorized.headers.get(PROTOCOL_HEADER),PROTOCOL);
+    const malformed=await fetch(origin+"/ready",{...commandOptions("/ready",gate),body:"{}",signal:AbortSignal.timeout(5000)});
+    assert.equal(malformed.status,400);
+    assert.equal(malformed.headers.get(PROTOCOL_HEADER),PROTOCOL);
+    assert.equal((await malformed.json()).error,"native_command_protocol_body");
+    report.checks.transport={protocol:PROTOCOL,authenticatedPost:true,unauthorizedDenied:true,malformedDenied:true};save();
+    console.log("Authenticated native POST protocol passed; seeding full-size synthetic catalog");
     for(const role of ["source","catalog"]){
       await sql(role,catalog("0001_candidate.sql"));await sql(role,DIMENSIONS);
       for(let lo=1;lo<=DOCUMENTS;lo+=2000)await sql(role,seedBatch(lo,Math.min(lo+1999,DOCUMENTS)));
@@ -101,30 +149,8 @@ if(process.argv.includes("--cleanup")){
     await sql("reader","UPDATE cove_reader_cutover SET state='active',verified_at=1");
     await sql("reader",reader("0003_activity_target.sql"));
     report.checks.fullSizeSeed=DOCUMENTS;save();
-    await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",outfile:dir+"/worker.mjs"});
-    const gate=randomBytes(32).toString("hex"),expires=Date.now()+45*60000;
-    const config={name,account_id:account,main:"worker.mjs",compatibility_date:"2026-11-15",workers_dev:true,preview_urls:false,routes:[],observability:{enabled:false},vars:{QA_ONLY:"1",EXPIRES:String(expires)},d1_databases:Object.entries(state.databases).map(([role,database_id])=>({binding:role.toUpperCase(),database_id,database_name:safeName(role)}))};
-    writeFileSync(dir+"/wrangler.jsonc",JSON.stringify(config),{mode:0o600});
-    writeFileSync(dir+"/secrets.json",JSON.stringify({GATE:gate}),{mode:0o600});
-    // Track before deployment: cleanup is run-scoped even if Wrangler returns an error.
-    state.worker=true;persist();
-    try{execFileSync("npm",["exec","--yes","--package=wrangler@4.151.0","--","wrangler","deploy","--config",dir+"/wrangler.jsonc","--secrets-file",dir+"/secrets.json"],{env:{...env,CLOUDFLARE_API_TOKEN:workerToken,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_SEND_METRICS:"false"},stdio:"pipe",timeout:180000});}
-    catch{throw Error("qa_worker_deploy_failed");}
-    const settings=await api("GET","/workers/scripts/"+name+"/settings",workerToken);
-    const actual=settings.bindings.filter(b=>b.type==="d1").map(b=>[b.name,b.database_id]).sort();
-    assert.deepEqual(actual,config.d1_databases.map(b=>[b.binding,b.database_id]).sort());
-    assert.ok(settings.bindings.every(b=>["d1","plain_text","secret_text"].includes(b.type)));
-    const origin="https://"+name+".cove-qa-reads.workers.dev";
-    const call=async(path,method="POST")=>{
-      const r=await fetch(origin+path,{method,headers:{authorization:"Bearer "+gate},...(method==="POST"?{body:""}:{}),redirect:"error",signal:AbortSignal.timeout(30000)});
-      const body=await r.json().catch(()=>null);if(r.status!==200)throw Error("qa_worker_http_"+path.slice(1)+"_"+r.status+"_"+String(body?.error||"").slice(0,200));return body;
-    };
-    let ready=false;
-    for(let i=0;i<20&&!ready;i++){try{ready=(await call("/ready","GET")).ready===true;}catch{}if(!ready)await new Promise(r=>setTimeout(r,1000));}
-    assert.ok(ready,"native QA readiness");
-    assert.equal((await fetch(origin+"/ready",{redirect:"error",signal:AbortSignal.timeout(5000)})).status,404);
-    // Readiness alone does not prove POST routing. Record an actual native
-    // current-generation tick before any source mutation.
+    console.log("Full-size fixture seeded; beginning native D1 acceptance");
+    // Record an actual native current-generation tick before any mutation.
     assert.equal((await call("/tick")).refresh.state,"current");
     report.checks.nativeCurrentTick=true;save();
     console.log("Native current-generation tick passed; starting bounded delta");
@@ -145,6 +171,7 @@ if(process.argv.includes("--cleanup")){
     let published=false,ticks=0;
     for(;ticks<180;ticks++){
       const x=await call("/tick");if(x.refresh.state==="published"){published=true;break;}
+      if(ticks%10===0){report.checks.rebuildProgress={ticks:ticks+1,state:x.refresh.state,pages:x.refresh.pages};save();console.log("Native rebuild checkpoint",JSON.stringify(report.checks.rebuildProgress));}
       assert.ok(x.refresh.pages<=16,"bounded refresh");
       if(Date.now()>expires-120000)throw Error("qa_refresh_deadline");
     }
