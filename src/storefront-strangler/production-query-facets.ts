@@ -60,15 +60,17 @@ export async function queryFacetsWithCount(
   params: unknown[],
   summary?: QuerySummary,
 ): Promise<{ facets: SearchFacets; total: number }> {
+  // Start from the already materialized matching editions. Otherwise SQLite
+  // can scan every category/language membership before probing the candidate.
   const specs = {
     categories:
-      "SELECT c.name value,count(DISTINCT x.product_id) count FROM candidate x JOIN edition_categories ec ON ec.edition_id=x.edition_id JOIN categories c ON c.id=ec.category_id GROUP BY c.name ORDER BY count DESC,value LIMIT 40",
+      "SELECT c.name value,count(DISTINCT x.product_id) count FROM candidate x CROSS JOIN edition_categories ec ON ec.edition_id=x.edition_id CROSS JOIN categories c ON c.id=ec.category_id GROUP BY c.name ORDER BY count DESC,value LIMIT 40",
     languages:
-      "SELECT el.language_code value,count(DISTINCT x.product_id) count FROM candidate x JOIN edition_languages el ON el.edition_id=x.edition_id AND el.kind='content' GROUP BY el.language_code ORDER BY count DESC,value LIMIT 30",
+      "SELECT el.language_code value,count(DISTINCT x.product_id) count FROM candidate x CROSS JOIN edition_languages el ON el.edition_id=x.edition_id AND el.kind='content' GROUP BY el.language_code ORDER BY count DESC,value LIMIT 30",
     publishers:
       "SELECT publisher value,count(*) count FROM candidate WHERE publisher<>'' GROUP BY publisher ORDER BY count DESC,value LIMIT 30",
     series:
-      "SELECT s.name value,count(DISTINCT x.product_id) count FROM candidate x JOIN series_memberships sm ON sm.edition_id=x.edition_id JOIN series s ON s.id=sm.series_id GROUP BY s.name ORDER BY count DESC,value LIMIT 30",
+      "SELECT s.name value,count(DISTINCT x.product_id) count FROM candidate x CROSS JOIN series_memberships sm ON sm.edition_id=x.edition_id CROSS JOIN series s ON s.id=sm.series_id GROUP BY s.name ORDER BY count DESC,value LIMIT 30",
     formats:
       "SELECT format value,count(*) count FROM candidate GROUP BY format ORDER BY count DESC,value LIMIT 20",
     availability:
