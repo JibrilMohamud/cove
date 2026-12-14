@@ -68,7 +68,7 @@ function insertStatements(db,spec,values){
 // a gap and uses the existing verified full rebuild. Never infer coverage.
 export const MAX_DELTA_REVISIONS=64;
 export const MAX_DELTA_DOCUMENTS=32;
-async function documentDelta(source,target,build,live){
+async function documentDelta(source,target,build,live,clock){
   const from=build.source_revision,to=live.revision;
   if(build.source_epoch!==live.epoch||!Number.isSafeInteger(from)||from<0||to<=from||to-from>MAX_DELTA_REVISIONS)return null;
   const journal=await read(source,"SELECT revision,product_id FROM cove_query_document_delta WHERE revision>? AND revision<=? ORDER BY revision",[from,to],true);
@@ -99,7 +99,7 @@ async function documentDelta(source,target,build,live){
     target.prepare("INSERT INTO cove_query_delta_guard(product_ids,expected_rows) VALUES(?,?)").bind(publicIds,expected),
     target.prepare("DELETE FROM cove_query_summary"),
     target.prepare("INSERT INTO cove_query_summary "+SUMMARY_SELECT),
-    target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=?,verified_at=? WHERE singleton=1 AND state='building'").bind(live.epoch,live.revision,Date.now()),
+    target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=?,verified_at=? WHERE singleton=1 AND state='building'").bind(live.epoch,live.revision,clock()),
   ];
   return {writes,documents:current.length,revisions:journal.length};
 }
@@ -132,7 +132,7 @@ export async function refreshCatalogQueryTick(source,target,{maxPages=2,maxWallM
     if(r.phase==="idle"&&b.state==="verified"&&same(stamp(b),sourceStamp))return {state:"current",pages,revision:sourceStamp.revision};
     if(r.phase==="idle"&&b.state!=="verified")throw Error("catalog_refresh_initial_build_not_verified");
     if(r.phase==="idle"&&b.state==="verified"){
-      const delta=await documentDelta(source,target,b,sourceStamp);
+      const delta=await documentDelta(source,target,b,sourceStamp,clock);
       if(delta?.changed)return {state:"source-changed",pages};
       if(delta){
         await advance("idle",0,null,delta.writes,sourceStamp);
