@@ -33,9 +33,10 @@ function fixture(){
   }
   s.exec("ALTER TABLE asset_versions ADD COLUMN asset_id TEXT");
   s.exec(file("0002_source_revision.sql"));
+  s.exec(file("0006_source_document_delta.sql"));
   t.exec(summary);
   t.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1").run(s.prepare("SELECT epoch FROM cove_query_revision").get().epoch);
-  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));
+  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));t.exec(file("0007_target_document_delta.sql"));
   return {s,t,a:adapter(s),b:adapter(t)};
 }
 async function finish(a,b,maxPages=2){
@@ -107,7 +108,7 @@ test("replica receipts, concurrent lease and stale guard fail closed",async()=>{
 
 test("an equal-count corrupt FTS corpus cannot be published",async()=>{
   const {s,t,a,b}=fixture();
-  s.exec("UPDATE catalog_search_documents SET title='New'");
+  s.exec("UPDATE editions SET title='New'; UPDATE catalog_search_documents SET title='New'");
   for(let i=0;i<140;i++){
     const r=await refreshCatalogQueryTick(a,b,{maxPages:1});
     if(r.state==="publish")break;
@@ -116,5 +117,46 @@ test("an equal-count corrupt FTS corpus cannot be published",async()=>{
   t.exec("UPDATE catalog_search_fts SET title='Corrupt'");
   await assert.rejects(refreshCatalogQueryTick(a,b),/fts_content_mismatch/);
   assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"building");
+  s.close();t.close();
+});
+
+test("identity-preserving document updates publish atomically without full catalog rebuild",async()=>{
+  const {s,t,a,b}=fixture();
+  s.exec("UPDATE catalog_search_documents SET title='New',fore_bestseller_score=10");
+  s.exec("UPDATE catalog_search_documents SET description='changed'");
+  const r=await refreshCatalogQueryTick(a,b,{maxPages:1});
+  assert.equal(r.state,"delta-published");
+  assert.equal(r.documents,1);
+  assert.equal(r.revisions,2);
+  assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,2);
+  assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"New");
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'new'").get().n,1);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'old'").get().n,0);
+  s.exec("UPDATE catalog_search_documents SET suppressed=1");
+  assert.equal((await refreshCatalogQueryTick(a,b)).state,"delta-published");
+  assert.equal(t.prepare("SELECT total FROM cove_query_summary").get().total,0);
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts").get().n,0);
+  s.exec("UPDATE catalog_search_documents SET suppressed=0");
+  assert.equal((await refreshCatalogQueryTick(a,b)).state,"delta-published");
+  assert.equal(t.prepare("SELECT total FROM cove_query_summary").get().total,1);
+  s.close();t.close();
+});
+test("journal gaps, structural changes and identifier changes cannot use delta",async()=>{
+  for(const mutation of ["UPDATE editions SET title='New'","UPDATE catalog_search_documents SET external_book_id='different'","UPDATE catalog_search_documents SET rowid=rowid+10","UPDATE catalog_search_documents SET title='New'; DELETE FROM cove_query_document_delta"]){
+    const {s,t,a,b}=fixture();s.exec(mutation);
+    assert.equal((await refreshCatalogQueryTick(a,b,{maxPages:1})).state,"clear");
+    assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"building");
+    s.close();t.close();
+  }
+});
+test("delta verification aborts the whole transaction on wrong FTS output",async()=>{
+  const {s,t,a,b}=fixture();
+  t.exec("DROP TRIGGER cove_query_fts_insert");
+  s.exec("UPDATE catalog_search_documents SET title='New'");
+  await assert.rejects(refreshCatalogQueryTick(a,b),/catalog delta exact verification failed/);
+  assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"verified");
+  assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,0);
+  assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"Old");
+  assert.equal(t.prepare("SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'old'").get().n,1);
   s.close();t.close();
 });
