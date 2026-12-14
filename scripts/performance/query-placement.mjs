@@ -8,7 +8,9 @@ let digest;
 for (let trial = 0; trial < 3; trial++) {
   const locations = Object.entries(cities)
     .filter(([k]) => rows[k].length < 12)
-    .map(([, city]) => ({ city, country: "US", limit: 6 }));
+    // A Chicago probe can be served by ATL or CMH. Use the wider Chicago
+    // pool from the owned canary campaign. Accept only observed ORD rays.
+    .map(([colo, city]) => ({ city, country: "US", limit: colo === "ORD" ? 30 : 6 }));
   if (!locations.length) break;
   const start = await fetch(endpoint, {
     method: "POST",
@@ -34,7 +36,10 @@ for (let trial = 0; trial < 3; trial++) {
     if (result.status !== "in-progress") break;
   }
   assert.equal(result.status, "finished");
+  const routing = {};
   for (const { probe, result: r } of result.results) {
+    const outcome = String(r.statusCode || r.status);
+    routing[outcome] = (routing[outcome] || 0) + 1;
     if (probe.country !== "US" || r.statusCode !== 200 || r.truncated || r.status !== "finished")
       continue;
     const ray = Object.entries(r.headers).find(([k]) => k.toLowerCase() === "cf-ray")?.[1];
@@ -52,6 +57,7 @@ for (let trial = 0; trial < 3; trial++) {
       rows[colo].push(pair);
     }
   }
+  console.log("Routing", routing);
 }
 for (const [colo, samples] of Object.entries(rows)) {
   const stats = {};
