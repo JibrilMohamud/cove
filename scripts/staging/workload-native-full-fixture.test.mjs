@@ -81,7 +81,7 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     }
     assert.ok(published,"full rebuild did not finish within the hosted campaign's tick budget");
     const live=one(source,"SELECT epoch,revision FROM cove_query_revision");
-    assert.deepEqual(one(target,"SELECT state,source_epoch,source_revision FROM cove_query_build"),{state:"verified",source_epoch:live.epoch,source_revision:live.revision});
+    assert.deepEqual({...one(target,"SELECT state,source_epoch,source_revision FROM cove_query_build")},{state:"verified",source_epoch:live.epoch,source_revision:live.revision});
     assert.equal(one(target,"SELECT title FROM editions WHERE id='ed_gutenberg_1'").title,"Final");
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_documents").n,DOCUMENTS);
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_fts").n,DOCUMENTS-1);
