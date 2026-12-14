@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
+    "version": "55af5359-59ea-49b8-91d8-c9b54443518d",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "96f805e8305ab84c3e22f80d6b90e31a74715c7730da4bb27e8f0b73450d84ef",
+    "moduleSha256": "d5b2ac330ea392cb7dbef69cbd7cbd9dbf37aa8a13236c232f74e837782d7003",
     "firstPaintProviderIdentity": {
-      "etag": "a2cf8afb329a7ba65b1b1fcb83bded79b36e34b26e7782a767ea1d681c116e7f",
-      "sourceSha": "e6ffcd19d6f8a3200b49c2f225d9d91a2a53f43f"
+      "etag": "1cace56e1e0745fe5b4cdf0d5461b677cd23d1073b49f95dae3e34cf13239f4b",
+      "sourceSha": "3c5889c63243be456aa1289a891f35e5b8894f9f"
     }
   },
   "gateway": {
@@ -108,23 +108,24 @@
     "primaryBound": false
   },
   "ownerMaintenanceRefresh": {
-    "transition": "legacy-audio-domain-serving",
-    "sourceSha": "e6ffcd19d6f8a3200b49c2f225d9d91a2a53f43f",
-    "testedPullRequest": 1030,
-    "ownerBuildRunId": 49169454013,
-    "previousServingOwnerVersion": "01756182-8351-4abf-9af0-4d73bf309613",
-    "bindingCountPreserved": 58,
+    "transition": "catalog-query-reader-sync",
+    "sourceSha": "3c5889c63243be456aa1289a891f35e5b8894f9f",
+    "testedPullRequest": 1032,
+    "ownerBuildRunId": 49183500052,
+    "previousServingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
+    "bindingCountPreserved": 61,
     "providerBindingsIdentical": false,
-    "providerVersionObservedAt": "2026-12-13T22:06:56.441Z",
+    "providerVersionObservedAt": "2026-12-14T00:16:00.856207Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
     "addedBindings": [
-      "LEGACY_AUDIO_DB",
-      "COVE_LEGACY_AUDIO_ENABLED",
-      "COVE_LEGACY_AUDIO_DB_ID"
+      "CATALOG_QUERY_DB",
+      "COVE_CATALOG_QUERY_DB_ID",
+      "READER_STATE_DB",
+      "COVE_READER_STATE_DB_ID"
     ],
-    "totalBindingCount": 61,
+    "totalBindingCount": 65,
     "queue": {
       "name": "cove-ops-http-buffer-v1",
       "id": "ece32bca0ec243c3a96de89b26f748de",
@@ -138,7 +139,8 @@
       "retryDelaySeconds": 10,
       "hostedDuplicateAndRetryVerified": true,
       "liveDeliveryVerified": true
-    }
+    },
+    "deploymentId": "3440e394-e80f-4fdb-9540-dc80f9748977"
   },
   "catalogIsolationEnrollment": {
     "testedPullRequest": 1027,
@@ -352,7 +354,7 @@
   "legacyAudioIsolationEnrollment": {
     "targetDb": "5010a8f5-2e84-4691-89e0-5af6cb8825a6",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
-    "servingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
+    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
     "sourceSealed": true,
     "targetActive": true,
     "verifiedAtMs": 1797199608381,
@@ -416,5 +418,69 @@
     "publicCatalogVerified": true,
     "allOwnerSchedulesHealthy": true,
     "independentlyAuthorizedScopes": 0
+  },
+  "audioServingOwnerMaintenanceRefresh": {
+    "transition": "legacy-audio-domain-serving",
+    "sourceSha": "e6ffcd19d6f8a3200b49c2f225d9d91a2a53f43f",
+    "testedPullRequest": 1030,
+    "ownerBuildRunId": 49169454013,
+    "previousServingOwnerVersion": "01756182-8351-4abf-9af0-4d73bf309613",
+    "bindingCountPreserved": 58,
+    "providerBindingsIdentical": false,
+    "providerVersionObservedAt": "2026-12-13T22:06:56.441Z",
+    "activeTrafficPercent": 100,
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "addedBindings": [
+      "LEGACY_AUDIO_DB",
+      "COVE_LEGACY_AUDIO_ENABLED",
+      "COVE_LEGACY_AUDIO_DB_ID"
+    ],
+    "totalBindingCount": 61,
+    "queue": {
+      "name": "cove-ops-http-buffer-v1",
+      "id": "ece32bca0ec243c3a96de89b26f748de",
+      "consumer": "cove-legal-authority-production",
+      "consumerId": "96eb4bcc87844cf08dd80ba36f50e8d3",
+      "deadLetterQueue": "cove-ops-http-buffer-v1-dlq",
+      "maxConcurrency": 1,
+      "batchSize": 30,
+      "maxWaitTimeMs": 5000,
+      "maxRetries": 3,
+      "retryDelaySeconds": 10,
+      "hostedDuplicateAndRetryVerified": true,
+      "liveDeliveryVerified": true
+    }
+  },
+  "relationalCatalog": {
+    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+    "rows": 1025511,
+    "documents": 82247,
+    "indexed": 82246,
+    "epoch": "279f7ead781c4411d398f886999561a9",
+    "revision": 0,
+    "verifiedAtMs": 1797206345000,
+    "sqlComparisons": 58,
+    "usDefaultCount": 77656
+  },
+  "readerSync": {
+    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
+    "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
+    "sourceSealed": true,
+    "targetActive": true,
+    "rollbackRequiresReconciliation": true,
+    "verifiedAtMs": 1797207411000,
+    "verifiedRows": {
+      "sync_entity_policies": 11,
+      "sync_clients": 0,
+      "sync_records": 1,
+      "sync_mutations": 1,
+      "sync_conflicts": 0,
+      "reader_settings": 0,
+      "sync_download_metadata": 0
+    },
+    "sequenceAtCutover": 1
   }
 }
