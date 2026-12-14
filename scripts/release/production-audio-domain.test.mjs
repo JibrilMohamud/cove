@@ -134,7 +134,9 @@ test("isolated reader sync preserves cursor, refuses mixed commits and fences la
   source.exec(schema);
   target.exec(schema);
   source.exec(readFileSync("infra/reader-state/0002_source.sql", "utf8"));
-  source.exec("CREATE TABLE products(id TEXT PRIMARY KEY); INSERT INTO products VALUES('a')");
+  source.exec(
+    "CREATE TABLE fixture_business(id TEXT PRIMARY KEY); INSERT INTO fixture_business VALUES('a')",
+  );
   const db = partitionReaderState(adapter(source), adapter(target));
   const env = { READER_STATE_DB: adapter(target), COVE_READER_STATE_DB_ID: READER_STATE_DB_ID };
   await assert.rejects(db.prepare("SELECT * FROM sync_clients").all(), /cutover_not_active/);
@@ -148,10 +150,10 @@ test("isolated reader sync preserves cursor, refuses mixed commits and fences la
   const insert = (user) =>
     routed.prepare("INSERT INTO reader_settings VALUES(?,'theme','1',1,NULL,'now')").bind(user);
   assert.throws(
-    () => routed.batch([insert("u"), routed.prepare("DELETE FROM products")]),
+    () => routed.batch([insert("u"), routed.prepare("DELETE FROM fixture_business")]),
     /cross_domain_batch/,
   );
-  assert.equal((await routed.prepare("SELECT id FROM products").first()).id, "a");
+  assert.equal((await routed.prepare("SELECT id FROM fixture_business").first()).id, "a");
   await routed.batch([insert("u"), insert("v")]);
   const append = () =>
     routed
