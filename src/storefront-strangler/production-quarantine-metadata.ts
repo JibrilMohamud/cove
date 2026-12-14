@@ -1,4 +1,9 @@
-import { queryFacets } from "./production-query-facets";
+import {
+  queryFacets,
+  defaultScope,
+  categorySource,
+  type QuerySummary,
+} from "./production-query-facets";
 import type { AccountData, CatalogBook } from "../features/fore/client";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { parseSearchInput, buildSqlFilters, d1Sort } from "../features/fore/search.server";
@@ -190,6 +195,7 @@ export async function quarantineCatalogResponse(
   db: CatalogDB,
   preview = false,
   includeFacets = false,
+  summary?: QuerySummary,
 ) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>
@@ -298,8 +304,12 @@ export async function quarantineCatalogResponse(
       : " FROM " +
         base +
         " CROSS JOIN products p ON p.id=d.product_id CROSS JOIN editions e ON e.id=p.edition_id";
+  const categoryIndex = includeFacets && !q && territory === "US" && input.categories.length > 0;
+  const args = categoryIndex ? [...input.categories, ...values] : values;
   const from =
-    joins + " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " + where.join(" AND ");
+    (categoryIndex ? categorySource(input) : joins) +
+    " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " +
+    where.join(" AND ");
   const order =
     input.sort === "relevance" && q
       ? "rank,d.product_id"
@@ -314,7 +324,7 @@ export async function quarantineCatalogResponse(
         order +
         " LIMIT ? OFFSET ?",
     )
-    .bind(...values, limit + 1, (page - 1) * limit)
+    .bind(...args, limit + 1, (page - 1) * limit)
     .all<CatalogRow>();
   const hasNext = result.results.length > limit;
   const defer = preview || p.get("deferCount") === "1";
@@ -322,13 +332,15 @@ export async function quarantineCatalogResponse(
   // triggers unending client polling. Reuse the exact market and filters,
   // without forcing the page's ordering index for an unordered aggregate.
   let count = (page - 1) * limit + Math.min(result.results.length, limit);
+  const defaults = territory === "US" && !q ? summary : undefined;
   if (defer && hasNext) count++;
+  else if (defaults && defaultScope(filters)) count = defaults.total;
   else if (hasNext || (page > 1 && !result.results.length)) {
     const countFrom =
       index && territory !== "AU" && !q ? from.replace(" INDEXED BY " + index, "") : from;
     const total = await db
       .prepare("SELECT COUNT(*) AS total" + countFrom)
-      .bind(...values)
+      .bind(...args)
       .first<{ total: number }>();
     if (!total || !Number.isSafeInteger(total.total) || total.total < 0)
       throw Error("catalog_count_unavailable");
@@ -363,6 +375,7 @@ export async function quarantineCatalogResponse(
             index && !q && territory !== "AU" ? joins.replace(" INDEXED BY " + index, "") : joins,
             where.slice(filters.where.length),
             values.slice(filters.binds.length),
+            defaults,
           ),
           facetsPending: false,
         }
@@ -590,15 +603,15 @@ export async function quarantineCatalogPresentationResponse(
       const db = (env.CATALOG_QUERY_DB as unknown as ShadowRevisionDb).withSession("first-primary");
       const receipt = await db
         .prepare(
-          "SELECT source_epoch,source_revision FROM cove_query_build WHERE singleton=1 AND state='verified' AND verified_at>0",
+          "SELECT source_epoch,source_revision,s.* FROM cove_query_build CROSS JOIN cove_query_summary s WHERE singleton=1 AND state='verified' AND verified_at>0",
         )
-        .first<{ source_epoch: string; source_revision: number }>();
+        .first<QuerySummary & { source_epoch: string; source_revision: number }>();
       if (
         receipt &&
         /^[a-f0-9]{32}$/.test(receipt.source_epoch) &&
         Number.isSafeInteger(receipt.source_revision)
       ) {
-        const response = await quarantineCatalogResponse(request, db, preview, true);
+        const response = await quarantineCatalogResponse(request, db, preview, true, receipt);
         const live = await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
           .withSession("first-primary")
           .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")

@@ -1,10 +1,29 @@
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import {
   buildSqlFilters,
+  parseSearchInput,
   type SearchInput,
   type SearchFacets,
 } from "../features/fore/search.server";
 
+export type QuerySummary = { total: number } & Record<keyof SearchFacets, string | null>;
+const baseline = buildSqlFilters({
+  ...parseSearchInput(new URL("https://catalog.invalid/")),
+  territory: "",
+  currency: "",
+});
+export function defaultScope(filters: ReturnType<typeof buildSqlFilters>) {
+  return JSON.stringify(filters) === JSON.stringify(baseline);
+}
+// Filter from the matching edition index instead of probing every product
+// when a selected category has few or no members.
+export function categorySource(input: SearchInput) {
+  return (
+    " FROM (SELECT DISTINCT ec.edition_id FROM categories c JOIN edition_categories ec ON ec.category_id=c.id WHERE c.name IN (" +
+    input.categories.map(() => "?").join(",") +
+    ")) selected CROSS JOIN products p ON p.edition_id=selected.edition_id CROSS JOIN catalog_search_documents d ON d.product_id=p.id CROSS JOIN editions e ON e.id=p.edition_id"
+  );
+}
 // Share one scan across dimensions with identical predicates. An active facet
 // excludes its own selection while retaining territory, FTS and all other filters.
 export async function queryFacets(
@@ -13,6 +32,7 @@ export async function queryFacets(
   joins: string,
   scope: string[],
   params: unknown[],
+  summary?: QuerySummary,
 ): Promise<SearchFacets> {
   const specs = {
     categories:
@@ -30,7 +50,11 @@ export async function queryFacets(
     price:
       "SELECT json_object('min',min(price_minor),'max',max(price_minor),'currency',max(currency)) FROM candidate HAVING count(*)>0",
   };
-  const groups = new Map<string, { where: string[]; binds: unknown[]; fields: string[] }>();
+  const result: Record<string, unknown> = {};
+  const groups = new Map<
+    string,
+    { where: string[]; binds: unknown[]; fields: string[]; source: string }
+  >();
   for (const key of Object.keys(specs) as (keyof typeof specs)[]) {
     const selected =
       key === "price"
@@ -38,9 +62,21 @@ export async function queryFacets(
         : key === "availability"
           ? input
           : { ...input, [key]: [] };
-    const { where, binds } = buildSqlFilters(selected);
+    const filters = buildSqlFilters(selected);
+    if (summary && defaultScope(filters)) {
+      const value = summary[key];
+      result[key] = value === null ? null : JSON.parse(value);
+      continue;
+    }
+    const { where, binds } = filters;
     const id = JSON.stringify([where, binds]);
-    const group = groups.get(id) ?? { where, binds, fields: [] as string[] };
+    const indexed = selected.categories.length > 0 && !joins.includes("catalog_search_fts");
+    const group = groups.get(id) ?? {
+      where,
+      binds: indexed ? [...selected.categories, ...binds] : binds,
+      fields: [] as string[],
+      source: indexed ? categorySource(selected) : joins,
+    };
     group.fields.push(
       key === "price"
         ? "(" + specs.price + ") price"
@@ -48,12 +84,11 @@ export async function queryFacets(
     );
     groups.set(id, group);
   }
-  const result: Record<string, unknown> = {};
-  for (const { where, binds, fields } of groups.values()) {
+  for (const { where, binds, fields, source } of groups.values()) {
     const row = await db
       .prepare(
         "WITH candidate AS MATERIALIZED (SELECT d.product_id,e.id edition_id,p.format,pub.name publisher,d.availability,d.price_minor,d.currency" +
-          joins +
+          source +
           " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " +
           [...where, ...scope].join(" AND ") +
           ") SELECT " +

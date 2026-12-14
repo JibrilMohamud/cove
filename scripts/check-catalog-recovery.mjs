@@ -290,6 +290,7 @@ console.log(
  `);
     }
   }
+  independent.exec(readFileSync("infra/catalog-query/0004_candidate_summary.sql", "utf8"));
   primary.exec(readFileSync("infra/catalog-query/0002_source_revision.sql", "utf8"));
   const epoch = primary.prepare("SELECT epoch FROM cove_query_revision").get().epoch;
   independent
@@ -333,6 +334,10 @@ console.log(
     assert.equal(response.status, 200);
     return response.json();
   }
+  const baseline = await browse("sort=popular&limit=1");
+  assert.equal(baseline.count, 3);
+  assert.equal(baseline.facets.languages.length, 2);
+  assert.equal((await browse("category=Fiction&limit=1")).count, 3);
   const filtered = await browse(
     "q=Austen&language=en&category=Fiction&publisher=House&series=Classics&limit=1",
   );
