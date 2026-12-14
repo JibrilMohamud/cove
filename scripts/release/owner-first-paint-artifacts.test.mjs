@@ -237,6 +237,9 @@ test("repository manifest satisfies the same identity contract as the live verif
   if (releaseDeployment.catalogRefreshEnrollment) {
     bindings.push({ name: "COVE_CATALOG_QUERY_REFRESH_ENABLED", type: "plain_text", text: "1" });
   }
+  if (releaseDeployment.readerActivityEnrollment) {
+    bindings.push({ name: "COVE_READER_ACTIVITY_ENABLED", type: "plain_text", text: "1" });
+  }
   const active = { versionId: id, percentage: 100, bindings };
   const version = {
     id,
@@ -271,6 +274,36 @@ test("repository manifest satisfies the same identity contract as the live verif
       },
       (a, m) => {
         m.catalogRefreshEnrollment.targetDb = m.primaryD1;
+      },
+    ]) {
+      const a = structuredClone(active),
+        m = structuredClone(releaseDeployment);
+      mutate(a, m);
+      assert.throws(() => assertReviewedServingOwner(a, version, m, previous));
+    }
+  }
+  if (releaseDeployment.readerActivityEnrollment) {
+    for (const mutate of [
+      (a, m) => {
+        a.bindings.find((b) => b.name === "COVE_READER_ACTIVITY_ENABLED").text = "0";
+      },
+      (a, m) => {
+        delete m.readerActivityEnrollment;
+      },
+      (a, m) => {
+        m.readerActivityEnrollment.sourceSealed = false;
+      },
+      (a, m) => {
+        m.readerActivityEnrollment.targetActive = false;
+      },
+      (a, m) => {
+        m.readerActivityEnrollment.targetDb = m.primaryD1;
+      },
+      (a, m) => {
+        m.readerActivityEnrollment.sameRoutingRollbackVersion = "wrong";
+      },
+      (a, m) => {
+        m.readerActivityEnrollment.nativeOwnerRouteRegressionPassed = false;
       },
     ]) {
       const a = structuredClone(active),
