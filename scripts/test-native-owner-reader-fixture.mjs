@@ -46,6 +46,8 @@ export async function proveNativeOwnerReader({
   backendToken,
   production = false,
   recoveryBook,
+  stateDb = db,
+  activityIsolated = false,
 }) {
   async function call(path, value, expected = 200, authenticated = true, method) {
     const response = await client.fetch("https://fixture.invalid/api/fore" + path, {
@@ -93,7 +95,7 @@ export async function proveNativeOwnerReader({
   await call("/reader/settings", { clientId, key: "fontSize", value: 22, expectedVersion: 0 });
   await call("/reader/settings", { clientId, key: "fontSize", value: 30, expectedVersion: 0 }, 409);
   assert.deepEqual(
-    await db
+    await stateDb
       .prepare(
         "SELECT value_json,version FROM reader_settings WHERE user_id=? AND setting_key='fontSize'",
       )
@@ -180,6 +182,43 @@ export async function proveNativeOwnerReader({
       recoveryHighlight: true,
       recoveryShareState: true,
     });
+    if (activityIsolated) {
+      const year = new Date().getUTCFullYear(), id = "00000000-0000-4000-8000-000000000071";
+      const startedAt = new Date(Date.now() - 120000).toISOString();
+      const endedAt = new Date(Date.now() - 60000).toISOString();
+      const session = { id, bookId: recoveryBook.id, mode: "read", startedAt, endedAt, activeSeconds: 45, wordsRead: 100 };
+      await call("/sessions", session, 401, false, "PUT");
+      await call("/goals", { year, books: 7 }, 401, false, "PUT");
+      await call("/account/export", undefined, 401, false);
+      await call("/goals", { year, books: 7 }, 200, true, "PUT");
+      await call("/sessions", session, 200, true, "PUT");
+      await call("/sessions", session, 200, true, "PUT");
+      await call("/sessions", { ...session, startedAt: new Date(Date.parse(startedAt)-1000).toISOString() }, 409, true, "PUT");
+      const stats = await call("/stats?days=7");
+      assert.equal(stats.goal.target, 7);
+      assert.ok(stats.sessions.some((s) => s.id === id && s.seconds === 45 && s.words === 100));
+      const imported = "00000000-0000-4000-8000-000000000072";
+      const backup = { dryRun: false, confirm: true, backup: { schema: "fore-account-export", version: 4, reading: {
+        sessions: [{ id: imported, book_id: recoveryBook.id, mode: "read", started_at: startedAt, ended_at: endedAt, active_seconds: 30, words_read: 70 }],
+        goals: [{ year: year + 1, books: 8 }],
+      } } };
+      await call("/account/restore", backup, 401, false);
+      const preview = await call("/account/restore", { ...backup, dryRun: true });
+      assert.equal(preview.counts.session, 1);
+      assert.equal(preview.counts.goal, 1);
+      await call("/account/restore", backup);
+      await call("/account/restore", backup);
+      const exported = await call("/account/export");
+      assert.equal(exported.reading.sessions.filter((s) => [id, imported].includes(s.id)).length, 2);
+      assert.ok(exported.reading.goals.some((g) => g.year === year && g.books === 7));
+      assert.ok(exported.reading.goals.some((g) => g.year === year+1 && g.books === 8));
+      for (const [table,expected] of [["reading_sessions",2],["reading_goals",2]]) {
+        assert.equal((await db.prepare("SELECT COUNT(*) n FROM "+table+" WHERE user_id=?").bind(nativeReaderId).first()).n,0);
+        assert.equal((await stateDb.prepare("SELECT COUNT(*) n FROM "+table+" WHERE user_id=?").bind(nativeReaderId).first()).n,expected);
+      }
+      assert.equal((await stateDb.prepare("SELECT COUNT(*) n FROM reading_sessions WHERE user_id='forged-platform-user'").first()).n,0);
+      Object.assign(rows,{nativeActivityIsolation:true,activitySessionReplay:true,activityStats:true,activityExport:true,activityRestoreReplay:true,activityUnauthenticatedDenied:true});
+    }
   }
   if (!production) {
     const product = await db

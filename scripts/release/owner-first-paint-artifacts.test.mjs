@@ -234,6 +234,9 @@ test("repository manifest satisfies the same identity contract as the live verif
       ];
     }
   }
+  if (releaseDeployment.catalogRefreshEnrollment) {
+    bindings.push({ name: "COVE_CATALOG_QUERY_REFRESH_ENABLED", type: "plain_text", text: "1" });
+  }
   const active = { versionId: id, percentage: 100, bindings };
   const version = {
     id,
@@ -249,6 +252,20 @@ test("repository manifest satisfies the same identity contract as the live verif
     },
   };
   assertReviewedServingOwner(active, version, releaseDeployment, previous);
+  if (releaseDeployment.catalogRefreshEnrollment) {
+    for (const mutate of [
+      (a,m) => {a.bindings.find(b=>b.name==="COVE_CATALOG_QUERY_REFRESH_ENABLED").text="0";},
+      (a,m) => {m.catalogRefreshEnrollment.hostedAcceptancePassed=false;},
+      (a,m) => {m.catalogRefreshEnrollment.scheduledTickVerified=false;},
+      (a,m) => {m.catalogRefreshEnrollment.servingOwnerVersion="wrong";},
+      (a,m) => {delete m.catalogRefreshEnrollment;},
+      (a,m) => {m.catalogRefreshEnrollment.targetDb=m.primaryD1;},
+    ]) {
+      const a=structuredClone(active),m=structuredClone(releaseDeployment);
+      mutate(a,m);
+      assert.throws(()=>assertReviewedServingOwner(a,version,m,previous));
+    }
+  }
   if (previous) {
     for (const mutate of [
       (a, p, m) => {

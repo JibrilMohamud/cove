@@ -36,6 +36,10 @@ const production = quarantine || process.argv.includes("--production-maintenance
 const productionPrimaryLabel = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const literary = "22222222-2222-4222-8222-222222222222";
 const isolatedAudio = quarantine ? "5010a8f5-2e84-4691-89e0-5af6cb8825a6" : null;
+const isolatedReader = process.argv.includes("--isolated-reader-activity")
+  ? "4c970037-20e6-45fb-a117-ee17658c2aab"
+  : null;
+if (isolatedReader) assert.ok(quarantine, "Reader activity test requires recovery owner");
 // D1 exec treats each line as a command. Compact only lexical whitespace;
 // preserve quoted values and remove comments outside strings/identifiers.
 function compactSql(input) {
@@ -188,6 +192,10 @@ try {
           COVE_LEGAL_WRITER_PRIMARY_ID: primary,
           COVE_RIGHTS_OWNER_TEST_EXPIRES_AT: String(Date.now() + 840000),
         }),
+    ...(isolatedReader ? {
+      COVE_READER_STATE_DB_ID: isolatedReader,
+      COVE_READER_ACTIVITY_ENABLED: "1",
+    } : {}),
     FORE_BACKEND_TOKEN_SHA256: tokenHash,
     FORE_OFFLINE_AUDIO_SIGNING_JWK: JSON.stringify(fixtureSigningJwk),
     FORE_AUTH_MODE: "supabase",
@@ -215,6 +223,7 @@ try {
       PRIMARY_DB: primary,
       ...(production ? { LITERARY_CONTENT_DB: literary } : {}),
       ...(isolatedAudio ? { LEGACY_AUDIO_DB: isolatedAudio } : {}),
+      ...(isolatedReader ? { READER_STATE_DB: isolatedReader } : {}),
     },
     durableObjects: { LEGAL_AUTHORITY: { className: "CoveLegalAuthority", useSQLite: true } },
     ...(quarantine
@@ -335,6 +344,25 @@ try {
       compactSql(readFileSync("infra/legacy-audio/0002_primary_write_seal.sql", "utf8")),
     );
     await db.prepare("UPDATE cove_legacy_audio_cutover SET state='sealed'").run();
+  }
+  let stateDb = db;
+  if (isolatedReader) {
+    stateDb = await mf.getD1Database("READER_STATE_DB", "owner");
+    await stateDb.exec(compactSql(readFileSync("infra/reader-state/0001_target.sql", "utf8")));
+    for (const table of ["sync_entity_policies", "sync_clients", "sync_records", "sync_mutations", "sync_conflicts", "reader_settings", "sync_download_metadata"]) {
+      for (const row of raw.prepare("SELECT * FROM " + table).all()) {
+        const columns = Object.keys(row);
+        await stateDb.prepare("INSERT INTO " + table + "(" + columns.join(",") + ") VALUES(" + columns.map(() => "?").join(",") + ")").bind(...columns.map((c) => row[c])).run();
+      }
+    }
+    await stateDb.prepare("UPDATE cove_reader_cutover SET state='active',verified_at=1").run();
+    await db.exec(compactSql(readFileSync("infra/reader-state/0002_source.sql", "utf8")));
+    await db.prepare("UPDATE cove_reader_source SET state='sealed'").run();
+    await stateDb.exec(compactSql(readFileSync("infra/reader-state/0003_activity_target.sql", "utf8")));
+    await db.exec(compactSql(readFileSync("infra/reader-state/0004_activity_source.sql", "utf8")));
+    await db.prepare("UPDATE cove_reader_activity_source SET state='held'").run();
+    await stateDb.prepare("UPDATE cove_reader_activity_cutover SET state='active',verified_at=1").run();
+    await db.prepare("UPDATE cove_reader_activity_source SET state='sealed'").run();
   }
   let client = await mf.getWorker("caller");
   let ownerClient = await mf.getWorker("owner");
@@ -594,6 +622,8 @@ try {
         backendToken,
         production,
         recoveryBook: approved,
+        stateDb,
+        activityIsolated: !!isolatedReader,
       });
       // Revoke only in this disposable native fixture: recovery must consult
       // current evidence instead of treating its earlier response as a grant.
@@ -880,6 +910,7 @@ try {
         operationalRows: counts,
         readerRows,
         ownerNativeD1Bindings: 1,
+        readerActivityIsolated: !!isolatedReader,
         runtime: "workerd",
         compatibilityDate: "2026-10-17",
         migrations: migrations.length,

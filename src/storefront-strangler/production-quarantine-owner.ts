@@ -134,7 +134,11 @@ export function quarantineCustomerRecoveryRoute(request: Request) {
 /** Ordinary customer data is independently authenticated and privacy-scoped by
  * its existing handler. It does not publish distribution grants or assets. */
 export function quarantineCustomerFeatureRoute(request: Request) {
-  const path = new URL(request.url).pathname.replace(/^\/api\/fore/, "");
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/fore/, "");
+  // Personal backup operations retain the original identity and entitlement checks.
+  if (!url.search && ((request.method === "GET" && path === "/account/export") ||
+      (request.method === "POST" && path === "/account/restore"))) return true;
   if (request.method === "GET")
     return (
       [

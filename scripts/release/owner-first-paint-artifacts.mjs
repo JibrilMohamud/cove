@@ -83,11 +83,29 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
     assert.equal(before.length, isolated ? 61 : 58);
     assert.equal(receipt.bindingCountPreserved, isolated ? 61 : 58);
     assert.equal(receipt.totalBindingCount, isolated ? 65 : 61);
-    assert.equal(active.bindings.length, isolated ? 65 : 61);
+    const extra = [];
+    if (isolated && manifest.catalogRefreshEnrollment) {
+      const refresh = manifest.catalogRefreshEnrollment;
+      assert.equal(refresh.servingOwnerVersion, manifest.owner.version);
+      assert.equal(refresh.sourceDb, manifest.primaryD1);
+      assert.equal(refresh.targetDb, manifest.relationalCatalog.targetDb);
+      assert.equal(refresh.sourceJournalInstalled, true);
+      assert.equal(refresh.hostedAcceptancePassed, true);
+      assert.equal(refresh.hostedCleanupVerified, true);
+      assert.match(refresh.hostedAcceptanceSha, /^[a-f0-9]{40}$/);
+      assert.match(refresh.hostedArtifactSha256, /^[a-f0-9]{64}$/);
+      assert.ok(Number.isSafeInteger(refresh.hostedAcceptanceRunId) && refresh.hostedAcceptanceRunId > 0);
+      assert.equal(refresh.scheduledTickVerified, true);
+      assert.equal(refresh.runtimeFlag, "COVE_CATALOG_QUERY_REFRESH_ENABLED");
+      extra.push(refresh.runtimeFlag);
+      assert.deepEqual(active.bindings.find((b) => b.name === refresh.runtimeFlag),
+        { name: refresh.runtimeFlag, type: "plain_text", text: "1" });
+    }
+    assert.equal(active.bindings.length, (isolated ? 65 : 61) + extra.length);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
-    assert.equal(new Set(active.bindings.map((b) => b.name)).size, isolated ? 65 : 61);
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, (isolated ? 65 : 61) + extra.length);
     assert.deepEqual(
-      ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name))),
+      ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name) && !extra.includes(b.name))),
       ordered(before),
       "Existing owner binding changed",
     );
