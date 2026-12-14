@@ -388,6 +388,17 @@ try {
       .prepare("UPDATE cove_reader_activity_cutover SET state='active',verified_at=1")
       .run();
     await db.prepare("UPDATE cove_reader_activity_source SET state='sealed'").run();
+    await db.exec(
+      compactSql(readFileSync("infra/reader-state/0005_projection_source.sql", "utf8")),
+    );
+    await stateDb.exec(
+      compactSql(readFileSync("infra/reader-state/0006_projection_target.sql", "utf8")),
+    );
+    const { epoch } = await db.prepare("SELECT epoch FROM cove_reader_revision").first();
+    await stateDb
+      .prepare("INSERT INTO cove_reader_projection VALUES(1,?,0,'active')")
+      .bind(epoch)
+      .run();
   }
   let client = await mf.getWorker("caller");
   let ownerClient = await mf.getWorker("owner");
