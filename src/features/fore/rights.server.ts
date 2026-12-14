@@ -194,7 +194,7 @@ export function requestStorefrontTerritory(request: Request, fallback = "US") {
 async function canonicalTerritoryFromDb(db: CatalogDB, raw: string) {
   const code = normalizeTerritoryCode(raw);
   // Resolve the alias and validate the resulting live territory in one read.
-  // The LEFT JOIN retains the canonical code for the existing denial message.
+  // Preserve the canonical code for the existing denial message, even if absent.
   const row = await db
     .prepare(
       "SELECT r.code,t.is_sellable FROM (SELECT COALESCE(NULLIF((SELECT territory_code FROM territory_aliases WHERE alias_code=?),''),?) code) r LEFT JOIN territories t ON t.code=r.code",

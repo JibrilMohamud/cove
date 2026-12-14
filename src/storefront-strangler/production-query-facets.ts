@@ -6,10 +6,11 @@ import {
   type SearchFacets,
 } from "../features/fore/search.server";
 
-export type QuerySummary = { total: number; source_epoch?: string; source_revision?: number } & Record<
-  keyof SearchFacets,
-  string | null
->;
+export type QuerySummary = {
+  total: number;
+  source_epoch?: string;
+  source_revision?: number;
+} & Record<keyof SearchFacets, string | null>;
 const baseline = buildSqlFilters({
   ...parseSearchInput(new URL("https://catalog.invalid/")),
   territory: "",
@@ -129,10 +130,7 @@ export async function queryFacetsWithCount(
             parsed.length <= 40 &&
             parsed.every(
               (x) =>
-                x &&
-                typeof x.value === "string" &&
-                Number.isSafeInteger(x.count) &&
-                x.count > 0,
+                x && typeof x.value === "string" && Number.isSafeInteger(x.count) && x.count > 0,
             )
           ) {
             result[key] = parsed;

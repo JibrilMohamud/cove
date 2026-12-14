@@ -308,9 +308,7 @@ export async function quarantineCatalogResponse(
   const categoryIndex = includeFacets && !q && territory === "US" && input.categories.length > 0;
   // categorySource already enforces the selected categories with an exact
   // distinct-edition relation. Do not probe membership a second time per row.
-  const pageFilters = categoryIndex
-    ? buildSqlFilters({ ...projection, categories: [] })
-    : filters;
+  const pageFilters = categoryIndex ? buildSqlFilters({ ...projection, categories: [] }) : filters;
   const args = categoryIndex
     ? [...input.categories, ...pageFilters.binds, ...values.slice(filters.binds.length)]
     : values;
