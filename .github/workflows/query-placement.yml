@@ -29,7 +29,7 @@ jobs:
     needs: contract
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -47,3 +47,4 @@ jobs:
           path: artifacts/query-placement/evidence.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
