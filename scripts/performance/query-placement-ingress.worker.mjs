@@ -28,7 +28,7 @@ export default {
       if (!(await env.LIMITER.limit({ key: "route" })).success)
         return reply({ error: "rate-limit" }, 429);
       return reply({
-        schema: "cove.query-placement-route.v2",
+        schema: "cove.query-placement-route.v3",
         colo,
         country,
         revision: env.REVISION,
@@ -38,7 +38,7 @@ export default {
     if (!colos.includes(colo) || (expected !== "ANY" && colo !== expected))
       return reply(
         {
-          schema: "cove.query-placement-rejected.v2",
+          schema: "cove.query-placement-rejected.v3",
           colo,
           country,
           expected,
@@ -47,10 +47,23 @@ export default {
         },
         409,
       );
-    if (!(await env.LIMITER.limit({ key: "campaign" })).success)
-      return reply({ error: "rate-limit" }, 429);
+    // Each request runs three original four-pair blocks. Charge three
+    // quota units before issuing any catalog work; the 24-unit/minute
+    // binding therefore retains its existing workload allowance.
+    if (!(await env.LIMITER.limit({ key: "campaign", delta: 3 })).success)
+      return reply(
+        {
+          schema: "cove.query-placement-rate-limited.v3",
+          colo,
+          country,
+          expected,
+          revision: env.REVISION,
+          upstreamRequests: 0,
+        },
+        429,
+      );
     const rows = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 12; i++) {
       const pair = {};
       for (const mode of i % 2 ? ["smart", "edge"] : ["edge", "smart"]) {
         const started = performance.now();
@@ -67,10 +80,11 @@ export default {
       rows.push(pair);
     }
     return reply({
-      schema: "cove.query-placement.v2",
+      schema: "cove.query-placement.v3",
       colo,
       country,
       revision: env.REVISION,
+      receipt: crypto.randomUUID(),
       rows,
     });
   },

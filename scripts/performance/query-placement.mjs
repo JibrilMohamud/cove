@@ -6,7 +6,11 @@ import { pathToFileURL } from "node:url";
 const endpoint = "https://api.globalping.io/v1/measurements";
 const target = "cove-query-geo.cove-jibrilmohamud.workers.dev";
 export const colos = ["ORD", "LAX", "DFW", "IAD"];
+export const requiredPairs = 12;
 const cities = { ORD: "Chicago", LAX: "Los Angeles", DFW: "Dallas", IAD: "Ashburn" };
+// Actual ORD ingress observed in run 49200694898, not city-label inference.
+// Two networks returned timed ORD receipts; one returned route-only ORD.
+const knownOrdNetworks = [36352, 63949, 63473];
 const midwest = [
   "Milwaukee",
   "Madison",
@@ -19,12 +23,15 @@ const midwest = [
   "South Bend",
   "Fort Wayne",
 ];
+const probeBudget = 160;
+const batchLimit = 8;
 const location = (city, limit) => ({ country: "US", city, limit });
 
 export function observation(item) {
   const r = item.result || {};
-  const ray = Object.entries(r.headers || {}).find(([k]) => k.toLowerCase() === "cf-ray")?.[1];
-  const ingress = /-([A-Z]{3})$/.exec(Array.isArray(ray) ? ray[0] : ray || "")?.[1];
+  const rawRay = Object.entries(r.headers || {}).find(([k]) => k.toLowerCase() === "cf-ray")?.[1];
+  const ray = Array.isArray(rawRay) ? rawRay[0] : rawRay;
+  const ingress = /-([A-Z]{3})$/.exec(ray || "")?.[1];
   let body;
   try {
     if (!r.truncated && r.status === "finished") body = JSON.parse(r.rawBody);
@@ -33,55 +40,62 @@ export function observation(item) {
     country: item.probe?.country,
     city: item.probe?.city,
     asn: item.probe?.asn,
+    providerStatus: r.status,
     status: r.statusCode,
+    ray,
     ingress,
+    truncated: Boolean(r.truncated),
+    bodyPresent: Boolean(r.rawBody),
+    detail: typeof r.rawOutput === "string" ? r.rawOutput.slice(0, 512) : undefined,
     body,
   };
 }
-export function routeCandidate(item, revision, ipVersion) {
-  const o = observation(item);
-  if (
-    o.status !== 200 ||
-    o.country !== "US" ||
-    o.body?.country !== "US" ||
-    o.body.schema !== "cove.query-placement-route.v2" ||
-    o.body.revision !== revision ||
-    o.body.colo !== o.ingress ||
-    !colos.includes(o.ingress) ||
-    o.body.upstreamRequests !== 0 ||
-    typeof o.city !== "string" ||
-    !Number.isSafeInteger(o.asn) ||
-    o.asn <= 0
-  )
-    return null;
-  return {
-    colo: o.ingress,
-    ipVersion,
-    location: { country: "US", city: o.city, asn: o.asn, limit: 1 },
-  };
-}
-export function timedPairs(item, revision, expected, digest) {
+
+export function classify(item, revision, expected, digest) {
   const o = observation(item);
   const b = o.body;
   assert.equal(o.country, "US");
-  assert.equal(b?.country, "US");
-  assert.equal(b.revision, revision);
-  assert.equal(b.colo, o.ingress);
+  // No HTTP response is evidence of a provider/transport gap, not a valid
+  // sample and not an attestation that the Worker performed zero work.
+  // Retain it, charge the full request budget, and seek fresh evidence.
+  if (
+    !o.status &&
+    !o.ray &&
+    !o.bodyPresent &&
+    !o.truncated &&
+    ["failed", "offline", "finished"].includes(o.providerStatus)
+  )
+    return { kind: "transport-gap" };
+  if (o.status === 410) throw Error("Diagnostic endpoint expired; reprovision before dispatch");
+  if (o.status === 503) throw Error("Diagnostic endpoint configuration or service failure");
+  assert.equal(b?.country, "US", "Missing or invalid HTTP evidence");
+  assert.equal(b.revision, revision, "Deployed diagnostic revision mismatch");
+  assert.equal(b.colo, o.ingress, "Worker ingress and CF-Ray disagree");
+  assert.equal(typeof o.ingress, "string");
   if (
     o.status === 409 &&
-    b.schema === "cove.query-placement-rejected.v2" &&
+    b.schema === "cove.query-placement-rejected.v3" &&
     b.expected === expected &&
-    (expected === "ANY" ? !colos.includes(b.colo) : b.colo !== expected) &&
+    b.colo !== expected &&
     b.upstreamRequests === 0 &&
-    typeof o.ingress === "string" &&
     !Object.hasOwn(b, "rows")
   )
-    return null;
+    return { kind: "route-rejected" };
+  if (
+    o.status === 429 &&
+    b.schema === "cove.query-placement-rate-limited.v3" &&
+    b.expected === expected &&
+    b.colo === expected &&
+    b.upstreamRequests === 0 &&
+    !Object.hasOwn(b, "rows")
+  )
+    return { kind: "rate-rejected" };
   assert.equal(o.status, 200);
-  assert.equal(b.schema, "cove.query-placement.v2");
-  assert.ok(colos.includes(b.colo), "Timed result must identify an allowed ingress");
-  if (expected !== "ANY") assert.equal(b.colo, expected);
-  assert.equal(b.rows.length, 4);
+  assert.equal(b.schema, "cove.query-placement.v3");
+  assert.equal(b.colo, expected);
+  assert.ok(colos.includes(b.colo));
+  assert.match(b.receipt, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
+  assert.equal(b.rows.length, requiredPairs);
   for (const pair of b.rows) {
     for (const arm of [pair.edge, pair.smart]) {
       assert.match(arm.digest, /^[a-f0-9]{64}$/);
@@ -89,9 +103,10 @@ export function timedPairs(item, revision, expected, digest) {
       assert.equal(arm.digest, digest);
       assert.ok(Number.isFinite(arm.ms) && arm.ms >= 0);
       assert.ok(Number.isFinite(arm.db) && arm.db >= 0);
+      assert.ok(arm.placement === null || typeof arm.placement === "string");
     }
   }
-  return { rows: b.rows, digest, colo: b.colo };
+  return { kind: "accepted", rows: b.rows, digest, receipt: b.receipt };
 }
 
 export async function measure(locations, path, ipVersion, { fetcher = fetch, wait = sleep } = {}) {
@@ -110,6 +125,9 @@ export async function measure(locations, path, ipVersion, { fetcher = fetch, wai
     // The provider explicitly rejected creation: no measurement ID or timed work.
     console.log("Measurement not admitted", path, ipVersion, await start.text());
     return null;
+  }
+  if (start.status === 429) {
+    throw Error("Globalping quota exhausted; see provider rate-limit headers before retrying");
   }
   assert.equal(start.status, 202, "Globalping measurement creation: " + start.status);
   const { id } = await start.json();
@@ -142,46 +160,31 @@ export async function measure(locations, path, ipVersion, { fetcher = fetch, wai
   throw Error("Globalping measurement incomplete: " + id);
 }
 
-const initialLocations = [
-  location("Chicago", 6),
-  ...midwest.slice(0, 3).map((c) => location(c, 3)),
-  ...["LAX", "DFW", "IAD"].map((c) => location(cities[c], 3)),
-];
-const requiredPairs = 12;
-const probeBudget = 220;
-
-function routeProof(o, revision) {
-  return (
-    o.status === 200 &&
-    o.country === "US" &&
-    o.body?.country === "US" &&
-    o.body.schema === "cove.query-placement-route.v2" &&
-    o.body.revision === revision &&
-    typeof o.ingress === "string" &&
-    o.body.colo === o.ingress &&
-    o.body.upstreamRequests === 0
-  );
-}
-
-function targetedPool(colo, round, networks) {
-  const ip = round % 2 === 1 ? 6 : 4;
-  if (round === 0 && networks[colo].size >= 3) {
-    const known = [...networks[colo].values()].filter((c) => c.ipVersion === ip);
-    if (known.length >= 3) {
-      return { ip, locations: known.slice(0, 10).map((c) => c.location) };
-    }
+export function regionalPool(colo, round) {
+  const ip = round % 2 ? 6 : 4;
+  if (colo !== "ORD") return { ip, locations: [location(cities[colo], 3)] };
+  // Alternate known successful networks, larger Chicago city pools, and
+  // surrounding networks. All are hints; only actual ingress admits work.
+  if (round % 4 === 0) {
+    return {
+      ip,
+      locations: [
+        ...knownOrdNetworks.map((asn) => ({ ...location("Chicago", 1), asn })),
+        location("Chicago", 3),
+      ],
+    };
   }
-  if (colo !== "ORD") return { ip, locations: [location(cities[colo], 6)] };
+  if (round % 4 === 1) return { ip, locations: [location("Chicago", batchLimit)] };
   const offset = (Math.floor(round / 2) * 3) % midwest.length;
   const nearby = [...midwest.slice(offset), ...midwest.slice(0, offset)].slice(0, 3);
   return {
     ip,
-    locations: [location("Chicago", 6), ...nearby.map((c) => location(c, 2))],
+    locations: [location("Chicago", 2), ...nearby.map((city) => location(city, 2))],
   };
 }
 
-// Provider reuse takes a measurement ID, not a newly selected city/ASN.
-// Replay the whole admitted cohort and never select or discard by latency.
+// Each admitted request measures the fixed workload at the actual ingress.
+// There is no route discovery/reselection gap between admission and timing.
 export async function collectPlacement({
   revision,
   measure: run,
@@ -193,144 +196,95 @@ export async function collectPlacement({
   assert.match(revision, /^[a-f0-9]{40}$/);
   assert.ok(Number.isSafeInteger(budget) && budget > 0 && budget <= probeBudget);
   const rows = Object.fromEntries(colos.map((c) => [c, []]));
-  const networks = Object.fromEntries(colos.map((c) => [c, new Map()]));
+  const receipts = new Set();
+  const ids = new Set();
   const report = {
+    schema: "cove.query-placement-campaign.v3",
     revision,
-    discovery: [],
-    measurements: [],
-    admissions: [],
+    methodology: "12 alternating paired service calls per actual-ingress receipt",
     budget: { limit: budget, reserved: 0 },
+    measurements: [],
+    outcomes: {},
     regions: {},
     passed: false,
   };
   let digest;
+  let windowCount = 0;
+  let completedAt = 0;
   const missing = () => colos.filter((c) => rows[c].length < requiredPairs);
-  const canSpend = (count) => report.budget.reserved + count <= budget;
-  const ids = new Set();
-  const windows = {
-    route: { count: 0, completed: 0 },
-    timed: { count: 0, completed: 0 },
-  };
 
-  async function pace(path, count) {
-    // The diagnostic binding allows 24 requests per minute. Even if all
-    // selected networks unexpectedly converge on one colo, our own batches
-    // cannot exhaust its allowance. Route and timed keys are independent.
-    assert.ok(count <= 24);
-    const window = path === "/route" ? windows.route : windows.timed;
-    const remaining = Math.max(0, window.completed + 65000 - now());
-    if (!remaining) window.count = 0;
-    if (window.count + count > 24) {
+  async function pace(count) {
+    assert.ok(count > 0 && count <= batchLimit);
+    const remaining = Math.max(0, completedAt + 65000 - now());
+    if (!remaining) windowCount = 0;
+    if (windowCount + count > batchLimit) {
       await pause(remaining);
-      window.count = 0;
+      windowCount = 0;
     }
-    window.count += count;
-    return window;
+    windowCount += count;
   }
 
-  async function admitted(locations, path, ip, count) {
-    if (!canSpend(count)) return null;
-    const window = await pace(path, count);
-    // Reserve requested rather than returned probes, including rejected creation.
+  async function batch(colo, pool) {
+    const count = pool.locations.reduce((sum, l) => sum + l.limit, 0);
+    if (report.budget.reserved + count > budget) return;
+    await pace(count);
     report.budget.reserved += count;
+    const entry = { colo, ip: pool.ip, requested: count, locations: pool.locations };
+    report.measurements.push(entry);
     save(report);
     let m;
     try {
-      m = await run(locations, path, ip);
+      m = await run(pool.locations, "/compare/" + colo, pool.ip);
     } finally {
-      window.completed = now();
+      completedAt = now();
     }
     if (!m) {
-      report.admissions.push({ path, ip, count, accepted: false });
+      entry.admission = "provider-rejected";
       save(report);
-      return null;
+      return;
     }
     assert.match(m.id, /^[a-zA-Z0-9-]{10,100}$/);
     assert.ok(!ids.has(m.id), "Repeated measurement ID");
     ids.add(m.id);
     assert.equal(m.status, "finished");
     assert.ok(Array.isArray(m.results) && m.results.length <= count);
-    report.admissions.push({ path, ip, count, id: m.id, accepted: true });
-    save(report);
-    return m;
-  }
-
-  async function discover(pool, expected) {
-    const count = pool.locations.reduce((sum, l) => sum + l.limit, 0);
-    assert.ok(count > 0 && count <= 24);
-    const m = await admitted(pool.locations, "/route", pool.ip, count);
-    if (!m) return null;
-    const observations = m.results.map(observation);
-    report.discovery.push({ id: m.id, ip: pool.ip, expected, observations });
-    save(report);
-    const counts = {};
-    for (const o of observations) {
-      const key = (o.ingress || "unknown") + "/" + (o.status || "failed");
-      counts[key] = (counts[key] || 0) + 1;
-      if (o.status === 410) throw Error("Diagnostic endpoint expired; reprovision before dispatch");
-      if (o.status === 503) throw Error("Diagnostic endpoint configuration invalid");
-      if (o.status === 200) {
-        assert.equal(o.body?.schema, "cove.query-placement-route.v2");
-        assert.equal(o.body?.revision, revision, "Deployed diagnostic revision mismatch");
+    entry.id = m.id;
+    entry.unallocated = count - m.results.length;
+    entry.observations = m.results.map(observation);
+    const errors = [];
+    // Evaluate the entire cohort, including valid samples after a provider
+    // gap. Keep every observation and never replace a bad HTTP receipt.
+    for (const [index, item] of m.results.entries()) {
+      const o = entry.observations[index];
+      try {
+        const result = classify(item, revision, colo, digest);
+        o.outcome = result.kind;
+        if (result.kind === "accepted") {
+          assert.ok(!receipts.has(result.receipt), "Repeated timed receipt");
+          receipts.add(result.receipt);
+          digest = result.digest;
+          rows[colo].push(...result.rows);
+        }
+      } catch (error) {
+        o.outcome = "invalid-http-evidence";
+        o.error = String(error);
+        errors.push(o.error);
       }
-    }
-    console.log("Observed ingress", counts);
-    for (const item of m.results) {
-      const c = routeCandidate(item, revision, pool.ip);
-      if (c) networks[c.colo].set(JSON.stringify(c), c);
-    }
-    // Do not submit a timed cohort containing unverified/unreachable probes.
-    // Route-only failures have issued no catalog work and can be rediscovered.
-    if (observations.some((o) => o.status === 429)) await pause(65000);
-    if (!observations.length || !observations.every((o) => routeProof(o, revision))) return null;
-    const wanted = expected === "ANY" ? missing() : [expected];
-    if (!observations.some((o) => wanted.includes(o.ingress))) return null;
-    return { id: m.id, ip: pool.ip, count: observations.length };
-  }
-
-  async function replay(cohort, expected) {
-    const path = expected === "ANY" ? "/compare" : "/compare/" + expected;
-    const m = await admitted(cohort.id, path, cohort.ip, cohort.count);
-    if (!m) return null;
-    const observations = m.results.map(observation);
-    report.measurements.push({ id: m.id, cohort: cohort.id, expected, observations });
-    save(report);
-    assert.equal(m.results.length, cohort.count, "Incomplete timed cohort");
-    const before = Object.fromEntries(colos.map((c) => [c, rows[c].length]));
-    // Every timed response is final, including failures and slow measurements.
-    // Only attested zero-work routing rejections may be replaced.
-    for (const item of m.results) {
-      const accepted = timedPairs(item, revision, expected, digest);
-      if (!accepted) continue;
-      digest = accepted.digest;
-      rows[accepted.colo].push(...accepted.rows);
+      report.outcomes[o.outcome] = (report.outcomes[o.outcome] || 0) + 1;
     }
     save(report);
-    return colos.filter((c) => rows[c].length > before[c]);
+    console.log("Regional cohort", colo, m.id, entry.observations.map((o) => o.outcome));
+    if (errors.length) throw Error(errors.join("; "));
   }
 
   try {
-    // Discover broadly once and reuse the provider's exact cohort. All four
-    // allowed ingresses contribute; a probe drifting between them is useful.
-    const initial = await discover({ ip: 4, locations: initialLocations }, "ANY");
-    if (initial) await replay(initial, "ANY");
-
-    // Replenish deficits using small, rotating network/IP-family cohorts.
-    // Discovery is driven by missing samples, not merely missing candidates.
-    for (let round = 0; round < 8 && missing().length; round++) {
+    // Round-robin so a rare ingress cannot consume another region's first
+    // opportunity. Stop measuring a region once its real sample gate passes.
+    for (let round = 0; round < 16 && missing().length; round++) {
       for (const colo of missing()) {
-        const pool = targetedPool(colo, round, networks);
-        const count = pool.locations.reduce((sum, l) => sum + l.limit, 0);
-        if (!canSpend(2 * count)) continue;
-        const cohort = await discover(pool, colo);
-        if (!cohort) continue;
-        // Reuse an admitted small cohort for up to three fresh samples.
-        // A zero-work drift on every probe causes new route discovery instead.
-        for (let batch = 0; batch < 3 && rows[colo].length < requiredPairs; batch++) {
-          const gained = await replay(cohort, colo);
-          if (!gained?.includes(colo)) break;
-        }
+        await batch(colo, regionalPool(colo, round));
       }
+      if (report.budget.reserved + 3 > budget) break;
     }
     assert.ok(!missing().length, "Insufficient actual ingress coverage: " + missing().join(", "));
     report.passed = true;
@@ -349,7 +303,12 @@ export async function collectPlacement({
           placement: [...new Set(samples.map((r) => r[mode].placement))],
         };
       }
-      report.regions[colo] = { pairs: samples.length, ...stats, digest };
+      report.regions[colo] = {
+        pairs: samples.length,
+        receipts: samples.length / requiredPairs,
+        ...stats,
+        digest,
+      };
       console.log("COVE_PLACEMENT", JSON.stringify({ colo, ...report.regions[colo] }));
     }
     save(report);
