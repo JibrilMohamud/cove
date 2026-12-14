@@ -105,6 +105,29 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
         { name: refresh.runtimeFlag, type: "plain_text", text: "1" },
       );
     }
+    if (isolated && manifest.readerActivityEnrollment) {
+      const activity = manifest.readerActivityEnrollment;
+      assert.equal(activity.servingOwnerVersion, manifest.owner.version);
+      assert.equal(activity.sourceDb, manifest.primaryD1);
+      assert.equal(activity.targetDb, manifest.readerSync.targetDb);
+      assert.equal(activity.sourceSealed, true);
+      assert.equal(activity.targetActive, true);
+      assert.equal(activity.emptySourceVerified, true);
+      assert.equal(activity.hostedAcceptancePassed, true);
+      assert.equal(
+        activity.hostedAcceptanceRunId,
+        manifest.catalogRefreshEnrollment.hostedAcceptanceRunId,
+      );
+      assert.equal(activity.nativeOwnerRouteRegressionPassed, true);
+      assert.equal(activity.rollbackRequiresReconciliation, true);
+      assert.equal(activity.sameRoutingRollbackVersion, manifest.rollback.ownerVersion);
+      assert.equal(activity.runtimeFlag, "COVE_READER_ACTIVITY_ENABLED");
+      extra.push(activity.runtimeFlag);
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === activity.runtimeFlag),
+        { name: activity.runtimeFlag, type: "plain_text", text: "1" },
+      );
+    }
     assert.equal(active.bindings.length, (isolated ? 65 : 61) + extra.length);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(
