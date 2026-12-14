@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier -- production role and route boundary */
 import { PRODUCTION_LEGAL_PRIMARY } from "./production-disabled-owner-attestation";
 import type { BackendEnv } from "../persistence-backend.worker";
-import { LEGACY_AUDIO_DB_ID } from "./production-audio-domain.mjs";
+import { LEGACY_AUDIO_DB_ID, READER_STATE_DB_ID } from "./production-audio-domain.mjs";
 
 export const PRODUCTION_PRIMARY=PRODUCTION_LEGAL_PRIMARY;
 export const PRODUCTION_OWNER_OBJECT="cove-staged-legal-global-v1";
@@ -60,6 +60,8 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   CATALOG_SHADOW_PROBE_TOKEN?:string;
   COVE_LEGACY_AUDIO_ENABLED?:string;
   COVE_LEGACY_AUDIO_DB_ID?:string;
+  READER_STATE_DB?:BackendEnv["DB"];
+  COVE_READER_STATE_DB_ID?:string;
   CATALOG_QUERY_DB?:BackendEnv["DB"];
   COVE_CATALOG_QUERY_DB_ID?:string;
   LEGACY_AUDIO_DB?:BackendEnv["DB"];
@@ -76,6 +78,10 @@ const native=(x:unknown)=>!!x&&typeof x==="object"&&typeof (x as {prepare?:unkno
 // inspecting native D1 shape. The deployment receipt separately verifies the
 // provider's service binding type and exact destination; a D1 has no fetch().
 function allowedProductionBinding(key:string,value:unknown,env:ProductionPersistenceEnv){
+  if(key==="READER_STATE_DB")
+    return env.COVE_READER_STATE_DB_ID===READER_STATE_DB_ID&&native(value)&&
+      typeof (value as BackendEnv["DB"]).batch==="function"&&value!==env.PRIMARY_DB&&
+      value!==env.LITERARY_CONTENT_DB&&value!==env.LEGACY_AUDIO_DB&&value!==env.CATALOG_QUERY_DB;
   if(key==="CATALOG_QUERY_DB")
     return env.COVE_CATALOG_QUERY_DB_ID==="bbcc3141-9d92-4799-b30d-9b99d6e5529d"&&native(value)&&
       typeof (value as {withSession?:unknown}).withSession==="function"&&
@@ -113,6 +119,7 @@ export function productionPersistenceEnrolled(env:ProductionPersistenceEnv){
     hashConfigured(env.FORE_BACKEND_TOKEN_SHA256)&&hashConfigured(env.COVE_RIGHTS_OWNER_SECRET)&&
     env.FORE_BACKEND_TOKEN_SHA256!==env.COVE_RIGHTS_OWNER_SECRET&&
     !env.FORE_BACKEND_TOKEN&&
+    (!env.COVE_READER_STATE_DB_ID||!!env.READER_STATE_DB)&&
     native(env.PRIMARY_DB)&&typeof env.PRIMARY_DB?.batch==="function"&&
     native(env.LITERARY_CONTENT_DB)&&env.PRIMARY_DB!==env.LITERARY_CONTENT_DB&&
     ([undefined,"0"].includes(env.COVE_LEGACY_AUDIO_ENABLED)||

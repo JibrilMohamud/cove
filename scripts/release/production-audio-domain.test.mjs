@@ -4,6 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   LEGACY_AUDIO_DB_ID,
+  partitionReaderState,
+  READER_STATE_DB_ID,
+  eraseReaderState,
   LEGACY_AUDIO_SOURCE_ID,
   eraseIsolatedLegacyAudioPlayback,
   activeLegacyAudioDb,
@@ -122,4 +125,45 @@ test("new audiobook playback retains its FK and erasure fences delayed writes", 
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM playback").first()).n, 1);
   await assert.rejects(insert("u", "pg-1"), /audio playback account erased/);
   assert.equal((await db.prepare("SELECT user_id FROM playback").first()).user_id, "v");
+});
+
+test("isolated reader sync preserves cursor, refuses mixed commits and fences late updates", async () => {
+  const source = new DatabaseSync(":memory:"),
+    target = new DatabaseSync(":memory:");
+  const schema = readFileSync("infra/reader-state/0001_target.sql", "utf8");
+  source.exec(schema);
+  target.exec(schema);
+  source.exec(readFileSync("infra/reader-state/0002_source.sql", "utf8"));
+  source.exec("CREATE TABLE products(id TEXT PRIMARY KEY); INSERT INTO products VALUES('a')");
+  const db = partitionReaderState(adapter(source), adapter(target));
+  const env = { READER_STATE_DB: adapter(target), COVE_READER_STATE_DB_ID: READER_STATE_DB_ID };
+  await assert.rejects(db.prepare("SELECT * FROM sync_clients").all(), /cutover_not_active/);
+  source.exec("UPDATE cove_reader_source SET state='sealed'");
+  assert.throws(
+    () => source.exec("INSERT INTO reader_settings VALUES('u','key','1',1,NULL,'now')"),
+    /transferred/,
+  );
+  target.exec("UPDATE cove_reader_cutover SET state='active', verified_at=1");
+  const routed = partitionReaderState(adapter(source), adapter(target));
+  const insert = (user) =>
+    routed.prepare("INSERT INTO reader_settings VALUES(?,'theme','1',1,NULL,'now')").bind(user);
+  assert.throws(
+    () => routed.batch([insert("u"), routed.prepare("DELETE FROM products")]),
+    /cross_domain_batch/,
+  );
+  assert.equal((await routed.prepare("SELECT id FROM products").first()).id, "a");
+  await routed.batch([insert("u"), insert("v")]);
+  const append = () =>
+    routed
+      .prepare(
+        "INSERT INTO sync_mutations(user_id,entity_type,entity_id,version,operation,payload_json,content_sha256,occurred_at) VALUES('u','reading_position','b',1,'upsert','{}','hash','now')",
+      )
+      .run();
+  await append();
+  assert.equal((await routed.prepare("SELECT sequence FROM sync_mutations").first()).sequence, 1);
+  await eraseReaderState(env, "u");
+  await eraseReaderState(env, "u");
+  await assert.rejects(append(), /erased reader/);
+  assert.equal((await routed.prepare("SELECT user_id FROM reader_settings").first()).user_id, "v");
+  assert.equal((await routed.prepare("SELECT count(*) n FROM sync_mutations").first()).n, 0);
 });

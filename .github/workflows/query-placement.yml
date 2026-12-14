@@ -1,0 +1,26 @@
+name: Catalog geographic placement comparison
+on:
+  workflow_dispatch:
+    inputs:
+      probe_revision:
+        description: Tested source SHA deployed to the temporary diagnostic Workers
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency: catalog-geographic-placement
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node scripts/performance/query-placement.mjs
+        env:
+          COVE_PROBE_REVISION: ${{ inputs.probe_revision }}

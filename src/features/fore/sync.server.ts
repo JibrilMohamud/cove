@@ -727,6 +727,13 @@ async function applyDomainMutation(
       }
     }
   } else if (m.entityType === "download_metadata") {
+    // The isolated device ledger cannot enforce a foreign key to the live
+    // catalog. Validate identity on the owner. Downloads still require grants.
+    if (
+      !deleting &&
+      !(await db.prepare("SELECT id FROM products WHERE id=?").bind(p.productId).first())
+    )
+      throw new ApiError(404, "Unknown download product.");
     if (deleting)
       await db
         .prepare(
@@ -1585,7 +1592,17 @@ export async function syncBootstrapSnapshot(db: DB, userId: string) {
       },
       explicitVersion: Number(r.version),
     });
-  for (const r of downloads.results)
+  const currentDownloads: typeof downloads.results = [];
+  for (let i = 0; i < downloads.results.length; i += 64) {
+    const part = downloads.results.slice(i, i + 64);
+    const rows = await db
+      .prepare("SELECT id FROM products WHERE id IN (" + part.map(() => "?").join(",") + ")")
+      .bind(...part.map((row) => row.product_id))
+      .all<{ id: string }>();
+    const live = new Set(rows.results.map((row) => row.id));
+    currentDownloads.push(...part.filter((row) => live.has(row.product_id)));
+  }
+  for (const r of currentDownloads)
     await recordSyncProjection(db, {
       userId,
       entityType: "download_metadata",
@@ -1634,7 +1651,7 @@ export async function syncBootstrapSnapshot(db: DB, userId: string) {
     shelves: shelves.results,
     wishlist: wishlist.results,
     samples: samples.results,
-    downloads: downloads.results,
+    downloads: currentDownloads,
     devices: devices.results,
   };
 }

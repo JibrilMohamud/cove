@@ -5,3 +5,6 @@ WITH candidate AS MATERIALIZED (SELECT d.product_id,e.id edition_id,p.format,pub
 CREATE TRIGGER cove_query_summary_insert BEFORE INSERT ON cove_query_summary BEGIN SELECT RAISE(ABORT,'immutable summary'); END;
 CREATE TRIGGER cove_query_summary_update BEFORE UPDATE ON cove_query_summary BEGIN SELECT RAISE(ABORT,'immutable summary'); END;
 CREATE TRIGGER cove_query_summary_delete BEFORE DELETE ON cove_query_summary BEGIN SELECT RAISE(ABORT,'immutable summary'); END;
+CREATE INDEX idx_query_category_name ON categories(name,id);
+ANALYZE categories;
+ANALYZE edition_categories;

@@ -10,6 +10,9 @@ function audioStatement(sql) {
   return tables.test(code);
 }
 export function partitionLegacyAudioDb(primary, audio) {
+  return partition(primary, audio, audioStatement, "legacy_audio");
+}
+function partition(primary, audio, matches, domain) {
   const statements = new WeakMap();
   function wrap(db, stmt) {
     const out = Object.freeze({
@@ -23,20 +26,20 @@ export function partitionLegacyAudioDb(primary, audio) {
   }
   return Object.freeze({
     prepare(sql) {
-      const db = audioStatement(sql) ? audio : primary;
+      const db = matches(sql) ? audio : primary;
       return wrap(db, db.prepare(sql));
     },
     batch(items) {
-      if (!Array.isArray(items) || !items.length) throw Error("legacy_audio_empty_batch");
+      if (!Array.isArray(items) || !items.length) throw Error(domain + "_empty_batch");
       const rows = items.map((item) => statements.get(item));
       if (rows.some((row) => !row || row.db !== rows[0]?.db))
-        throw Error("legacy_audio_cross_domain_batch");
+        throw Error(domain + "_cross_domain_batch");
       return rows[0].db.batch(rows.map((row) => row.stmt));
     },
     ...(typeof primary.withSession === "function" && typeof audio.withSession === "function"
       ? {
           withSession(mode) {
-            return partitionLegacyAudioDb(primary.withSession(mode), audio.withSession(mode));
+            return partition(primary.withSession(mode), audio.withSession(mode), matches, domain);
           },
         }
       : {}),
@@ -45,16 +48,19 @@ export function partitionLegacyAudioDb(primary, audio) {
 // A candidate DB cannot be used merely because a binding exists. Each
 // request-created facade confirms the independently activated receipt.
 export function activeLegacyAudioDb(db) {
+  return activeDomain(db, audioStatement, "cove_legacy_audio_migration", "legacy_audio");
+}
+function activeDomain(db, matches, receipt, domain) {
   let admitted;
   const ready = () =>
     (admitted ||= db
       .prepare(
-        "SELECT source_id,verified_at FROM cove_legacy_audio_migration WHERE singleton=1 AND state='active'",
+        "SELECT source_id,verified_at FROM " + receipt + " WHERE singleton=1 AND state='active'",
       )
       .first()
       .then((row) => {
         if (row?.source_id !== LEGACY_AUDIO_SOURCE_ID || !(row.verified_at > 0))
-          throw Error("legacy_audio_cutover_not_active");
+          throw Error(domain + "_cutover_not_active");
       }));
   const issued = new WeakMap();
   const wrap = (stmt) => {
@@ -78,17 +84,17 @@ export function activeLegacyAudioDb(db) {
   };
   return Object.freeze({
     prepare(sql) {
-      if (!audioStatement(sql)) throw Error("legacy_audio_statement_denied");
+      if (!matches(sql)) throw Error(domain + "_statement_denied");
       return wrap(db.prepare(sql));
     },
     async batch(items) {
       if (!Array.isArray(items) || !items.length || items.some((item) => !issued.has(item)))
-        throw Error("legacy_audio_foreign_batch");
+        throw Error(domain + "_foreign_batch");
       await ready();
       return db.batch(items.map((item) => issued.get(item)));
     },
     ...(typeof db.withSession === "function"
-      ? { withSession: (mode) => activeLegacyAudioDb(db.withSession(mode)) }
+      ? { withSession: (mode) => activeDomain(db.withSession(mode), matches, receipt, domain) }
       : {}),
   });
 }
@@ -123,4 +129,61 @@ export async function eraseIsolatedLegacyAudioPlayback(env, userId) {
     .bind(userId)
     .first();
   if (remaining) throw Error("legacy_audio_erasure_unconfirmed");
+}
+
+export const READER_STATE_DB_ID = "4c970037-20e6-45fb-a117-ee17658c2aab";
+const readerTables = [
+  "sync_records",
+  "sync_mutations",
+  "sync_conflicts",
+  "reader_settings",
+  "sync_download_metadata",
+  "sync_clients",
+];
+const readerPattern = new RegExp(
+  "\\b(?:" + readerTables.join("|") + "|sync_entity_policies|cove_reader_erased)\\b",
+  "i",
+);
+function readerStatement(sql) {
+  return readerPattern.test(sql.replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " "));
+}
+export function partitionReaderState(primary, state) {
+  return partition(
+    primary,
+    activeDomain(state, readerStatement, "cove_reader_cutover", "reader_state"),
+    readerStatement,
+    "reader_state",
+  );
+}
+export async function eraseReaderState(env, userId) {
+  if (!env.READER_STATE_DB && !env.COVE_READER_STATE_DB_ID) return;
+  if (
+    !env.READER_STATE_DB ||
+    env.COVE_READER_STATE_DB_ID !== READER_STATE_DB_ID ||
+    typeof userId !== "string" ||
+    !userId ||
+    userId.length > 160
+  )
+    throw Error("reader_state_erasure_invalid");
+  const db = activeDomain(
+    env.READER_STATE_DB,
+    readerStatement,
+    "cove_reader_cutover",
+    "reader_state",
+  );
+  await db.batch([
+    db
+      .prepare("INSERT OR IGNORE INTO cove_reader_erased(user_id,erased_at) VALUES(?,?)")
+      .bind(userId, new Date().toISOString()),
+    ...readerTables.map((t) => db.prepare("DELETE FROM " + t + " WHERE user_id=?").bind(userId)),
+  ]);
+  const check = await db
+    .prepare(
+      "SELECT " +
+        readerTables.map((t) => "(SELECT COUNT(*) FROM " + t + " WHERE user_id=?)").join("+") +
+        " AS remaining",
+    )
+    .bind(...readerTables.map(() => userId))
+    .first();
+  if (check?.remaining !== 0) throw Error("reader_state_erasure_failed");
 }
