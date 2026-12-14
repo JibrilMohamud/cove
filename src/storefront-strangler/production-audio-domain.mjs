@@ -54,13 +54,23 @@ function activeDomain(db, matches, receipt, domain, extraReceipt) {
   let admitted;
   const ready = () =>
     (admitted ||= (async () => {
-      for (const name of [receipt, ...(extraReceipt ? [extraReceipt] : [])]) {
-        const row = await db
-          .prepare("SELECT source_id,verified_at FROM " + name + " WHERE singleton=1 AND state='active'")
-          .first();
-        if (row?.source_id !== LEGACY_AUDIO_SOURCE_ID || !(row.verified_at > 0))
-          throw Error(domain + "_cutover_not_active");
-      }
+      const extra = extraReceipt
+        ? " AND EXISTS(SELECT 1 FROM " +
+          extraReceipt +
+          " WHERE singleton=1 AND state='active' AND source_id='" +
+          LEGACY_AUDIO_SOURCE_ID +
+          "' AND verified_at>0)"
+        : "";
+      const row = await db
+        .prepare(
+          "SELECT source_id,verified_at FROM " +
+            receipt +
+            " WHERE singleton=1 AND state='active'" +
+            extra,
+        )
+        .first();
+      if (row?.source_id !== LEGACY_AUDIO_SOURCE_ID || !(row.verified_at > 0))
+        throw Error(domain + "_cutover_not_active");
     })());
   const issued = new WeakMap();
   const wrap = (stmt) => {
@@ -94,7 +104,10 @@ function activeDomain(db, matches, receipt, domain, extraReceipt) {
       return db.batch(items.map((item) => issued.get(item)));
     },
     ...(typeof db.withSession === "function"
-      ? { withSession: (mode) => activeDomain(db.withSession(mode), matches, receipt, domain, extraReceipt) }
+      ? {
+          withSession: (mode) =>
+            activeDomain(db.withSession(mode), matches, receipt, domain, extraReceipt),
+        }
       : {}),
   });
 }

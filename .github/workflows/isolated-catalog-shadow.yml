@@ -14,6 +14,11 @@ on:
       - "scripts/release/catalog-query-candidate*"
       - "scripts/release/catalog-query-refresh*"
       - "scripts/test-catalog-query-refresh.mjs"
+      - "scripts/test-reader-activity-domain.mjs"
+      - "scripts/audit-reader-state-dependencies.mjs"
+      - "infra/reader-state/**"
+      - "src/storefront-strangler/production-audio-domain.*"
+      - "src/features/fore/reading-restore.server.ts"
       - "scripts/test-catalog-query-candidate.mjs"
       - "scripts/test-audio-cross-domain.mjs"
       - "src/features/fore/spoiler-progress.server.ts"
@@ -30,7 +35,7 @@ permissions:
 jobs:
   contract:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,7 +45,8 @@ jobs:
           node-version: "22"
       - run: node --test scripts/check-catalog-metadata-shadow.mjs scripts/test-catalog-query-candidate.mjs scripts/test-catalog-query-refresh.mjs
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/test-audio-cross-domain.mjs
+      - run: node --test scripts/test-audio-cross-domain.mjs scripts/test-reader-activity-domain.mjs
+      - run: node scripts/audit-reader-state-dependencies.mjs
       - run: npx esbuild scripts/release/catalog-shadow-sync.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/catalog-shadow-sync.mjs
       - run: node scripts/check-catalog-recovery.mjs
       - run: node --test scripts/check-ops-http-buffer.mjs
