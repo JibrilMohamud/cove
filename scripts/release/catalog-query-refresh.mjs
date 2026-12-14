@@ -76,7 +76,8 @@ export async function refreshCatalogQueryTick(source,target,{maxPages=2,maxWallM
   if(lease.meta?.changes!==1)return {state:"busy",pages:0};
   let pages=0;
   try{
-    let r=await one(target,controlSql),b=await one(target,buildSql);
+    let r=await one(target,controlSql);
+    const b=await one(target,buildSql);
     const sourceStamp=await revision(source);
     const advance=async(phase,table_idx,cursor,extra=[],newStamp=stamp(r))=>{
       const cursor_json=JSON.stringify(cursor);
