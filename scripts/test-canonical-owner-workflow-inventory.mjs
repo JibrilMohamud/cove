@@ -14,7 +14,22 @@ assert.equal(a.ownerRequiredSqlSites,review.sites.filter(x=>x.disposition==="own
 assert.equal(a.classifiedNonAuthorizingSqlSites,review.sites.filter(x=>x.disposition==="non-authorizing-write").length);
 assert.equal(a.isolatedFixtureSqlSites,review.sites.filter(x=>x.disposition==="isolated-test-fixture").length);
 assert.equal(a.privateProductionOwnerExecutorSqlSites,review.sites.filter(x=>x.disposition==="private-production-owner-executor").length);
-assert.equal(a.ownerRequiredSqlSites+a.classifiedNonAuthorizingSqlSites+a.isolatedFixtureSqlSites+a.privateOwnerQaExecutorSqlSites+a.privateProductionOwnerExecutorSqlSites,a.scannedSqlSites);
+assert.equal(a.isolatedRelationalQueryExecutorSqlSites,review.sites.filter(x=>x.disposition==="isolated-relational-query-executor").length);
+assert.ok(a.isolatedRelationalQueryExecutorSqlSites<=1);
+assert.equal(a.ownerRequiredSqlSites+a.classifiedNonAuthorizingSqlSites+a.isolatedFixtureSqlSites+a.privateOwnerQaExecutorSqlSites+a.privateProductionOwnerExecutorSqlSites+a.isolatedRelationalQueryExecutorSqlSites,a.scannedSqlSites);
+const derived=review.sites.find(x=>x.disposition==="isolated-relational-query-executor");
+if(derived){
+  assert.equal(report.files.find(x=>x.file===derived.file).total,1);
+  assert.equal(report.files.find(x=>x.file===derived.file).ownerRequired,0);
+  assert.ok(!report.workflows.some(x=>x.files.includes(derived.file)));
+  const wrongFile={...review,sites:review.sites.map(x=>x===derived?{...x,file:"src/features/fore/commerce.server.ts"}:x)};
+  assert.throws(()=>buildWorkflowInventory(wrongFile,sites));
+  const wrongSql={...review,sites:review.sites.map(x=>x===derived?{...x,sqlSha256:"0".repeat(64)}:x)};
+  assert.throws(()=>buildWorkflowInventory(wrongSql,sites));
+  const another=review.sites.find(x=>x!==derived);
+  const laundered={...review,sites:review.sites.map(x=>x===another?{...x,disposition:derived.disposition}:x)};
+  assert.throws(()=>buildWorkflowInventory(laundered,sites),/Only one reviewed derived catalog SQL site/);
+}
 assert.ok(!report.workflows.some(x=>x.name==="existing-source-backed-free-library"),"Private production executor source inventory is not deployed ownership evidence");
 assert.equal(a.recordedCommandFamilies,new Set(review.sites.filter(x=>x.commandFamily&&x.disposition==="owner-command-required").map(x=>x.commandFamily)).size);
 assert.equal(report.workflows.reduce((n,x)=>n+x.ownerRequiredSites,0),a.ownerRequiredSqlSites);

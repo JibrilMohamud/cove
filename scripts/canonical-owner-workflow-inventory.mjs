@@ -18,7 +18,7 @@ export function buildWorkflowInventory(review,sites) {
   const checked=reconcileWriterSites(sites,review);
   assert.deepEqual(checked.unknown,[],"Unreviewed SQL requires independent review");
   assert.deepEqual(checked.stale,[],"Stale SQL review requires reconciliation");
-  const counts={"owner-command-required":0,"non-authorizing-write":0,"isolated-test-fixture":0,"private-owner-qa-executor":0,"private-production-owner-executor":0};
+  const counts={"owner-command-required":0,"non-authorizing-write":0,"isolated-test-fixture":0,"private-owner-qa-executor":0,"private-production-owner-executor":0,"isolated-relational-query-executor":0};
   const families=new Map(),byFile=new Map();
   for(const {review:row,...site} of checked.rows) {
     assert.ok(row,"Missing reviewed mutation");
@@ -65,6 +65,7 @@ export function buildWorkflowInventory(review,sites) {
       isolatedFixtureSqlSites:counts["isolated-test-fixture"],
       privateOwnerQaExecutorSqlSites:counts["private-owner-qa-executor"],
       privateProductionOwnerExecutorSqlSites:counts["private-production-owner-executor"],
+      isolatedRelationalQueryExecutorSqlSites:counts["isolated-relational-query-executor"],
       recordedCommandFamilies:workflows.length,
       productionCertifiedCommandFamilies:0
     },
@@ -73,6 +74,7 @@ export function buildWorkflowInventory(review,sites) {
     limits:[
       "Command-family labels are review annotations, not proof of shared call graphs.",
       "Static SQL scanning cannot observe generated SQL, deployed historic workers, external jobs, service credentials or direct operator access.",
+      "Derived relational catalog SQL is separately counted and does not certify canonical writer ownership.",
       "A successful source-only workflow inventory never authorizes owner-only deployment."
     ]
   };
