@@ -145,9 +145,14 @@ if(process.argv.includes("--cleanup")){
     await sql("catalog",catalog("0004_candidate_summary.sql"));
     await sql("catalog","UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1",[stamp.epoch]);
     await sql("catalog",catalog("0003_candidate_seal.sql"));await sql("catalog",catalog("0005_revision_refresh.sql"));await sql("catalog",catalog("0007_target_document_delta.sql"));
+    await sql("catalog",catalog("0008_target_filter_indexes.sql"));
     await sql("reader",reader("0001_target.sql"));
     await sql("reader","UPDATE cove_reader_cutover SET state='active',verified_at=1");
     await sql("reader",reader("0003_activity_target.sql"));
+    await sql("source",reader("0005_projection_source.sql"));
+    await sql("reader",reader("0006_projection_target.sql"));
+    const readerStamp=await one("source","SELECT epoch FROM cove_reader_revision");
+    await sql("reader","INSERT INTO cove_reader_projection VALUES(1,?,0,'candidate')",[readerStamp.epoch]);
     report.checks.fullSizeSeed=DOCUMENTS;save();
     console.log("Full-size fixture seeded; beginning native D1 acceptance");
     // Record an actual native current-generation tick before any mutation.
@@ -185,7 +190,7 @@ if(process.argv.includes("--cleanup")){
     report.checks.fullRebuild={ticks:ticks+1,revision:live.revision,exactRowVerification:true,restarted:true};save();
     console.log("Native full rebuild passed; starting reading activity acceptance");
     const activity=await call("/activity");
-    assert.equal(Object.values(activity.activity).length,6);
+    assert.equal(Object.values(activity.activity).length,9);
     assert.ok(Object.values(activity.activity).every(v=>v===true));report.checks.activity=activity.activity;save();
     report.passed=true;
   }catch(e){report.error=String(e?.message||"qa_failed").slice(0,300);throw e;}

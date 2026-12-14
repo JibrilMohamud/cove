@@ -15,7 +15,7 @@ function adapter(db){
       async first(){return stmt.get(...args)||null;},
       async all(){return {success:true,results:stmt.all(...args),meta:{changes:0,rows_written:0,served_by_primary:true}};},
       async run(){return this.execute();},
-      execute(){return {success:true,meta:{changes:Number(stmt.run(...args).changes)}};}
+      execute(){if(/^SELECT/i.test(sql)||/RETURNING rev/i.test(sql))return {success:true,results:stmt.all(...args)};return {success:true,meta:{changes:Number(stmt.run(...args).changes)}};}
     };
   }
   const a={
@@ -46,10 +46,13 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     const stamp=one(source,"SELECT epoch,revision FROM cove_query_revision");
     target.exec(catalog("0004_candidate_summary.sql"));
     target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1").run(stamp.epoch);
-    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql"])target.exec(catalog(n));
+    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql","0008_target_filter_indexes.sql"])target.exec(catalog(n));
     state.exec(reader("0001_target.sql"));
     state.exec("UPDATE cove_reader_cutover SET state='active',verified_at=1");
     state.exec(reader("0003_activity_target.sql"));
+    source.exec(reader("0005_projection_source.sql"));
+    state.exec(reader("0006_projection_target.sql"));
+    state.prepare("INSERT INTO cove_reader_projection VALUES(1,?,0,'candidate')").run(one(source,"SELECT epoch FROM cove_reader_revision").epoch);
 
     const bundle=await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",write:false});
     const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
@@ -87,7 +90,7 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_fts").n,DOCUMENTS-1);
     assert.equal(one(target,"SELECT total FROM cove_query_summary").total,DOCUMENTS-1);
     const activity=await call("/activity");
-    assert.deepEqual(activity.activity,{sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true});
+    assert.deepEqual(activity.activity,{sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true,projectionReplay:true,staleFallback:true,projectionErasure:true});
     console.log("COVE_FULL_FIXTURE_CONTRACT "+JSON.stringify({documents:DOCUMENTS,delta:true,rebuildTicks:ticks+1,activity:true,providerNativeD1:false}));
   }finally{source.close();target.close();state.close();}
 });

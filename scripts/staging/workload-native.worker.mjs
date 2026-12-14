@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier -- Fixed, ephemeral QA commands; no arbitrary SQL or customer data. */
+import {drainReaderProjection,readerProjection} from "../../src/storefront-strangler/reader-projection.mjs";
 import {PROTOCOL,PROTOCOL_HEADER,PATHS,commandBodyValid} from "./workload-native-protocol.mjs";
 import {refreshCatalogQueryTick} from "../release/catalog-query-refresh.mjs";
 import {partitionReaderState,eraseReaderState,READER_STATE_DB_ID} from "../../src/storefront-strangler/production-audio-domain.mjs";
@@ -34,6 +35,19 @@ async function activity(env){
   check(await count(s,"SELECT COUNT(*) n FROM reading_sessions")===1,"target_sessions");
   check(await count(s,"SELECT COUNT(*) n FROM reading_goals")===1,"target_goals");
   await deny(()=>db.batch([db.prepare("INSERT INTO reading_goals VALUES('qa-other',2026,1)"),db.prepare("DELETE FROM products")]),"cross_domain_batch");
+  check(await drainReaderProjection(p,s)===1,"reader_initial_delivery");
+  check(await drainReaderProjection(p,s)===0,"reader_duplicate_delivery");
+  const query="SELECT * FROM reading_states WHERE user_id=?";
+  const expected=await p.prepare(query).bind("qa-user").first();
+  const actual=await s.prepare("SELECT * FROM reader_reading_states WHERE user_id=?").bind("qa-user").first();
+  check(actual && Object.keys(expected).every(k=>actual[k]===expected[k]),"projection_parity");
+  await s.prepare("UPDATE cove_reader_projection SET state='active' WHERE singleton=1").run();
+  const projected=readerProjection(p,s);
+  await p.prepare("UPDATE reading_states SET progress=0.75,version=version+1 WHERE user_id='qa-user'").run();
+  check((await projected.prepare(query).bind("qa-user").first()).progress===0.75,"stale_projection_served");
+  check(await drainReaderProjection(p,s)===1,"projection_catchup");
+  check((await s.prepare("SELECT progress FROM reader_reading_states WHERE user_id='qa-user'").first()).progress===0.75,"projection_update");
+  await p.prepare("UPDATE reading_states SET progress=1,version=version+1 WHERE user_id='qa-user'").run();
   const erasure={READER_STATE_DB:s,COVE_READER_STATE_DB_ID:READER_STATE_DB_ID,COVE_READER_ACTIVITY_ENABLED:"1"};
   await eraseReaderState(erasure,"qa-user");await eraseReaderState(erasure,"qa-user");
   check(await count(s,"SELECT COUNT(*) n FROM reading_goals")===0,"erase_goals");
@@ -43,7 +57,10 @@ async function activity(env){
   await db.prepare("INSERT INTO reading_goals VALUES('qa-old',2026,1)").run();
   await eraseReaderState({...erasure,COVE_READER_ACTIVITY_ENABLED:"0"},"qa-old");
   check(await count(s,"SELECT COUNT(*) n FROM reading_goals")===0,"old_owner_erasure");
-  return {sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true};
+  check(await count(s,"SELECT count(*) n FROM reader_reading_states")===0,"projection_erase");
+  check(await drainReaderProjection(p,s)===1,"projection_pending_after_erase");
+  check(await count(s,"SELECT count(*) n FROM reader_reading_states")===0,"projection_resurrection");
+  return {projectionReplay:true,staleFallback:true,projectionErasure:true,sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true};
 }
 export default {async fetch(req,env){
   const url=new URL(req.url),expires=Number(env.EXPIRES);
