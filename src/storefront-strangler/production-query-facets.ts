@@ -24,6 +24,32 @@ export function categorySource(input: SearchInput) {
     ")) selected CROSS JOIN products p ON p.edition_id=selected.edition_id CROSS JOIN catalog_search_documents d ON d.product_id=p.id CROSS JOIN editions e ON e.id=p.edition_id"
   );
 }
+// Exact aggregates should start from a selected relation, not scan every
+// catalog document and execute a correlated membership lookup for each row.
+// FTS must retain its match-driven plan. Removing the consumed predicate
+// from the shared parser also removes exactly its corresponding bind values.
+export function catalogAggregatePlan(input: SearchInput, joins: string) {
+  if (!joins.includes("catalog_search_fts")) {
+    if (input.taxonomy.length) {
+      const source =
+        " FROM (SELECT DISTINCT et.edition_id FROM storefront_taxonomy_nodes tn JOIN edition_taxonomy_nodes et ON et.taxonomy_node_id=tn.id WHERE tn.path IN (" +
+        input.taxonomy.map(() => "?").join(",") +
+        ")) selected CROSS JOIN products p ON p.edition_id=selected.edition_id CROSS JOIN catalog_search_documents d ON d.product_id=p.id CROSS JOIN editions e ON e.id=p.edition_id";
+      const filters = buildSqlFilters({ ...input, taxonomy: [] });
+      return { source, where: filters.where, binds: [...input.taxonomy, ...filters.binds] };
+    }
+    if (input.categories.length) {
+      const filters = buildSqlFilters({ ...input, categories: [] });
+      return {
+        source: categorySource(input),
+        where: filters.where,
+        binds: [...input.categories, ...filters.binds],
+      };
+    }
+  }
+  const filters = buildSqlFilters(input);
+  return { source: joins, ...filters };
+}
 // Share one scan across dimensions with identical predicates. An active facet
 // excludes its own selection while retaining territory, FTS and all other filters.
 export async function queryFacets(
@@ -68,15 +94,9 @@ export async function queryFacets(
       result[key] = value === null ? null : JSON.parse(value);
       continue;
     }
-    const { where, binds } = filters;
-    const id = JSON.stringify([where, binds]);
-    const indexed = selected.categories.length > 0 && !joins.includes("catalog_search_fts");
-    const group = groups.get(id) ?? {
-      where,
-      binds: indexed ? [...selected.categories, ...binds] : binds,
-      fields: [] as string[],
-      source: indexed ? categorySource(selected) : joins,
-    };
+    const id = JSON.stringify([filters.where, filters.binds]);
+    const plan = catalogAggregatePlan(selected, joins);
+    const group = groups.get(id) ?? { ...plan, fields: [] as string[] };
     group.fields.push(
       key === "price"
         ? "(" + specs.price + ") price"
