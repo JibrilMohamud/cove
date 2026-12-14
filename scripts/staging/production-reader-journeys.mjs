@@ -42,7 +42,7 @@ export async function customerCheck(browser, credentials, record) {
         const body = frame.contentDocument?.body;
         const box = frame.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && !!body &&
-          (!!body.innerText.trim() || !!body.querySelector("img, svg, image"));
+          (!!(body.innerText || body.textContent || "").trim() || !!body.querySelector("img, svg, image"));
       });
     }, undefined, { timeout: 45000 });
   }
