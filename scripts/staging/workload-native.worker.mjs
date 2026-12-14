@@ -42,11 +42,34 @@ async function activity(env){
   check(await count(s,"SELECT COUNT(*) n FROM reading_goals")===0,"old_owner_erasure");
   return {sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true};
 }
+// Workers may expose a zero-length POST as a stream, not null. Reject
+// any payload without buffering it. Only authenticated fixed commands reach
+// this check; no request bytes become SQL or other command parameters.
+async function emptyCommandBody(req){
+  const length=req.headers.get("content-length");
+  if(length!==null&&length!=="0")return false;
+  if(req.body===null)return true;
+  const reader=req.body.getReader();
+  try{
+    for(let i=0;i<8;i++){
+      const {done,value}=await reader.read();
+      if(done)return true;
+      if(value?.byteLength!==0)return false;
+    }
+    return false;
+  }catch{return false;}
+  finally{
+    // Do not wait for a hostile stream producer to acknowledge cancellation.
+    void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+}
 export default {async fetch(req,env){
   const url=new URL(req.url);
-  if(Date.now()>=Number(env.EXPIRES)||env.QA_ONLY!=="1"||url.search||req.headers.get("authorization")!=="Bearer "+env.GATE)return new Response(null,{status:404});
+  const expires=Number(env.EXPIRES);
+  if(!Number.isFinite(expires)||Date.now()>=expires||env.QA_ONLY!=="1"||typeof env.GATE!=="string"||!env.GATE||url.search||req.headers.get("authorization")!=="Bearer "+env.GATE)return new Response(null,{status:404});
   if(req.method==="GET"&&url.pathname==="/ready")return result({ready:true});
-  if(req.method!=="POST"||!["/tick","/activity"].includes(url.pathname)||req.body!==null)return new Response(null,{status:404});
+  if(req.method!=="POST"||!["/tick","/activity"].includes(url.pathname)||!(await emptyCommandBody(req)))return new Response(null,{status:404});
   try{
     if(url.pathname==="/activity")return result({activity:await activity(env)});
     const start=Date.now();

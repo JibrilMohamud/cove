@@ -116,14 +116,18 @@ if(process.argv.includes("--cleanup")){
     assert.ok(settings.bindings.every(b=>["d1","plain_text","secret_text"].includes(b.type)));
     const origin="https://"+name+".cove-qa-reads.workers.dev";
     const call=async(path,method="POST")=>{
-      const r=await fetch(origin+path,{method,headers:{authorization:"Bearer "+gate},redirect:"error",signal:AbortSignal.timeout(30000)});
-      const body=await r.json().catch(()=>null);if(r.status!==200)throw Error("qa_worker_http_"+r.status+"_"+String(body?.error||"").slice(0,200));return body;
+      const r=await fetch(origin+path,{method,headers:{authorization:"Bearer "+gate},...(method==="POST"?{body:""}:{}),redirect:"error",signal:AbortSignal.timeout(30000)});
+      const body=await r.json().catch(()=>null);if(r.status!==200)throw Error("qa_worker_http_"+path.slice(1)+"_"+r.status+"_"+String(body?.error||"").slice(0,200));return body;
     };
     let ready=false;
     for(let i=0;i<20&&!ready;i++){try{ready=(await call("/ready","GET")).ready===true;}catch{}if(!ready)await new Promise(r=>setTimeout(r,1000));}
     assert.ok(ready,"native QA readiness");
     assert.equal((await fetch(origin+"/ready",{redirect:"error",signal:AbortSignal.timeout(5000)})).status,404);
+    // Readiness alone does not prove POST routing. Record an actual native
+    // current-generation tick before any source mutation.
     assert.equal((await call("/tick")).refresh.state,"current");
+    report.checks.nativeCurrentTick=true;save();
+    console.log("Native current-generation tick passed; starting bounded delta");
     await sql("source","UPDATE catalog_search_documents SET title='Updated visible' WHERE product_id='prd_gutenberg_82246'");
     await sql("source","UPDATE catalog_search_documents SET title='Updated hidden',suppressed=1 WHERE product_id='prd_gutenberg_82247'");
     const delta=await call("/tick");assert.equal(delta.refresh.state,"delta-published");assert.equal(delta.refresh.documents,2);
@@ -131,6 +135,7 @@ if(process.argv.includes("--cleanup")){
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts")).n,DOCUMENTS-1);
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'updated'")).n,1);
     report.checks.delta={...delta,ftsCount:DOCUMENTS-1};save();
+    console.log("Native delta passed; starting structural rebuild and restart");
     // A structural change forces a full verified rebuild. A second mutation
     // while the generation is building must restart rather than publish stale.
     await sql("source","UPDATE editions SET title='Intermediate' WHERE id='ed_gutenberg_1'");
@@ -151,6 +156,7 @@ if(process.argv.includes("--cleanup")){
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts")).n,DOCUMENTS-1);
     assert.equal((await one("catalog","SELECT total FROM cove_query_summary")).total,DOCUMENTS-1);
     report.checks.fullRebuild={ticks:ticks+1,revision:live.revision,exactRowVerification:true,restarted:true};save();
+    console.log("Native full rebuild passed; starting reading activity acceptance");
     const activity=await call("/activity");
     assert.equal(Object.values(activity.activity).length,6);
     assert.ok(Object.values(activity.activity).every(v=>v===true));report.checks.activity=activity.activity;save();
