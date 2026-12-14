@@ -145,6 +145,7 @@ if(process.argv.includes("--cleanup")){
     await sql("catalog",catalog("0004_candidate_summary.sql"));
     await sql("catalog","UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1",[stamp.epoch]);
     await sql("catalog",catalog("0003_candidate_seal.sql"));await sql("catalog",catalog("0005_revision_refresh.sql"));await sql("catalog",catalog("0007_target_document_delta.sql"));
+    await sql("catalog",catalog("0008_target_filter_indexes.sql"));
     await sql("reader",reader("0001_target.sql"));
     await sql("reader","UPDATE cove_reader_cutover SET state='active',verified_at=1");
     await sql("reader",reader("0003_activity_target.sql"));

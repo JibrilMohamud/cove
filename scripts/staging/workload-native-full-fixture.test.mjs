@@ -46,7 +46,7 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     const stamp=one(source,"SELECT epoch,revision FROM cove_query_revision");
     target.exec(catalog("0004_candidate_summary.sql"));
     target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1").run(stamp.epoch);
-    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql"])target.exec(catalog(n));
+    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql","0008_target_filter_indexes.sql"])target.exec(catalog(n));
     state.exec(reader("0001_target.sql"));
     state.exec("UPDATE cove_reader_cutover SET state='active',verified_at=1");
     state.exec(reader("0003_activity_target.sql"));
