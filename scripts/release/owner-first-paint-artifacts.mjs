@@ -29,23 +29,63 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
-  if (receipt.transition === "legacy-audio-domain-serving") {
+  const isolated = receipt.transition === "catalog-query-reader-sync";
+  if (isolated || receipt.transition === "legacy-audio-domain-serving") {
     const audio = manifest.legacyAudioIsolationEnrollment;
     assert.equal(receipt.providerBindingsIdentical, false);
-    assert.deepEqual(receipt.addedBindings, [
-      "LEGACY_AUDIO_DB",
-      "COVE_LEGACY_AUDIO_ENABLED",
-      "COVE_LEGACY_AUDIO_DB_ID",
-    ]);
+    if (isolated) {
+      const q = manifest.relationalCatalog;
+      const reader = manifest.readerSync;
+      assert.equal(q.targetDb, "bbcc3141-9d92-4799-b30d-9b99d6e5529d");
+      assert.equal(reader.targetDb, "4c970037-20e6-45fb-a117-ee17658c2aab");
+      assert.equal(q.rows, 1025511);
+      assert.equal(q.documents, 82247);
+      assert.equal(q.indexed, 82246);
+      assert.equal(q.servingOwnerVersion, manifest.owner.version);
+      assert.equal(reader.servingOwnerVersion, manifest.owner.version);
+      assert.equal(reader.sourceSealed, true);
+      assert.equal(reader.targetActive, true);
+      assert.equal(reader.rollbackRequiresReconciliation, true);
+      assert.equal(
+        manifest.audioServingOwnerMaintenanceRefresh.transition,
+        "legacy-audio-domain-serving",
+      );
+      assert.equal(receipt.previousServingOwnerVersion, "dcebca71-68ca-497f-b41a-ae389b1ae6b6");
+      assert.deepEqual(receipt.addedBindings, [
+        "CATALOG_QUERY_DB",
+        "COVE_CATALOG_QUERY_DB_ID",
+        "READER_STATE_DB",
+        "COVE_READER_STATE_DB_ID",
+      ]);
+      for (const [name, id] of [
+        ["CATALOG_QUERY_DB", q.targetDb],
+        ["READER_STATE_DB", reader.targetDb],
+      ]) {
+        assert.deepEqual(
+          active.bindings.find((b) => b.name === name),
+          { name, type: "d1", id, database_id: id },
+        );
+        const flag = "COVE_" + name + "_ID";
+        assert.deepEqual(
+          active.bindings.find((b) => b.name === flag),
+          { name: flag, type: "plain_text", text: id },
+        );
+      }
+    } else
+      assert.deepEqual(receipt.addedBindings, [
+        "LEGACY_AUDIO_DB",
+        "COVE_LEGACY_AUDIO_ENABLED",
+        "COVE_LEGACY_AUDIO_DB_ID",
+      ]);
     assert.equal(previousVersion?.id, receipt.previousServingOwnerVersion);
     const before = previousVersion.resources?.bindings;
     assert.ok(Array.isArray(before));
-    assert.equal(before.length, 58);
-    assert.equal(receipt.bindingCountPreserved, 58);
-    assert.equal(receipt.totalBindingCount, 61);
-    assert.equal(active.bindings.length, 61);
+    assert.equal(before.length, isolated ? 61 : 58);
+    assert.equal(receipt.bindingCountPreserved, isolated ? 61 : 58);
+    assert.equal(receipt.totalBindingCount, isolated ? 65 : 61);
+    assert.equal(active.bindings.length, isolated ? 65 : 61);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
-    assert.equal(new Set(active.bindings.map((b) => b.name)).size, 61);
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, isolated ? 65 : 61);
     assert.deepEqual(
       ordered(active.bindings.filter((b) => !receipt.addedBindings.includes(b.name))),
       ordered(before),
@@ -94,7 +134,11 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
     assert.equal(audio.activeJobLeasesAtCutover, 0);
     assert.equal(audio.temporaryWriteHoldRemoved, true);
     const catalog = manifest.catalogIsolationEnrollment;
-    assert.equal(catalog?.servingOwnerVersion, receipt.previousServingOwnerVersion);
+    assert.equal(
+      catalog?.servingOwnerVersion,
+      (isolated ? manifest.audioServingOwnerMaintenanceRefresh : receipt)
+        .previousServingOwnerVersion,
+    );
     assert.equal(catalog.customerServingEnabled, true);
     assert.equal(catalog.activeGenerationVerified, true);
     assert.equal(catalog.liveIndependentServingVerified, true);
