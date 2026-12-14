@@ -1,0 +1,76 @@
+name: cove-workload-native-acceptance
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cove-workload-native-acceptance.yml"
+      - "scripts/staging/workload-native*"
+      - "scripts/release/catalog-query-refresh*"
+      - "infra/catalog-query/**"
+      - "infra/reader-state/**"
+      - "src/storefront-strangler/production-audio-domain.*"
+      - "src/features/fore/reading-restore.server.ts"
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: "Exact reviewed main SHA"
+        required: true
+        type: string
+      confirm_isolated_workload_acceptance:
+        description: "Approve temporary synthetic-only native D1 mutation acceptance and cleanup"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cove-workload-native-acceptance
+  cancel-in-progress: false
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/staging/workload-native-fixture.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs
+      - run: node --check scripts/staging/workload-native-acceptance.mjs
+      - run: npx esbuild scripts/staging/workload-native.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/workload-native.mjs
+  hosted-native-acceptance:
+    needs: contract
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.reviewed_main_sha == github.sha &&
+      inputs.confirm_isolated_workload_acceptance == true
+    environment: cove-production-release-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      CLOUDFLARE_ACCOUNT_ID: f51e8ccbc394e2d6016ff8c2c303d54b
+      CLOUDFLARE_SEND_METRICS: "false"
+      COVE_CF_QA_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
+      COVE_CF_QA_D1_MUTATION_TOKEN: ${{ secrets.COVE_CF_QA_D1_MUTATION_TOKEN }}
+      COVE_WORKLOAD_REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
+      COVE_WORKLOAD_CONFIRM: ${{ inputs.confirm_isolated_workload_acceptance }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - run: npm ci --no-audit --no-fund
+      - name: Verify synthetic full-corpus refresh, source restart and reader activity on actual native bindings
+        run: node scripts/staging/workload-native-acceptance.mjs
+      - name: Reconcile and verify run-scoped cleanup
+        if: always()
+        run: node scripts/staging/workload-native-acceptance.mjs --cleanup
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cove-workload-native-${{ github.sha }}
+          path: artifacts/workload-native/receipt.json
+          if-no-files-found: error
+          retention-days: 30
