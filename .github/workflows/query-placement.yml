@@ -1,5 +1,9 @@
 name: Catalog geographic placement comparison
 on:
+  pull_request:
+    paths:
+      - "scripts/performance/query-placement*.mjs"
+      - ".github/workflows/query-placement.yml"
   workflow_dispatch:
     inputs:
       probe_revision:
@@ -8,12 +12,24 @@ on:
         required: true
 permissions:
   contents: read
-concurrency: catalog-geographic-placement
+concurrency: catalog-geographic-placement-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
 jobs:
-  compare:
-    if: github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove'
+  contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node --test scripts/performance/query-placement.test.mjs
+  compare:
+    needs: contract
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -24,3 +40,10 @@ jobs:
       - run: node scripts/performance/query-placement.mjs
         env:
           COVE_PROBE_REVISION: ${{ inputs.probe_revision }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-placement-evidence
+          path: artifacts/query-placement/evidence.json
+          retention-days: 14
+          if-no-files-found: error
