@@ -29,3 +29,18 @@ export async function commandBodyValid(req){
   }catch{return false;}
   finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
 }
+
+/** Public denial is fail-closed even if an upstream intermediary omits the
+ * application marker. Only a marked, empty 404 proves a Worker denial.
+ * Never treat an unmarked response as proof of Worker execution. */
+export async function classifyUnauthorizedResponse(response){
+  if(response.status!==404)throw Error("qa_unauthorized_http_"+response.status);
+  const marker=response.headers.get(PROTOCOL_HEADER);
+  if(marker===null){
+    if(response.body)await response.body.cancel().catch(()=>{});
+    return "unmarked-http-404";
+  }
+  if(marker!==PROTOCOL)throw Error("qa_unauthorized_protocol_mismatch");
+  if((await response.text())!=="")throw Error("qa_unauthorized_nonempty_body");
+  return "worker-http-404";
+}

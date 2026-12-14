@@ -4,7 +4,7 @@ import {randomBytes} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {mkdirSync,readFileSync,writeFileSync,existsSync,rmSync} from "node:fs";
 import {build} from "esbuild";
-import {PROTOCOL,PROTOCOL_HEADER,commandOptions} from "./workload-native-protocol.mjs";
+import {PROTOCOL,PROTOCOL_HEADER,commandOptions,classifyUnauthorizedResponse} from "./workload-native-protocol.mjs";
 import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,seedBatch} from "./workload-native-fixture.mjs";
 const account="f51e8ccbc394e2d6016ff8c2c303d54b";
 const env=process.env,run=env.GITHUB_RUN_ID,attempt=env.GITHUB_RUN_ATTEMPT;
@@ -122,14 +122,21 @@ if(process.argv.includes("--cleanup")){
       if(!ready)await new Promise(r=>setTimeout(r,1000));
     }
     assert.ok(ready,"native QA readiness: "+last);
+    report.checks.transport={protocol:PROTOCOL,authenticatedPost:true};save();
     const unauthorized=await fetch(origin+"/ready",{...commandOptions("/ready","invalid-token"),signal:AbortSignal.timeout(5000)});
-    assert.equal(unauthorized.status,404);
-    assert.equal(unauthorized.headers.get(PROTOCOL_HEADER),PROTOCOL);
+    const unauthorizedLayer=await classifyUnauthorizedResponse(unauthorized);
+    Object.assign(report.checks.transport,{unauthorizedDenied:true,unauthorizedLayer,unauthorizedWorkerVerified:unauthorizedLayer==="worker-http-404"});save();
+    console.log("Native unauthorized denial: "+unauthorizedLayer);
     const malformed=await fetch(origin+"/ready",{...commandOptions("/ready",gate),body:"{}",signal:AbortSignal.timeout(5000)});
-    assert.equal(malformed.status,400);
-    assert.equal(malformed.headers.get(PROTOCOL_HEADER),PROTOCOL);
+    assert.equal(malformed.status,400,"authenticated malformed command HTTP status");
+    assert.equal(malformed.headers.get(PROTOCOL_HEADER),PROTOCOL,"authenticated malformed command must reach the Worker");
     assert.equal((await malformed.json()).error,"native_command_protocol_body");
-    report.checks.transport={protocol:PROTOCOL,authenticatedPost:true,unauthorizedDenied:true,malformedDenied:true};save();
+    Object.assign(report.checks.transport,{malformedDenied:true});save();
+    // The negative request may be rejected before the Worker. Re-establish
+    // authenticated application identity and readiness on the very same URL.
+    const afterDenial=await call("/ready");
+    assert.deepEqual(afterDenial,{ready:true,protocol:PROTOCOL});
+    report.checks.transport.authenticatedPostAfterDenials=true;save();
     console.log("Authenticated native POST protocol passed; seeding full-size synthetic catalog");
     for(const role of ["source","catalog"]){
       await sql(role,catalog("0001_candidate.sql"));await sql(role,DIMENSIONS);
