@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs
+      - run: node --test scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/staging/workload-native-http.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs
       - run: node --check scripts/staging/workload-native-acceptance.mjs
       - run: npx esbuild scripts/staging/workload-native.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/workload-native.mjs
   hosted-native-acceptance:
