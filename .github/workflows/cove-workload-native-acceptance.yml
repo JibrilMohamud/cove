@@ -11,6 +11,8 @@ on:
       - "src/features/fore/reading-restore.server.ts"
       - "src/features/fore/social.server.ts"
       - "src/features/fore/rights.server.ts"
+      - "src/features/fore/discovery.server.ts"
+      - "src/features/fore/pricing.server.ts"
       - "src/storefront-strangler/production-query-facets.ts"
       - "src/storefront-strangler/production-quarantine-metadata.ts"
   workflow_dispatch:

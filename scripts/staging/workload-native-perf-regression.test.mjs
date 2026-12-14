@@ -30,3 +30,29 @@ test("territory alias and sellability resolve in one live query without altering
   }
  }finally{db.close();}
 });
+
+test("discovery combined lookup preserves existing work redirects, alias and missing behavior",()=>{
+ const source=readFileSync("src/features/fore/discovery.server.ts","utf8");
+ const query=source.match(/WITH resolved AS \(\s*SELECT id FROM works[^\x60]+/)[0];
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE works(id TEXT PRIMARY KEY,public_id TEXT,canonical_status TEXT); CREATE TABLE catalog_public_aliases(entity_type TEXT,alias TEXT,entity_id TEXT); CREATE TABLE external_identifiers(entity_type TEXT,value TEXT,entity_id TEXT); CREATE TABLE work_redirects(old_work_id TEXT PRIMARY KEY,canonical_work_id TEXT); INSERT INTO works VALUES('w1','pub1','canonical'),('w2','pub2','redirected'),('w3','pub3','redirected'); INSERT INTO work_redirects VALUES('w2','w1'); INSERT INTO catalog_public_aliases VALUES('work','legacy','w2'),('edition','wrong','w1'); INSERT INTO external_identifiers VALUES('work','external','w1');");
+  const legacy=ref=>{
+    const hit=db.prepare("SELECT id FROM works WHERE public_id=? OR id=? UNION SELECT entity_id id FROM catalog_public_aliases WHERE entity_type='work' AND alias=? UNION SELECT entity_id id FROM external_identifiers WHERE entity_type='work' AND value=? LIMIT 1").get(ref,ref,ref,ref);
+    let id=hit?String(hit.id):ref;
+    const redirect=db.prepare("SELECT canonical_work_id FROM work_redirects WHERE old_work_id=?").get(id);
+    if(redirect?.canonical_work_id)id=String(redirect.canonical_work_id);
+    return db.prepare("SELECT * FROM works WHERE id=? AND canonical_status<>'redirected'").get(id);
+  };
+  for(const ref of ["w1","pub1","w2","pub2","legacy","external","wrong","w3","missing"])assert.deepEqual(db.prepare(query).get(ref,ref,ref,ref,ref),legacy(ref));
+ }finally{db.close();}
+});
+test("entity identity prioritizes direct ID, typed alias and legacy slug in one read",()=>{
+ const source=readFileSync("src/features/fore/discovery.server.ts","utf8");
+ const query=source.match(/SELECT COALESCE\(\(SELECT id FROM \$\{table\}[^\x60]+/)[0].replaceAll("${table}","contributors");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE contributors(id TEXT PRIMARY KEY,slug TEXT); CREATE TABLE catalog_entity_slugs(entity_type TEXT,slug TEXT,entity_id TEXT); INSERT INTO contributors VALUES('direct','first'),('alias-target','legacy'),('other','other'); INSERT INTO catalog_entity_slugs VALUES('author','direct','other'),('author','alias','alias-target'),('publisher','wrong','other');");
+  for(const [ref,expected] of [["direct","direct"],["ALIAS","alias-target"],["LEGACY","alias-target"],["wrong",null],["missing",null]])assert.equal(db.prepare(query).get(ref,"author",ref.toLowerCase(),ref).id,expected);
+ }finally{db.close();}
+});
