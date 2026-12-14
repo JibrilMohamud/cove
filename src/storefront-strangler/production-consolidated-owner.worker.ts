@@ -45,6 +45,7 @@ import {
 } from "./production-quarantine-owner";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { readCatalogShadowSource } from "./catalog-shadow-source.mjs";
+import { refreshCatalogQueryTick, REFRESH_DB_ID } from "../../scripts/release/catalog-query-refresh.mjs";
 import { productionRecoveryFirstPaint } from "./production-recovery-first-paint";
 import {
   quarantineAccountResponse,
@@ -143,6 +144,7 @@ type Env = LegalEnv &
     COVE_SOUNDS_SOURCE_READER_SECRET?: string;
     COVE_OPS_HTTP_BUFFER_ENABLED?: string;
     OPS_HTTP_BUFFER?: HttpAuditQueue;
+    COVE_CATALOG_QUERY_REFRESH_ENABLED?: string;
     COVE_CATALOG_SHADOW_SOURCE_ENABLED?: string;
     COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256?: string;
   };
@@ -1196,5 +1198,12 @@ export default {
       Number(r.taskCount) > 4
     )
       throw Error("production_schedule_receipt_invalid");
+    if (controller.cron === "* * * * *" && env.COVE_CATALOG_QUERY_REFRESH_ENABLED === "1") {
+      if (!productionQuarantineConfigured(env) || env.COVE_CATALOG_QUERY_DB_ID !== REFRESH_DB_ID ||
+        !env.PRIMARY_DB || !env.CATALOG_QUERY_DB || env.PRIMARY_DB === env.CATALOG_QUERY_DB)
+        throw Error("catalog_refresh_not_enrolled");
+      const result = await refreshCatalogQueryTick(env.PRIMARY_DB, env.CATALOG_QUERY_DB);
+      console.info(JSON.stringify({event:"catalog_query_refresh",...result}));
+    }
   },
 };

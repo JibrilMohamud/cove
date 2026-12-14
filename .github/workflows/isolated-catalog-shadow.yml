@@ -12,6 +12,8 @@ on:
       - "scripts/release/catalog-shadow-*"
       - "infra/catalog-query/**"
       - "scripts/release/catalog-query-candidate*"
+      - "scripts/release/catalog-query-refresh*"
+      - "scripts/test-catalog-query-refresh.mjs"
       - "scripts/test-catalog-query-candidate.mjs"
       - "scripts/test-audio-cross-domain.mjs"
       - "src/features/fore/spoiler-progress.server.ts"
@@ -36,7 +38,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - run: node --test scripts/check-catalog-metadata-shadow.mjs scripts/test-catalog-query-candidate.mjs
+      - run: node --test scripts/check-catalog-metadata-shadow.mjs scripts/test-catalog-query-candidate.mjs scripts/test-catalog-query-refresh.mjs
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/test-audio-cross-domain.mjs
       - run: npx esbuild scripts/release/catalog-shadow-sync.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/catalog-shadow-sync.mjs
