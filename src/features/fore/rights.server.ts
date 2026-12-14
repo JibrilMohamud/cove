@@ -193,15 +193,15 @@ export function requestStorefrontTerritory(request: Request, fallback = "US") {
 
 async function canonicalTerritoryFromDb(db: CatalogDB, raw: string) {
   const code = normalizeTerritoryCode(raw);
-  // Resolve the alias and validate the resulting live territory in one read.
-  // Preserve the canonical code for the existing denial message, even if absent.
-  const row = await db
-    .prepare(
-      "SELECT r.code,t.is_sellable FROM (SELECT COALESCE(NULLIF((SELECT territory_code FROM territory_aliases WHERE alias_code=?),''),?) code) r LEFT JOIN territories t ON t.code=r.code",
-    )
-    .bind(code, code)
+  const alias = await db
+    .prepare("SELECT territory_code FROM territory_aliases WHERE alias_code=?")
+    .bind(code)
     .first<any>();
-  const canonical = row?.code ? String(row.code) : code;
+  const canonical = alias?.territory_code ? String(alias.territory_code) : code;
+  const row = await db
+    .prepare("SELECT code,is_sellable FROM territories WHERE code=?")
+    .bind(canonical)
+    .first<any>();
   if (!row || !Number(row.is_sellable))
     throw new ApiError(400, `Unsupported storefront territory: ${canonical}.`);
   return canonical;

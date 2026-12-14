@@ -399,7 +399,7 @@
       "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
     },
     {
-      "siteId": "b465b9dac44ae5b039a3269dd8db6dcb0b020c9483da5de59371bfea3391510f",
+      "siteId": "6d953e2457e60573804d5c021320c7868c45bd2c99855de1e7fd5e35895bf56a",
       "file": "src/features/fore/rights.server.ts",
       "line": 846,
       "functionName": "resolveRightsDecision",
