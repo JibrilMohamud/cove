@@ -8,7 +8,7 @@ export default {
     if (
       !Number.isFinite(expires) ||
       expires <= Date.now() ||
-      expires > Date.now() + 1800000 ||
+      expires > Date.now() + 4 * 60 * 60 * 1000 ||
       request.method !== "GET" ||
       url.search ||
       url.pathname !== "/compare" ||
