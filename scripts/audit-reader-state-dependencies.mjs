@@ -29,11 +29,14 @@ console.log(
       .map(({ path, hits }) => ({
         path,
         hits: hits.filter(({ names }) =>
-          names.some((name) => /^(reading_sessions|reading_goals|readingSessions|readingGoals)$/.test(name)),
+          names.some((name) =>
+            /^(reading_sessions|reading_goals|readingSessions|readingGoals)$/.test(name),
+          ),
         ),
       }))
       .filter(({ hits }) => hits.length),
     residualFiles: evidence.map(({ path, hits }) => ({ path, references: hits.length })),
-    limitation: "Lexical inventory only; not a transaction, authorization, or physical cutover proof.",
+    limitation:
+      "Lexical inventory only; not a transaction, authorization, or physical cutover proof.",
   }),
 );

@@ -301,6 +301,7 @@ console.log(
     )
     .run(epoch);
   let canonicalReads = 0;
+  let duplicateCountQueries = 0;
   function session(store) {
     return {
       withSession(mode) {
@@ -308,6 +309,7 @@ console.log(
         return {
           prepare(sql) {
             if (store === primary && !sql.includes("cove_query_revision")) canonicalReads++;
+            if (sql.startsWith("SELECT COUNT(*) AS total")) duplicateCountQueries++;
             const stmt = store.prepare(sql);
             return {
               first: () => stmt.get(),
@@ -373,6 +375,7 @@ console.log(
   assert.equal(filtered.results[0].id, "p2");
   assert.equal((await browse(filtered.next.split("?")[1])).results[0].id, "p3");
   assert.equal((await browse("deferCount=1&limit=1")).facets, undefined);
+  assert.equal(duplicateCountQueries, 0);
   assert.equal(canonicalReads, 0);
   primary.exec("DELETE FROM edition_languages WHERE language_code='en'");
   assert.equal((await browse("language=en")).count, 0);
