@@ -276,6 +276,7 @@ console.log(
  INSERT INTO series VALUES('s','Classics');
  INSERT INTO storefront_taxonomies VALUES('t','Books','1',1,'active');
  INSERT INTO storefront_taxonomy_nodes VALUES('node','t',NULL,'books','books','Books','',0,1,1,0,'','');
+ INSERT INTO storefront_taxonomy_nodes VALUES('child','t','node','fiction','books/fiction','Fiction','',1,1,1,0,'','');
  `);
     for (let i = 1; i <= 3; i++) {
       const lang = i === 1 ? "fr" : "en";
@@ -286,6 +287,7 @@ console.log(
  INSERT INTO edition_languages VALUES('ed${i}','${lang}','content');
  INSERT INTO series_memberships VALUES('s','ed${i}');
  INSERT INTO edition_taxonomy_nodes VALUES('ed${i}','node');
+ INSERT INTO edition_taxonomy_nodes SELECT 'ed${i}','child' WHERE ${i} <= 2;
  INSERT INTO catalog_search_documents VALUES('prd_gutenberg_${i}','${i}','Austen ${i}','','Jane Austen','','','','Fiction','classic','description','available',0,'USD',0,0,0,'2026-01-01','2026-01-01',NULL,NULL,1,2,3,4,5,6);
  `);
     }
@@ -338,6 +340,27 @@ console.log(
   assert.equal(baseline.count, 3);
   assert.equal(baseline.facets.languages.length, 2);
   assert.equal((await browse("category=Fiction&limit=1")).count, 3);
+  // The two selected taxonomy nodes overlap. The relation-first aggregate
+  // must preserve OR semantics and count each edition/product only once.
+  const taxonomy = await browse("taxonomy=books,books/fiction&limit=1");
+  assert.equal(taxonomy.count, 3);
+  assert.deepEqual(taxonomy.facets, baseline.facets);
+  const child = await browse("taxonomy=books/fiction&language=en&limit=1");
+  assert.equal(child.count, 1);
+  assert.equal(child.results[0].id, "p2");
+  assert.deepEqual(child.facets.languages, [
+    { value: "en", count: 1 },
+    { value: "fr", count: 1 },
+  ]);
+  const combined = await browse("taxonomy=books/fiction&category=Fiction&limit=1");
+  assert.equal(combined.count, 2);
+  assert.equal((await browse(combined.next.split("?")[1])).results[0].id, "p2");
+  assert.equal((await browse("taxonomy=missing&limit=1")).count, 0);
+  const ftsTaxonomy = await browse("q=Austen&taxonomy=books/fiction&limit=1");
+  assert.equal(ftsTaxonomy.count, 2);
+  const beyond = await browse("taxonomy=books/fiction&page=5&limit=1");
+  assert.equal(beyond.count, 2);
+  assert.equal(beyond.results.length, 0);
   const filtered = await browse(
     "q=Austen&language=en&category=Fiction&publisher=House&series=Classics&limit=1",
   );

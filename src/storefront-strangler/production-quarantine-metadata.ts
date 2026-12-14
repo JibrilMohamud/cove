@@ -2,6 +2,7 @@ import {
   queryFacets,
   defaultScope,
   categorySource,
+  catalogAggregatePlan,
   type QuerySummary,
 } from "./production-query-facets";
 import type { AccountData, CatalogBook } from "../features/fore/client";
@@ -336,11 +337,16 @@ export async function quarantineCatalogResponse(
   if (defer && hasNext) count++;
   else if (defaults && defaultScope(filters)) count = defaults.total;
   else if (hasNext || (page > 1 && !result.results.length)) {
+    const countJoins =
+      index && territory !== "AU" && !q ? joins.replace(" INDEXED BY " + index, "") : joins;
+    const plan = catalogAggregatePlan(projection, countJoins);
     const countFrom =
-      index && territory !== "AU" && !q ? from.replace(" INDEXED BY " + index, "") : from;
+      plan.source +
+      " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " +
+      [...plan.where, ...where.slice(filters.where.length)].join(" AND ");
     const total = await db
       .prepare("SELECT COUNT(*) AS total" + countFrom)
-      .bind(...args)
+      .bind(...plan.binds, ...values.slice(filters.binds.length))
       .first<{ total: number }>();
     if (!total || !Number.isSafeInteger(total.total) || total.total < 0)
       throw Error("catalog_count_unavailable");
@@ -625,6 +631,9 @@ export async function quarantineCatalogPresentationResponse(
       console.warn(JSON.stringify({ event: "recovery_catalog_query_error" }));
     }
     // Stale snapshots may include suppressed titles. Re-read on the primary.
+    // Emit an explicit fallback event even when a revision differs normally;
+    // an isolated-query hit is not evidence that every request is isolated.
+    console.warn(JSON.stringify({ event: "recovery_catalog_query_fallback" }));
     return quarantineCatalogResponse(
       request,
       (env.PRIMARY_DB as unknown as ShadowRevisionDb).withSession("first-primary"),
