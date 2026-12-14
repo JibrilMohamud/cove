@@ -6,6 +6,7 @@ import {readFileSync} from "node:fs";
 import {build} from "esbuild";
 import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,seedBatch} from "./workload-native-fixture.mjs";
 import {PROTOCOL,PROTOCOL_HEADER,commandOptions} from "./workload-native-protocol.mjs";
+import {MAILBOX_PROTOCOL,CRON,MAILBOX_SCHEMA,COMMAND_INSERT,COMMAND_READ,decodeCommandReceipt,REBUILD_BATCH} from "./workload-native-mailbox.mjs";
 
 function adapter(db){
   function prepare(sql,args=[]){
@@ -57,14 +58,33 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     const bundle=await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",write:false});
     const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
     const gate="full-fixture-test-only",env={QA_ONLY:"1",EXPIRES:String(Date.now()+300000),GATE:gate,SOURCE:adapter(source),CATALOG:adapter(target),READER:adapter(state)};
+    // Keep actual HTTP transport covered, then execute the complete hosted
+    // database contract through the exact private scheduled handler.
+    const httpReady=await worker.fetch(new Request("https://qa.invalid/ready",commandOptions("/ready",gate)),env);
+    assert.equal(httpReady.headers.get(PROTOCOL_HEADER),PROTOCOL);
+    assert.deepEqual(await httpReady.json(),{ready:true,protocol:PROTOCOL});
+    const key="a".repeat(64),privateEnv={...env,QA_RUN_KEY:key};
+    source.exec(MAILBOX_SCHEMA);
+    const denied=await worker.fetch(new Request("https://qa.invalid/ready",commandOptions("/ready",gate)),privateEnv);
+    assert.equal(denied.status,404);
+    let seq=0;
     const call=async path=>{
-      const r=await worker.fetch(new Request("https://qa.invalid"+path,commandOptions(path,gate)),env);
-      assert.equal(r.headers.get(PROTOCOL_HEADER),PROTOCOL);
-      const body=await r.json();
-      assert.equal(r.status,200,JSON.stringify(body));
+      const command=path.slice(1),id=++seq;
+      source.prepare(COMMAND_INSERT).run(id,key,command);
+      const read=()=>source.prepare(COMMAND_READ).get(id,key);
+      assert.equal(decodeCommandReceipt(read(),id,command),null);
+      await worker.scheduled({cron:"invalid"},privateEnv);
+      await worker.scheduled({cron:CRON},{...privateEnv,QA_RUN_KEY:"b".repeat(64)});
+      await worker.scheduled({cron:CRON},{...privateEnv,EXPIRES:"0"});
+      assert.equal(read().state,"pending");
+      await worker.scheduled({cron:CRON},privateEnv);
+      const receipt=read(),body=decodeCommandReceipt(receipt,id,command);
+      assert.ok(body,"scheduled command must produce a receipt");
+      await worker.scheduled({cron:CRON},privateEnv);
+      assert.deepEqual(read(),receipt,"completed commands must not be replayed");
       return body;
     };
-    assert.deepEqual(await call("/ready"),{ready:true,protocol:PROTOCOL});
+    assert.deepEqual(await call("/ready"),{ready:true,protocol:MAILBOX_PROTOCOL});
     assert.equal((await call("/tick")).refresh.state,"current");
     source.exec("UPDATE catalog_search_documents SET title='Updated visible' WHERE product_id='prd_gutenberg_82246'; UPDATE catalog_search_documents SET title='Updated hidden',suppressed=1 WHERE product_id='prd_gutenberg_82247'");
     const delta=await call("/tick");
@@ -77,10 +97,13 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     assert.equal(one(target,"SELECT state FROM cove_query_build").state,"building");
     source.exec("UPDATE editions SET title='Final' WHERE id='ed_gutenberg_1'");
     let ticks=0,published=false;
-    for(;ticks<180;ticks++){
-      const x=await call("/tick");
-      if(x.refresh.state==="published"){published=true;break;}
-      assert.ok(x.refresh.pages<=16);
+    while(ticks<180&&!published){
+      const batch=await call("/rebuild");
+      assert.ok(batch.ticks.length>=1&&batch.ticks.length<=REBUILD_BATCH);
+      for(const [i,x] of batch.ticks.entries()){
+        ticks++;assert.ok(ticks<=180);assert.ok(x.refresh.pages<=16);
+        if(x.refresh.state==="published"){assert.equal(i,batch.ticks.length-1);published=true;}
+      }
     }
     assert.ok(published,"full rebuild did not finish within the hosted campaign's tick budget");
     const live=one(source,"SELECT epoch,revision FROM cove_query_revision");
@@ -91,6 +114,6 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     assert.equal(one(target,"SELECT total FROM cove_query_summary").total,DOCUMENTS-1);
     const activity=await call("/activity");
     assert.deepEqual(activity.activity,{sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true,projectionReplay:true,staleFallback:true,projectionErasure:true});
-    console.log("COVE_FULL_FIXTURE_CONTRACT "+JSON.stringify({documents:DOCUMENTS,delta:true,rebuildTicks:ticks+1,activity:true,providerNativeD1:false}));
+    console.log("COVE_FULL_FIXTURE_CONTRACT "+JSON.stringify({documents:DOCUMENTS,delta:true,rebuildTicks:ticks,activity:true,providerNativeD1:false}));
   }finally{source.close();target.close();state.close();}
 });

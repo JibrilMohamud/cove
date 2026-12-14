@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier -- Fixed, ephemeral QA commands; no arbitrary SQL or customer data. */
 import {drainReaderProjection,readerProjection} from "../../src/storefront-strangler/reader-projection.mjs";
 import {PROTOCOL,PROTOCOL_HEADER,PATHS,commandBodyValid} from "./workload-native-protocol.mjs";
+import {scheduledCommand} from "./workload-native-mailbox.mjs";
 import {refreshCatalogQueryTick} from "../release/catalog-query-refresh.mjs";
 import {partitionReaderState,eraseReaderState,READER_STATE_DB_ID} from "../../src/storefront-strangler/production-audio-domain.mjs";
 import {restoreReadingBackup} from "../../src/features/fore/reading-restore.server.ts";
@@ -62,7 +63,16 @@ async function activity(env){
   check(await count(s,"SELECT count(*) n FROM reader_reading_states")===0,"projection_resurrection");
   return {projectionReplay:true,staleFallback:true,projectionErasure:true,sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true};
 }
-export default {async fetch(req,env){
+async function tick(env){
+  const start=Date.now();
+  const refresh=await refreshCatalogQueryTick(env.SOURCE,env.CATALOG,{maxPages:16,maxWallMs:15000});
+  return {refresh,elapsedMs:Date.now()-start};
+}
+export default {async scheduled(controller,env){
+  await scheduledCommand(controller,env,{tick:()=>tick(env),activity:async()=>({activity:await activity(env)})});
+},async fetch(req,env){
+  // Hosted private-mailbox deployments never accept public HTTP commands.
+  if(env.QA_RUN_KEY!==undefined)return denied();
   const url=new URL(req.url),expires=Number(env.EXPIRES);
   if(!Number.isFinite(expires)||Date.now()>=expires||env.QA_ONLY!=="1"||typeof env.GATE!=="string"||!env.GATE||req.headers.get("authorization")!=="Bearer "+env.GATE)return denied();
   if(url.search||req.method!=="POST"||!PATHS.includes(url.pathname))return result({error:"native_command_route_or_method"},400);
@@ -72,8 +82,6 @@ export default {async fetch(req,env){
     // body parser as the mutating commands, but does not mutate a database.
     if(url.pathname==="/ready")return result({ready:true,protocol:PROTOCOL});
     if(url.pathname==="/activity")return result({activity:await activity(env)});
-    const start=Date.now();
-    const refresh=await refreshCatalogQueryTick(env.SOURCE,env.CATALOG,{maxPages:16,maxWallMs:15000});
-    return result({refresh,elapsedMs:Date.now()-start});
+    return result(await tick(env));
   }catch(e){return result({error:String(e?.message||"native_acceptance_error").slice(0,200)},500);}
 }};
