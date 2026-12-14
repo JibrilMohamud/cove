@@ -61,12 +61,7 @@ import { optionalCatalogIngestionSummary } from "./catalog-ingestion-summary.ser
 import { restoreReadingBackup } from "./reading-restore.server";
 import { issueOfflineEpubLicense, offlineEpubVerificationKey } from "./offline-epub.server";
 import { handleCommunity, migrateLegacy } from "./community.server";
-import {
-  handleSocial,
-  recordReadingProgress,
-  ensureReadingJourney,
-  processAuthorSocialFanoutJobs,
-} from "./social.server";
+import { handleSocial, ensureReadingJourney, processAuthorSocialFanoutJobs } from "./social.server";
 import { handlePipeline } from "./pipeline.server";
 import { handleAudio } from "./audio.server";
 import { handleSoundtracks } from "./soundtracks.server";
@@ -5802,9 +5797,9 @@ async function handleCoveRequest(
         nextReview === String(old.legacy_review || "")
           ? Number(old.review_migrated || 0)
           : 0;
-      let savedState: any;
+      let save: Statement;
       if (old) {
-        savedState = await db
+        save = db
           .prepare(
             `UPDATE reading_states SET external_book_id=?,in_library=1,status=?,progress=?,cfi=?,legacy_shelves_json=?,legacy_rating=?,legacy_review=?,review_migrated=?,updated_at=?,version=version+1
           WHERE user_id=? AND product_id=? AND version=? RETURNING version,updated_at`,
@@ -5822,10 +5817,9 @@ async function handleCoveRequest(
             user.id,
             product.id,
             currentVersion,
-          )
-          .first<any>();
+          );
       } else {
-        savedState = await db
+        save = db
           .prepare(
             `INSERT INTO reading_states(user_id,product_id,external_book_id,in_library,status,progress,cfi,legacy_shelves_json,legacy_rating,legacy_review,review_migrated,updated_at,version)
           VALUES(?,?,?,1,?,?,?,?,?,?,0,?,1) ON CONFLICT(user_id,product_id) DO NOTHING RETURNING version,updated_at`,
@@ -5841,35 +5835,54 @@ async function handleCoveRequest(
             nextRating,
             nextReview,
             at,
-          )
-          .first<any>();
+          );
       }
-      if (!savedState)
-        throw new ApiError(
-          409,
-          "Your reading position changed on another device. Reload before overwriting it.",
-        );
-      const savedVersion = Number(savedState.version);
-      const operations = [];
+      // D1 batches are atomic. Each dependent statement follows a required
+      // single-row write, so a lost optimistic update has no side effects.
+      const operations = [save];
       const completionId =
         nextStatus === "finished" && old?.status !== "finished" ? crypto.randomUUID() : null;
       if (completionId)
         operations.push(
           db
             .prepare(
-              "INSERT INTO completion_events(id,user_id,product_id,external_book_id,finished_at) VALUES(?,?,?,?,?)",
+              "INSERT INTO completion_events(id,user_id,product_id,external_book_id,finished_at) SELECT ?,?,?,?,? WHERE changes()=1",
             )
             .bind(completionId, user.id, product.id, sourceExternalId, at),
         );
+      operations.push(
+        db
+          .prepare(
+            "INSERT INTO reading_progress_events(id,user_id,product_id,source,progress,cfi,chapter,occurred_at,dedupe_key) SELECT ?,?,?,'ebook',?,?,'',?,? WHERE changes()=1",
+          )
+          .bind(
+            "rpe_" + crypto.randomUUID(),
+            user.id,
+            product.id,
+            handoffProgress,
+            handoffCfi,
+            at,
+            `ebook-progress:${user.id}:${product.id}:${currentVersion + 1}`,
+          ),
+      );
       if (previewState && !previewState.converted_at)
         operations.push(
           db
             .prepare(
-              "UPDATE preview_states SET converted_at=?,updated_at=?,version=version+1 WHERE user_id=? AND product_id=?",
+              "UPDATE preview_states SET converted_at=?,updated_at=?,version=version+1 WHERE user_id=? AND product_id=? AND changes()=1 AND converted_at IS NULL",
             )
             .bind(at, at, user.id, product.id),
         );
-      if (operations.length) await db.batch(operations);
+      const [written] = (await db.batch(operations)) as {
+        results: { version: number; updated_at: string }[];
+      }[];
+      const savedState = written.results[0];
+      if (!savedState)
+        throw new ApiError(
+          409,
+          "Your reading position changed on another device. Reload before overwriting it.",
+        );
+      const savedVersion = Number(savedState.version);
       await recordSyncProjection(db, {
         userId: user.id,
         entityType: "reading_position",
@@ -5882,13 +5895,6 @@ async function handleCoveRequest(
           cfi: handoffCfi,
         },
         explicitVersion: savedVersion,
-      });
-      await recordReadingProgress(db, user.id, String(product.id), {
-        source: "ebook",
-        progress: handoffProgress,
-        cfi: handoffCfi,
-        at,
-        dedupeKey: `ebook-progress:${user.id}:${product.id}:${savedVersion}`,
       });
       if (!old)
         await recordRecommendationEvent(db, user.id, {

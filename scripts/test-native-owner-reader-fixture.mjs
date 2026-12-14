@@ -159,6 +159,37 @@ export async function proveNativeOwnerReader({
     assert.equal(collection.items[0].cfi, position.cfi);
     assert.equal(collection.items[0].progress, 0.35);
     await call("/library", { ...position, progress: 0.4 }, 409);
+    if (activityIsolated) {
+      const finish = { ...position, status: "finished", progress: 1, expectedVersion: 1 };
+      await call("/library", finish);
+      await call("/library", finish, 409);
+      for (const [name, count] of [
+        ["reading_progress_events", 2],
+        ["completion_events", 1],
+      ]) {
+        assert.equal(
+          (
+            await db
+              .prepare("SELECT count(*) n FROM " + name + " WHERE user_id=?")
+              .bind(nativeReaderId)
+              .first()
+          ).n,
+          count,
+          name,
+        );
+      }
+      assert.equal(
+        (
+          await stateDb
+            .prepare(
+              "SELECT count(*) n FROM sync_mutations WHERE user_id=? AND entity_type='reading_position'",
+            )
+            .bind(nativeReaderId)
+            .first()
+        ).n,
+        2,
+      );
+    }
     const note = await call(
       "/annotations",
       { bookId: recoveryBook.id, quote: "Recovery reader highlight", cfi: position.cfi },

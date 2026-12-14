@@ -183,42 +183,6 @@ async function requireSyncClient(db: DB, userId: string, clientId: string) {
   return row;
 }
 
-async function appendMutation(
-  db: DB,
-  input: {
-    userId: string;
-    entityType: string;
-    entityId: string;
-    version: number;
-    operation: "upsert" | "delete";
-    payload: unknown;
-    contentSha256: string;
-    clientId?: string | null;
-    mutationId?: string | null;
-  },
-) {
-  const at = now();
-  const row = await db
-    .prepare(
-      `INSERT INTO sync_mutations(user_id,entity_type,entity_id,version,operation,payload_json,content_sha256,client_id,mutation_id,occurred_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
-    )
-    .bind(
-      input.userId,
-      input.entityType,
-      input.entityId,
-      input.version,
-      input.operation,
-      JSON.stringify(input.payload ?? {}),
-      input.contentSha256,
-      input.clientId || null,
-      input.mutationId || null,
-      at,
-    )
-    .first<any>();
-  return Number(row?.sequence || 0);
-}
-
 export async function recordSyncProjection(
   db: DB,
   input: {
@@ -249,35 +213,56 @@ export async function recordSyncProjection(
   const version = input.explicitVersion ?? Number(current?.version || 0) + 1;
   if (current && version < Number(current.version))
     return { version: Number(current.version), unchanged: true };
-  await db
-    .prepare(
-      `INSERT INTO sync_records(user_id,entity_type,entity_id,version,payload_json,tombstone,content_sha256,updated_by_client_id,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,entity_type,entity_id) DO UPDATE SET version=excluded.version,payload_json=excluded.payload_json,tombstone=excluded.tombstone,content_sha256=excluded.content_sha256,updated_by_client_id=excluded.updated_by_client_id,updated_at=excluded.updated_at`,
-    )
-    .bind(
-      input.userId,
-      input.entityType,
-      input.entityId,
-      version,
-      JSON.stringify(payload),
-      input.tombstone ? 1 : 0,
-      hash,
-      input.clientId || null,
-      current?.created_at || at,
-      at,
-    )
-    .run();
-  const sequence = await appendMutation(db, {
-    userId: input.userId,
-    entityType: input.entityType,
-    entityId: input.entityId,
-    version,
-    operation: input.tombstone ? "delete" : "upsert",
-    payload,
-    contentSha256: hash,
-    clientId: input.clientId,
-    mutationId: input.mutationId,
-  });
+  // Persist the change feed and its record in one reader transaction.
+  // The database checks the version again after the asynchronous hash/read.
+  const json = JSON.stringify(payload);
+  const result = (await db.batch([
+    db
+      .prepare(
+        `INSERT INTO sync_records(user_id,entity_type,entity_id,version,payload_json,tombstone,content_sha256,updated_by_client_id,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,entity_type,entity_id) DO UPDATE SET version=excluded.version,payload_json=excluded.payload_json,tombstone=excluded.tombstone,content_sha256=excluded.content_sha256,updated_by_client_id=excluded.updated_by_client_id,updated_at=excluded.updated_at
+       WHERE sync_records.version < excluded.version OR (sync_records.version=excluded.version AND (sync_records.content_sha256<>excluded.content_sha256 OR sync_records.tombstone<>excluded.tombstone))`,
+      )
+      .bind(
+        input.userId,
+        input.entityType,
+        input.entityId,
+        version,
+        json,
+        input.tombstone ? 1 : 0,
+        hash,
+        input.clientId || null,
+        current?.created_at || at,
+        at,
+      ),
+    db
+      .prepare(
+        `INSERT INTO sync_mutations(user_id,entity_type,entity_id,version,operation,payload_json,content_sha256,client_id,mutation_id,occurred_at)
+       SELECT ?,?,?,?,?,?,?,?,?,? WHERE changes()=1 RETURNING sequence`,
+      )
+      .bind(
+        input.userId,
+        input.entityType,
+        input.entityId,
+        version,
+        input.tombstone ? "delete" : "upsert",
+        json,
+        hash,
+        input.clientId || null,
+        input.mutationId || null,
+        at,
+      ),
+  ])) as { results: { sequence: number }[] }[];
+  const sequence = Number(result[1].results[0]?.sequence || 0);
+  if (!sequence) {
+    const latest = await db
+      .prepare("SELECT version FROM sync_records WHERE user_id=? AND entity_type=? AND entity_id=?")
+      .bind(input.userId, input.entityType, input.entityId)
+      .first<{ version: number }>();
+    if (!latest || Number(latest.version) < version)
+      throw new ApiError(409, "Sync version conflict.");
+    return { version: Number(latest.version), unchanged: true };
+  }
   return { version, sequence, unchanged: false };
 }
 

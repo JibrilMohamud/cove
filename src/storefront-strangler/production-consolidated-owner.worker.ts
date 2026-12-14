@@ -1,3 +1,4 @@
+import { readerProjection, drainReaderProjection } from "./reader-projection.mjs";
 import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
 import { recoveryReadBatch } from "./production-recovery-read-batch";
@@ -227,7 +228,11 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
     const fenced = audio ? activeLegacyAudioDb(native) : native;
     return batchReads ? recoveryReadBatch(fenced) : fenced;
   };
-  const canonical = scoped(env.PRIMARY_DB);
+  const base = scoped(env.PRIMARY_DB);
+  const canonical =
+    env.READER_STATE_DB && env.COVE_READER_ACTIVITY_ENABLED === "1"
+      ? readerProjection(base, scoped(env.READER_STATE_DB))
+      : base;
   const primary = env.READER_STATE_DB
     ? partitionReaderState(canonical, scoped(env.READER_STATE_DB), env.COVE_READER_ACTIVITY_ENABLED === "1")
     : canonical;
@@ -1154,7 +1159,11 @@ export default {
       throw Error("ops_http_audit_owner_not_enrolled");
     await consumeBufferedHttpAudits(nativeFencedBusinessDb(env.PRIMARY_DB), batch);
   },
-  async scheduled(controller: { cron: string; scheduledTime: number }, env: Env) {
+  async scheduled(
+    controller: { cron: string; scheduledTime: number },
+    env: Env,
+    ctx: { waitUntil(task: Promise<unknown>): void },
+  ) {
     if ([LITERARY_BUDGET_CRON, LITERARY_BUDGET_PROBE_CRON].includes(controller.cron)) {
       if (
         env.COVE_PRODUCTION_LITERARY_BUDGET_CRON_ENABLED !== "1" ||
@@ -1198,6 +1207,27 @@ export default {
       Number(r.taskCount) > 4
     )
       throw Error("production_schedule_receipt_invalid");
+    if (
+      controller.cron === "* * * * *" &&
+      env.COVE_READER_ACTIVITY_ENABLED === "1" &&
+      env.PRIMARY_DB &&
+      env.READER_STATE_DB &&
+      productionOwnerConfigured(env)
+    ) {
+      const source = env.PRIMARY_DB;
+      const target = env.READER_STATE_DB;
+      ctx.waitUntil(
+        (async () => {
+          let applied = 0;
+          for (let page = 0; page < 8; page++) {
+            const count = await drainReaderProjection(source, target);
+            applied += count;
+            if (count < 24) break;
+          }
+          console.info(JSON.stringify({ event: "reader_projection", applied }));
+        })(),
+      );
+    }
     if (controller.cron === "* * * * *" && env.COVE_CATALOG_QUERY_REFRESH_ENABLED === "1") {
       if (!productionQuarantineConfigured(env) || env.COVE_CATALOG_QUERY_DB_ID !== REFRESH_DB_ID ||
         !env.PRIMARY_DB || !env.CATALOG_QUERY_DB || env.PRIMARY_DB === env.CATALOG_QUERY_DB)

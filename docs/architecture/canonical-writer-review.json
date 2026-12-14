@@ -425,9 +425,9 @@
       "literal": true
     },
     {
-      "siteId": "92d871889569052d3c607004e80606639ce33ff6225cb24586c24807f47c5147",
+      "siteId": "605e3350b3b53f83f1fc8e04e1ed2b2212d234e04d6b06bcb34009b2481f10b7",
       "file": "src/features/fore/sync.server.ts",
-      "line": 793,
+      "line": 778,
       "functionName": "applyDomainMutation",
       "table": "commercial_audio_playback",
       "operation": "DELETE FROM",
@@ -437,9 +437,9 @@
       "reason": "This exact optimistic-concurrency audiobook location SQL changes only per-user listening progress (chapter, seconds, speed, version, timestamp) or deletes that progress. It does not create or change any entitlement, grant, offer, purchased order, offline license, protected asset or delivery permission. Exact statement and unrelated-buyer behavior are exercised by scripts/check-audio-progress-nonauthorizing.mjs; publication and playback bytes remain independently gated."
     },
     {
-      "siteId": "3e0a6a663c64a07229009db44c7dcac346ab549f2aec5ecf3aefe5ce536a7a7b",
+      "siteId": "a271f95735d0cf5d45b638bcf7f3d47a2d2cd60fbf1b05ea7f039b86f838dfc9",
       "file": "src/features/fore/sync.server.ts",
-      "line": 800,
+      "line": 785,
       "functionName": "applyDomainMutation",
       "table": "commercial_audio_playback",
       "operation": "UPDATE",
@@ -449,9 +449,9 @@
       "reason": "This exact optimistic-concurrency audiobook location SQL changes only per-user listening progress (chapter, seconds, speed, version, timestamp) or deletes that progress. It does not create or change any entitlement, grant, offer, purchased order, offline license, protected asset or delivery permission. Exact statement and unrelated-buyer behavior are exercised by scripts/check-audio-progress-nonauthorizing.mjs; publication and playback bytes remain independently gated."
     },
     {
-      "siteId": "fd8f06ef1d65fc6b009c7abdbf614a536d551d2f87d7b1f67ee7e36d81475fbe",
+      "siteId": "2b757500a000cd87d905cac40b20140a84d2616dff22a7de6b89e631b0f1fd5a",
       "file": "src/features/fore/sync.server.ts",
-      "line": 816,
+      "line": 801,
       "functionName": "applyDomainMutation",
       "table": "commercial_audio_playback",
       "operation": "INSERT INTO",
