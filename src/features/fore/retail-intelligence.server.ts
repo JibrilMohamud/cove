@@ -537,7 +537,7 @@ export async function authorProfile(
       .bind(contributorId)
       .first<any>();
   if (!author) throw new ApiError(404, "Author not found.");
-  const [links, seriesRows, productRows, follow, affiliation] = await Promise.all([
+  const [links, seriesRows, productRows, follow, affiliation, followerCount] = await Promise.all([
     db
       .prepare(
         "SELECT l.link_type,l.label,l.url FROM author_profile_links l JOIN author_profiles ap ON ap.contributor_id=l.contributor_id WHERE l.contributor_id=? AND l.status='active' AND ap.profile_status='active' ORDER BY l.position,l.id",
@@ -568,6 +568,10 @@ export async function authorProfile(
       .prepare(
         `SELECT pub.name publisher_name,pub.slug publisher_slug,imp.name imprint_name,imp.slug imprint_slug,COUNT(*) editions FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id WHERE ec.contributor_id=? AND ec.role='author' AND p.storefront_status='active' AND e.publisher_id IS NOT NULL GROUP BY e.publisher_id,e.imprint_id ORDER BY editions DESC,MAX(COALESCE(e.release_date,e.publication_date,p.created_at)) DESC LIMIT 1`,
       )
+      .bind(contributorId)
+      .first<any>(),
+    db
+      .prepare("SELECT COUNT(*) n FROM author_follows WHERE contributor_id=?")
       .bind(contributorId)
       .first<any>(),
   ]);
@@ -623,14 +627,7 @@ export async function authorProfile(
         heroImageUrl: String(x.hero_image_url || ""),
         books: Number(x.books || 0),
       })),
-      followers: Number(
-        (
-          await db
-            .prepare("SELECT COUNT(*) n FROM author_follows WHERE contributor_id=?")
-            .bind(contributorId)
-            .first<any>()
-        )?.n || 0,
-      ),
+      followers: Number(followerCount?.n || 0),
       following: !!follow,
       alertPreferences: follow
         ? {

@@ -64,15 +64,14 @@ export async function canonicalEntitySlug(
 export async function editionResolve(db: CatalogDB, editionId: string) {
   const row = await db
     .prepare(
-      `WITH resolved AS (
+      `SELECT p.id product_id,p.public_id product_public_id,p.source_external_id,p.format,e.id edition_id,e.public_id edition_public_id,e.work_id,w.public_id work_public_id,e.title,e.subtitle,e.language,e.edition_number,e.isbn13,e.publication_date,e.release_date,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,
+      pub.id publisher_id,pub.name publisher_name,pub.slug publisher_slug,imp.id imprint_id,imp.name imprint_name,imp.slug imprint_slug
+    FROM editions e JOIN products p ON p.edition_id=e.id JOIN works w ON w.id=e.work_id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
+    WHERE e.id=COALESCE((SELECT id FROM (
       SELECT e.id FROM editions e WHERE e.public_id=? OR e.id=?
       UNION SELECT a.entity_id FROM catalog_public_aliases a WHERE a.entity_type='edition' AND a.alias=?
       UNION SELECT x.entity_id FROM external_identifiers x WHERE x.entity_type='edition' AND x.value=?
-      LIMIT 1)
-    SELECT p.id product_id,p.public_id product_public_id,p.source_external_id,p.format,e.id edition_id,e.public_id edition_public_id,e.work_id,w.public_id work_public_id,e.title,e.subtitle,e.language,e.edition_number,e.isbn13,e.publication_date,e.release_date,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,
-      pub.id publisher_id,pub.name publisher_name,pub.slug publisher_slug,imp.id imprint_id,imp.name imprint_name,imp.slug imprint_slug
-    FROM editions e JOIN products p ON p.edition_id=e.id JOIN works w ON w.id=e.work_id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
-    WHERE e.id=COALESCE((SELECT id FROM resolved),?) AND p.storefront_status IN ('active','private') ORDER BY CASE p.storefront_status WHEN 'active' THEN 0 ELSE 1 END,p.created_at LIMIT 1`,
+      LIMIT 1)),?) AND p.storefront_status IN ('active','private') ORDER BY CASE p.storefront_status WHEN 'active' THEN 0 ELSE 1 END,p.created_at LIMIT 1`,
     )
     .bind(editionId, editionId, editionId, editionId, editionId)
     .first<any>();
@@ -152,12 +151,12 @@ export async function workDetail(
   // Resolve the same union and one-hop redirect in the same database snapshot.
   const work = await db
     .prepare(
-      `WITH resolved AS (
+      `SELECT w.* FROM (SELECT COALESCE((SELECT id FROM (
       SELECT id FROM works WHERE public_id=? OR id=?
       UNION SELECT entity_id id FROM catalog_public_aliases WHERE entity_type='work' AND alias=?
       UNION SELECT entity_id id FROM external_identifiers WHERE entity_type='work' AND value=?
-      LIMIT 1), identity AS (SELECT COALESCE((SELECT id FROM resolved),?) id)
-      SELECT w.* FROM identity i JOIN works w ON w.id=COALESCE(NULLIF((SELECT canonical_work_id FROM work_redirects WHERE old_work_id=i.id),''),i.id) WHERE w.canonical_status<>'redirected'`,
+      LIMIT 1)),?) id) i
+      JOIN works w ON w.id=COALESCE(NULLIF((SELECT canonical_work_id FROM work_redirects WHERE old_work_id=i.id),''),i.id) WHERE w.canonical_status<>'redirected'`,
     )
     .bind(workRef, workRef, workRef, workRef, workRef)
     .first<any>();

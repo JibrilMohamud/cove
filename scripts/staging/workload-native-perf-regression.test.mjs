@@ -20,7 +20,7 @@ test("social work identifier lookup is index-driven for IDs, public IDs and alia
 });
 test("territory alias and sellability resolve in one live query without altering deny semantics",()=>{
  const source=readFileSync("src/features/fore/rights.server.ts","utf8");
- const query=source.match(/WITH resolved AS \(SELECT COALESCE[^"]+/)[0];
+ const query=source.match(/SELECT r\.code,t\.is_sellable FROM \(SELECT COALESCE[^"]+/)[0];
  const db=new DatabaseSync(":memory:");
  try{
   db.exec("CREATE TABLE territories(code TEXT PRIMARY KEY,is_sellable INTEGER); CREATE TABLE territory_aliases(alias_code TEXT PRIMARY KEY,territory_code TEXT); INSERT INTO territories VALUES('US',1),('GB',1),('ZZ',0); INSERT INTO territory_aliases VALUES('UK','GB'),('XX','ZZ'),('YY','NO'),('AA','');");
@@ -33,7 +33,7 @@ test("territory alias and sellability resolve in one live query without altering
 
 test("discovery combined lookup preserves existing work redirects, alias and missing behavior",()=>{
  const source=readFileSync("src/features/fore/discovery.server.ts","utf8");
- const query=source.match(/WITH resolved AS \(\s*SELECT id FROM works[^\x60]+/)[0];
+ const query=source.match(/SELECT w\.\* FROM \(SELECT COALESCE\(\(SELECT id FROM \(\s*SELECT id FROM works[^\x60]+/)[0];
  const db=new DatabaseSync(":memory:");
  try{
   db.exec("CREATE TABLE works(id TEXT PRIMARY KEY,public_id TEXT,canonical_status TEXT); CREATE TABLE catalog_public_aliases(entity_type TEXT,alias TEXT,entity_id TEXT); CREATE TABLE external_identifiers(entity_type TEXT,value TEXT,entity_id TEXT); CREATE TABLE work_redirects(old_work_id TEXT PRIMARY KEY,canonical_work_id TEXT); INSERT INTO works VALUES('w1','pub1','canonical'),('w2','pub2','redirected'),('w3','pub3','redirected'); INSERT INTO work_redirects VALUES('w2','w1'); INSERT INTO catalog_public_aliases VALUES('work','legacy','w2'),('edition','wrong','w1'); INSERT INTO external_identifiers VALUES('work','external','w1');");

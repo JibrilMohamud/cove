@@ -197,7 +197,7 @@ async function canonicalTerritoryFromDb(db: CatalogDB, raw: string) {
   // The LEFT JOIN retains the canonical code for the existing denial message.
   const row = await db
     .prepare(
-      "WITH resolved AS (SELECT COALESCE(NULLIF((SELECT territory_code FROM territory_aliases WHERE alias_code=?),''),?) code) SELECT r.code,t.is_sellable FROM resolved r LEFT JOIN territories t ON t.code=r.code",
+      "SELECT r.code,t.is_sellable FROM (SELECT COALESCE(NULLIF((SELECT territory_code FROM territory_aliases WHERE alias_code=?),''),?) code) r LEFT JOIN territories t ON t.code=r.code",
     )
     .bind(code, code)
     .first<any>();
