@@ -306,11 +306,20 @@ export async function quarantineCatalogResponse(
         base +
         " CROSS JOIN products p ON p.id=d.product_id CROSS JOIN editions e ON e.id=p.edition_id";
   const categoryIndex = includeFacets && !q && territory === "US" && input.categories.length > 0;
-  const args = categoryIndex ? [...input.categories, ...values] : values;
+  // categorySource already enforces the selected categories with an exact
+  // distinct-edition relation. Do not probe membership a second time per row.
+  const pageFilters = categoryIndex
+    ? buildSqlFilters({ ...projection, categories: [] })
+    : filters;
+  const args = categoryIndex
+    ? [...input.categories, ...pageFilters.binds, ...values.slice(filters.binds.length)]
+    : values;
   const from =
     (categoryIndex ? categorySource(input) : joins) +
     " LEFT JOIN publishers pub ON pub.id=e.publisher_id WHERE " +
-    where.join(" AND ");
+    (categoryIndex ? [...pageFilters.where, ...where.slice(filters.where.length)] : where).join(
+      " AND ",
+    );
   const order =
     input.sort === "relevance" && q
       ? "rank,d.product_id"

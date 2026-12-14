@@ -1,0 +1,13 @@
+# Production latency corrections — December 14, 2026
+
+Actual production owner d1b0252f traces, 17:45–20:15 UTC:
+- trace 1629ffd4b56899021709c9155122e3e0: social GET 3933 ms, work lookup 3593.3306 ms SQL, 106948 rows. Old EXPLAIN scans works and probes aliases per row. Replacement exact indexed internal/public/alias resolution returned work wrk_gutenberg_26731 (public wrk_2de746df31276f376aa2ac02f940c5d6) in 2.4197 ms, 5 rows. Direct IDs take priority over public IDs and legacy aliases in an ambiguous namespace; orphan/mismatched entity aliases still deny.
+- trace 3609ae037d618ffa4c6eb4ecc67e32cd: catalog GET 1723 ms. Self-excluding category facet retained the selected language and scanned 1443756 rows; 794.6996 ms SQL. Read-only exact reproduction on isolated production relational D1 with language en: 1437.9731 ms, same 1443756 rows; 9420 British Literature matches. The new all-language build query returned exactly the same top 40 categories, including counts and order, in 939.7383 ms, 1571011 rows. Materialize once per verified revision, not per visitor. No claim of serving-path latency until activated and measured.
+- trace 1dbbd15c9ef6165d59cd5d87692d266e: book detail 1192 ms; repeated territory lookups each spent ~50–71 ms wall with sub-ms SQL. Resolve the live alias and sellability together with one point query; retain per-call rights validation and denial message.
+- Category-driven page selection already matches a distinct edition relation. Remove only its redundant correlated category membership predicate; preserve all other predicates, binds, sorting and pagination.
+
+## Release safety
+0009 is only for the isolated relational query database. Apply as one reviewed migration, verify exact language rows against live SQL on the same verified epoch/revision, then deploy the tested owner artifact with all bindings unchanged. The serving lookup requires the receipt's exact stamp, single selected language and otherwise-default scope. Multi-language, FTS, non-default filters, missing migration, missing language and malformed summaries use the old exact SQL; final canonical revision and rights checks unchanged. Both delta and structural publication refresh the summaries inside the existing atomic build transition; older rollback owner retains this transition. Test full-corpus native acceptance after migration. Do not claim a production performance pass from SQLite or detached QA alone.
+
+## Still to measure
+Book/work/author detail sequential live pricing and rights calls, storefront taxonomy page, and cross-region binding delay remain separate traces. No legal or commerce cache, threshold change or unrelated architecture migration is authorized by this patch.
