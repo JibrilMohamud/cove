@@ -23,21 +23,14 @@ export async function resolveEntityId(
         : type === "imprint"
           ? "imprints"
           : "series";
-  const direct = await db
-    .prepare(`SELECT id FROM ${table} WHERE id=? LIMIT 1`)
-    .bind(ref)
-    .first<any>();
-  if (direct) return String(direct.id);
-  const alias = await db
-    .prepare("SELECT entity_id FROM catalog_entity_slugs WHERE entity_type=? AND slug=? LIMIT 1")
-    .bind(type, ref.toLowerCase())
-    .first<any>();
-  if (alias) return String(alias.entity_id);
+  // Resolve in priority order in one primary read. COALESCE short-circuits the legacy slug scan.
   const row = await db
-    .prepare(`SELECT id FROM ${table} WHERE lower(slug)=lower(?) AND slug<>'' LIMIT 1`)
-    .bind(ref)
+    .prepare(
+      `SELECT COALESCE((SELECT id FROM ${table} WHERE id=? LIMIT 1),(SELECT entity_id FROM catalog_entity_slugs WHERE entity_type=? AND slug=? LIMIT 1),(SELECT id FROM ${table} WHERE lower(slug)=lower(?) AND slug<>'' LIMIT 1)) id`,
+    )
+    .bind(ref, type, ref.toLowerCase(), ref)
     .first<any>();
-  if (row) return String(row.id);
+  if (row?.id != null) return String(row.id);
   throw new ApiError(404, `This ${type} does not exist.`);
 }
 
@@ -69,24 +62,18 @@ export async function canonicalEntitySlug(
 }
 
 export async function editionResolve(db: CatalogDB, editionId: string) {
-  const resolved = await db
-    .prepare(
-      `SELECT e.id FROM editions e WHERE e.public_id=? OR e.id=?
-      UNION SELECT a.entity_id FROM catalog_public_aliases a WHERE a.entity_type='edition' AND a.alias=?
-      UNION SELECT x.entity_id FROM external_identifiers x WHERE x.entity_type='edition' AND x.value=?
-      LIMIT 1`,
-    )
-    .bind(editionId, editionId, editionId, editionId)
-    .first<any>();
-  const internalEditionId = resolved ? String(resolved.id) : editionId;
   const row = await db
     .prepare(
       `SELECT p.id product_id,p.public_id product_public_id,p.source_external_id,p.format,e.id edition_id,e.public_id edition_public_id,e.work_id,w.public_id work_public_id,e.title,e.subtitle,e.language,e.edition_number,e.isbn13,e.publication_date,e.release_date,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,
       pub.id publisher_id,pub.name publisher_name,pub.slug publisher_slug,imp.id imprint_id,imp.name imprint_name,imp.slug imprint_slug
     FROM editions e JOIN products p ON p.edition_id=e.id JOIN works w ON w.id=e.work_id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
-    WHERE e.id=? AND p.storefront_status IN ('active','private') ORDER BY CASE p.storefront_status WHEN 'active' THEN 0 ELSE 1 END,p.created_at LIMIT 1`,
+    WHERE e.id=COALESCE((SELECT id FROM (
+      SELECT e.id FROM editions e WHERE e.public_id=? OR e.id=?
+      UNION SELECT a.entity_id FROM catalog_public_aliases a WHERE a.entity_type='edition' AND a.alias=?
+      UNION SELECT x.entity_id FROM external_identifiers x WHERE x.entity_type='edition' AND x.value=?
+      LIMIT 1)),?) AND p.storefront_status IN ('active','private') ORDER BY CASE p.storefront_status WHEN 'active' THEN 0 ELSE 1 END,p.created_at LIMIT 1`,
     )
-    .bind(internalEditionId)
+    .bind(editionId, editionId, editionId, editionId, editionId)
     .first<any>();
   if (!row) throw new ApiError(404, "This edition does not exist.");
   const [others, contributors] = await Promise.all([
@@ -161,44 +148,38 @@ export async function workDetail(
   userId: string | null,
   territory = "US",
 ) {
-  const resolved = await db
+  // Resolve the same union and one-hop redirect in the same database snapshot.
+  const work = await db
     .prepare(
-      `SELECT id FROM works WHERE public_id=? OR id=?
+      `SELECT w.* FROM (SELECT COALESCE((SELECT id FROM (
+      SELECT id FROM works WHERE public_id=? OR id=?
       UNION SELECT entity_id id FROM catalog_public_aliases WHERE entity_type='work' AND alias=?
       UNION SELECT entity_id id FROM external_identifiers WHERE entity_type='work' AND value=?
-      LIMIT 1`,
+      LIMIT 1)),?) id) i
+      JOIN works w ON w.id=COALESCE(NULLIF((SELECT canonical_work_id FROM work_redirects WHERE old_work_id=i.id),''),i.id) WHERE w.canonical_status<>'redirected'`,
     )
-    .bind(workRef, workRef, workRef, workRef)
-    .first<any>();
-  let workId = resolved ? String(resolved.id) : workRef;
-  const redirect = await db
-    .prepare("SELECT canonical_work_id FROM work_redirects WHERE old_work_id=?")
-    .bind(workId)
-    .first<any>();
-  if (redirect?.canonical_work_id) workId = String(redirect.canonical_work_id);
-  const work = await db
-    .prepare("SELECT * FROM works WHERE id=? AND canonical_status<>'redirected'")
-    .bind(workId)
+    .bind(workRef, workRef, workRef, workRef, workRef)
     .first<any>();
   if (!work) throw new ApiError(404, "This work does not exist.");
-  const workContributors = (
-    await db
+  const workId = String(work.id);
+  const [workContributorResult, editionResult] = await Promise.all([
+    db
       .prepare(
         `SELECT c.id,c.name,c.slug,wc.role,wc.position FROM work_contributors wc JOIN contributors c ON c.id=wc.contributor_id WHERE wc.work_id=? ORDER BY wc.position,c.name LIMIT 100`,
       )
       .bind(workId)
-      .all<any>()
-  ).results;
-  const rows = (
-    await db
+      .all<any>(),
+    db
       .prepare(
         `SELECT e.id edition_id,e.public_id edition_public_id,e.title,e.subtitle,e.edition_number,e.language,e.publication_date,e.release_date,e.isbn13,e.edition_type,e.differentiation_status,e.differentiation_summary,e.canonical_public_domain,p.id product_id,p.public_id product_public_id,p.source_external_id,p.format,p.source_name,pub.name publisher_name,imp.name imprint_name
     FROM editions e JOIN products p ON p.edition_id=e.id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
     WHERE e.work_id=? AND p.storefront_status='active' ORDER BY e.canonical_public_domain DESC,CASE e.edition_type WHEN 'canonical_public_domain' THEN 0 WHEN 'original' THEN 1 ELSE 2 END,COALESCE(e.release_date,e.publication_date,'9999') DESC,e.created_at`,
       )
       .bind(workId)
-      .all<any>()
-  ).results;
+      .all<any>(),
+  ]);
+  const workContributors = workContributorResult.results;
+  const rows = editionResult.results;
   const productIds = rows.map((r: any) => String(r.product_id));
   const [offers, rights] = await Promise.all([
     Promise.all(productIds.map((pid) => effectiveOffer(db, pid, territory))),

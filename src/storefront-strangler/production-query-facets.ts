@@ -6,7 +6,11 @@ import {
   type SearchFacets,
 } from "../features/fore/search.server";
 
-export type QuerySummary = { total: number } & Record<keyof SearchFacets, string | null>;
+export type QuerySummary = {
+  total: number;
+  source_epoch?: string;
+  source_revision?: number;
+} & Record<keyof SearchFacets, string | null>;
 const baseline = buildSqlFilters({
   ...parseSearchInput(new URL("https://catalog.invalid/")),
   territory: "",
@@ -100,6 +104,44 @@ export async function queryFacetsWithCount(
       const value = summary[key];
       result[key] = value === null ? null : JSON.parse(value);
       continue;
+    }
+    // The verified US generation can supply the expensive self-excluding
+    // category facet when precisely one language is selected and every other
+    // predicate matches the default summary. Do not sum multi-language counts:
+    // editions can belong to multiple languages. FTS/other filters fall back.
+    if (
+      key === "categories" &&
+      summary?.source_epoch &&
+      Number.isSafeInteger(summary.source_revision) &&
+      selected.languages.length === 1 &&
+      defaultScope(buildSqlFilters({ ...selected, languages: [] }))
+    ) {
+      try {
+        const cached = await db
+          .prepare(
+            "SELECT categories FROM cove_query_language_categories WHERE language=? AND source_epoch=? AND source_revision=?",
+          )
+          .bind(selected.languages[0].toLowerCase(), summary.source_epoch, summary.source_revision)
+          .first<{ categories: string }>();
+        if (cached) {
+          const parsed: unknown = JSON.parse(cached.categories);
+          if (
+            Array.isArray(parsed) &&
+            parsed.length <= 40 &&
+            parsed.every(
+              (x) =>
+                x && typeof x.value === "string" && Number.isSafeInteger(x.count) && x.count > 0,
+            )
+          ) {
+            result[key] = parsed;
+            continue;
+          }
+        }
+      } catch {
+        // The optional migration may not yet be installed; keep the original
+        // exact query rather than making a partial rollout break catalog reads.
+        console.warn("recovery_language_category_summary_unavailable");
+      }
     }
     const plan = catalogAggregatePlan(selected, joins);
     const group = groups.get(id) ?? {

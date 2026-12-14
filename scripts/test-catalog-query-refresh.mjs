@@ -37,7 +37,7 @@ function fixture(populate=()=>{}){
   s.exec(file("0006_source_document_delta.sql"));
   t.exec(summary);
   t.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1").run(s.prepare("SELECT epoch FROM cove_query_revision").get().epoch);
-  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));t.exec(file("0007_target_document_delta.sql"));
+  t.exec(file("0003_candidate_seal.sql"));t.exec(file("0005_revision_refresh.sql"));t.exec(file("0007_target_document_delta.sql"));t.exec(file("0009_language_category_summary.sql"));
   return {s,t,a:adapter(s),b:adapter(t)};
 }
 async function finish(a,b,maxPages=2){
@@ -197,5 +197,32 @@ test("source changes after journal capture cannot publish the captured delta",as
   assert.equal(t.prepare("SELECT source_revision FROM cove_query_build").get().source_revision,0);
   assert.equal((await refreshCatalogQueryTick(adapter(s),b)).state,"delta-published");
   assert.equal(t.prepare("SELECT title FROM catalog_search_documents").get().title,"Second");
+  s.close();t.close();
+});
+
+test("language category materialization exactly matches self-excluding scope, case normalization, overlap and suppression",async()=>{
+  const {s,t,a,b}=fixture(db=>{
+    db.exec(`
+      INSERT INTO products VALUES('prd_gutenberg_2','ed_gutenberg_2','ebook','active','gutenberg','2','p2'),('prd_gutenberg_3','ed_gutenberg_3','ebook','active','gutenberg','3','p3');
+      INSERT INTO editions VALUES('ed_gutenberg_2',NULL,'Second','en','available','press',NULL,NULL,NULL,NULL),('ed_gutenberg_3',NULL,'Suppressed','en','available','press',NULL,NULL,NULL,NULL);
+      INSERT INTO categories VALUES('b','Other');
+      INSERT INTO edition_categories VALUES('ed_gutenberg_1','b',1),('ed_gutenberg_2','c',0),('ed_gutenberg_3','c',0);
+      INSERT INTO edition_languages VALUES('ed_gutenberg_1','EN','original'),('ed_gutenberg_1','fr','original'),('ed_gutenberg_2','en','content'),('ed_gutenberg_3','en','content');
+      INSERT INTO catalog_search_documents SELECT 'prd_gutenberg_2','2','Second',subtitle,contributors_text,series_text,publisher_text,isbn13,categories_text,keywords_text,description,availability,0,currency,price_minor,average_rating,review_count,first_ingested_at,updated_at,product_created_at,product_updated_at,fore_bestseller_score,fore_trending_score,fore_read_score,fore_wishlist_score,fore_rating_score,fore_noteworthy_score FROM catalog_search_documents WHERE product_id='prd_gutenberg_1';
+      INSERT INTO catalog_search_documents SELECT 'prd_gutenberg_3','3','Suppressed',subtitle,contributors_text,series_text,publisher_text,isbn13,categories_text,keywords_text,description,availability,1,currency,price_minor,average_rating,review_count,first_ingested_at,updated_at,product_created_at,product_updated_at,fore_bestseller_score,fore_trending_score,fore_read_score,fore_wishlist_score,fore_rating_score,fore_noteworthy_score FROM catalog_search_documents WHERE product_id='prd_gutenberg_1';
+    `);
+  });
+  const lookup=l=>t.prepare("SELECT categories,source_revision FROM cove_query_language_categories WHERE language=?").get(l);
+  const expected=l=>t.prepare("SELECT c.name value,count(DISTINCT d.product_id) count FROM catalog_search_documents d JOIN products p ON p.id=d.product_id JOIN editions e ON e.id=p.edition_id JOIN edition_categories ec ON ec.edition_id=e.id JOIN categories c ON c.id=ec.category_id WHERE d.suppressed=0 AND d.availability='available' AND p.storefront_status='active' AND p.source_name='gutenberg' AND p.format='ebook' AND e.release_status='available' AND p.id>='prd_gutenberg_0' AND p.id<'prd_gutenberg_:' AND EXISTS(SELECT 1 FROM edition_languages el WHERE el.edition_id=e.id AND lower(el.language_code)=?) GROUP BY c.name ORDER BY count DESC,value LIMIT 40").all(l).map(r=>({...r}));
+  for(const lang of ["en","fr"])assert.deepEqual(JSON.parse(lookup(lang).categories),expected(lang));
+  assert.deepEqual(JSON.parse(lookup("en").categories),[{value:"Fiction",count:2},{value:"Other",count:1}]);
+  s.exec("UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_2'");
+  const delta=await refreshCatalogQueryTick(a,b);
+  assert.equal(delta.state,"delta-published");assert.equal(lookup("en").source_revision,delta.revision);
+  for(const lang of ["en","fr"])assert.deepEqual(JSON.parse(lookup(lang).categories),expected(lang));
+  s.exec("DELETE FROM edition_languages WHERE edition_id='ed_gutenberg_1' AND language_code='fr'");
+  await finish(a,b);
+  assert.equal(lookup("fr"),undefined);
+  assert.deepEqual(JSON.parse(lookup("en").categories),expected("en"));
   s.close();t.close();
 });

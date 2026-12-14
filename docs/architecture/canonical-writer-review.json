@@ -387,9 +387,9 @@
       "reason": "Legal notification delivery queue changes notification status only; dispute and publication transitions remain separate owner-required writes."
     },
     {
-      "siteId": "2a44b002e397c4454a57bb9e3d26213df81729d001276d1d1fded4732c9cf36f",
+      "siteId": "e23e7fd0209b57039063dd730cca375811439d0a8ffd7b66a3e111d2310fe7b4",
       "file": "src/features/fore/retail-intelligence.server.ts",
-      "line": 2079,
+      "line": 2076,
       "functionName": "refreshRetailRankings",
       "table": "catalog_search_documents",
       "operation": "UPDATE",
@@ -461,7 +461,7 @@
       "reason": "This exact optimistic-concurrency audiobook location SQL changes only per-user listening progress (chapter, seconds, speed, version, timestamp) or deletes that progress. It does not create or change any entitlement, grant, offer, purchased order, offline license, protected asset or delivery permission. Exact statement and unrelated-buyer behavior are exercised by scripts/check-audio-progress-nonauthorizing.mjs; publication and playback bytes remain independently gated."
     },
     {
-      "siteId": "885af27d57bb775be63c673c9171f0c4ca1ef25734db77940cbb906b83c5f15e",
+      "siteId": "b6618f716b18fb2c4e2e76c571e55517ca981cda38b81966415e360937b75d5d",
       "file": "src/features/fore/taxonomy.server.ts",
       "line": 147,
       "functionName": "syncEditionTaxonomy",
@@ -473,9 +473,9 @@
       "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
     },
     {
-      "siteId": "114fb401eafacce610c3012bb4f3a2d5ac084879dba7badbf922dd759458c0bc",
+      "siteId": "eff7b74235d17eb5dc0e44ee1f4e7c5de72c1230506629e9c741f663abb65c78",
       "file": "src/features/fore/taxonomy.server.ts",
-      "line": 770,
+      "line": 772,
       "functionName": "refreshTaxonomyProjection",
       "table": "catalog_search_documents",
       "operation": "UPDATE",

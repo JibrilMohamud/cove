@@ -352,7 +352,7 @@ async function productSnapshot(db: DB, productId: string) {
 async function resolveWork(db: DB, ref: string) {
   const row = await db
     .prepare(
-      `SELECT w.* FROM works w LEFT JOIN catalog_public_aliases a ON a.entity_type='work' AND a.entity_id=w.id WHERE w.id=? OR w.public_id=? OR a.alias=? LIMIT 1`,
+      `SELECT w.* FROM works w WHERE w.id=(SELECT id FROM (SELECT id,0 priority FROM works WHERE id=? UNION ALL SELECT id,1 priority FROM works WHERE public_id=? UNION ALL SELECT entity_id id,2 priority FROM catalog_public_aliases WHERE entity_type='work' AND alias=?) ORDER BY priority,id LIMIT 1)`,
     )
     .bind(ref, ref, ref)
     .first<any>();

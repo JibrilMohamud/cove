@@ -333,33 +333,35 @@ export async function resolveStorefrontPage(
         };
       throw new ApiError(404, "This bookstore category does not exist.");
     }
-    const nodeLocalization = await db
-      .prepare(
-        "SELECT name,description,seo_title,seo_description FROM storefront_taxonomy_node_localizations WHERE taxonomy_node_id=? AND locale=? LIMIT 1",
-      )
-      .bind(node.id, locale)
-      .first<any>();
+    const parts = String(node.path).split("/");
+    const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    const placeholders = prefixes.map(() => "?").join(",");
+    const [nodeLocalization, breadcrumbRows, childRows] = await Promise.all([
+      db
+        .prepare(
+          "SELECT name,description,seo_title,seo_description FROM storefront_taxonomy_node_localizations WHERE taxonomy_node_id=? AND locale=? LIMIT 1",
+        )
+        .bind(node.id, locale)
+        .first<any>(),
+      db
+        .prepare(
+          `SELECT n.id,n.path,COALESCE(l.name,n.name) name,n.depth FROM storefront_taxonomy_nodes n LEFT JOIN storefront_taxonomy_node_localizations l ON l.taxonomy_node_id=n.id AND l.locale=? WHERE n.taxonomy_id=? AND n.path IN (${placeholders}) ORDER BY n.depth`,
+        )
+        .bind(locale, node.taxonomy_id, ...prefixes)
+        .all<any>(),
+      db
+        .prepare(
+          `SELECT n.id,n.path,COALESCE(l.name,n.name) name,COALESCE(l.description,n.description) description FROM storefront_taxonomy_nodes n LEFT JOIN storefront_taxonomy_node_localizations l ON l.taxonomy_node_id=n.id AND l.locale=? WHERE n.parent_id=? AND n.visible=1 ORDER BY n.sort_order,name`,
+        )
+        .bind(locale, node.id)
+        .all<any>(),
+    ]);
     if (nodeLocalization) {
       node.name = nodeLocalization.name || node.name;
       node.description = nodeLocalization.description || node.description;
       node.seo_title = nodeLocalization.seo_title || node.seo_title;
       node.seo_description = nodeLocalization.seo_description || node.seo_description;
     }
-    const parts = String(node.path).split("/");
-    const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
-    const placeholders = prefixes.map(() => "?").join(",");
-    const breadcrumbRows = await db
-      .prepare(
-        `SELECT n.id,n.path,COALESCE(l.name,n.name) name,n.depth FROM storefront_taxonomy_nodes n LEFT JOIN storefront_taxonomy_node_localizations l ON l.taxonomy_node_id=n.id AND l.locale=? WHERE n.taxonomy_id=? AND n.path IN (${placeholders}) ORDER BY n.depth`,
-      )
-      .bind(locale, node.taxonomy_id, ...prefixes)
-      .all<any>();
-    const childRows = await db
-      .prepare(
-        `SELECT n.id,n.path,COALESCE(l.name,n.name) name,COALESCE(l.description,n.description) description FROM storefront_taxonomy_nodes n LEFT JOIN storefront_taxonomy_node_localizations l ON l.taxonomy_node_id=n.id AND l.locale=? WHERE n.parent_id=? AND n.visible=1 ORDER BY n.sort_order,name`,
-      )
-      .bind(locale, node.id)
-      .all<any>();
     return {
       path,
       pageType: "taxonomy",

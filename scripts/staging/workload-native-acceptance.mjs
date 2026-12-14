@@ -151,6 +151,7 @@ if(process.argv.includes("--cleanup")){
     await sql("catalog","UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1",[stamp.epoch]);
     await sql("catalog",catalog("0003_candidate_seal.sql"));await sql("catalog",catalog("0005_revision_refresh.sql"));await sql("catalog",catalog("0007_target_document_delta.sql"));
     await sql("catalog",catalog("0008_target_filter_indexes.sql"));
+    await sql("catalog",catalog("0009_language_category_summary.sql"));
     await sql("reader",reader("0001_target.sql"));
     await sql("reader","UPDATE cove_reader_cutover SET state='active',verified_at=1");
     await sql("reader",reader("0003_activity_target.sql"));
@@ -158,6 +159,9 @@ if(process.argv.includes("--cleanup")){
     await sql("reader",reader("0006_projection_target.sql"));
     const readerStamp=await one("source","SELECT epoch FROM cove_reader_revision");
     await sql("reader","INSERT INTO cove_reader_projection VALUES(1,?,0,'candidate')",[readerStamp.epoch]);
+    const initialLanguage=await one("catalog","SELECT categories,source_revision FROM cove_query_language_categories WHERE language='en'");
+    assert.equal(initialLanguage.source_revision,0);
+    assert.deepEqual(JSON.parse(initialLanguage.categories),[{value:"Fiction",count:DOCUMENTS}]);
     report.checks.fullSizeSeed=DOCUMENTS;save();
     console.log("Full-size fixture seeded; beginning native D1 acceptance");
     // Record an actual native current-generation tick before any mutation.
@@ -170,7 +174,10 @@ if(process.argv.includes("--cleanup")){
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_documents")).n,DOCUMENTS);
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts")).n,DOCUMENTS-1);
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'updated'")).n,1);
-    report.checks.delta={...delta,ftsCount:DOCUMENTS-1};save();
+    const deltaLanguage=await one("catalog","SELECT categories,source_revision FROM cove_query_language_categories WHERE language='en'");
+    assert.equal(deltaLanguage.source_revision,delta.refresh.revision);
+    assert.deepEqual(JSON.parse(deltaLanguage.categories),[{value:"Fiction",count:DOCUMENTS-1}]);
+    report.checks.delta={...delta,ftsCount:DOCUMENTS-1,languageSummaryVerified:true};save();
     console.log("Native delta passed; starting structural rebuild and restart");
     // A structural change forces a full verified rebuild. A second mutation
     // while the generation is building must restart rather than publish stale.
@@ -199,7 +206,10 @@ if(process.argv.includes("--cleanup")){
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_documents")).n,DOCUMENTS);
     assert.equal((await one("catalog","SELECT COUNT(*) n FROM catalog_search_fts")).n,DOCUMENTS-1);
     assert.equal((await one("catalog","SELECT total FROM cove_query_summary")).total,DOCUMENTS-1);
-    report.checks.fullRebuild={ticks,revision:live.revision,exactRowVerification:true,restarted:true};save();
+    const finalLanguage=await one("catalog","SELECT categories,source_epoch,source_revision FROM cove_query_language_categories WHERE language='en'");
+    assert.equal(finalLanguage.source_epoch,live.epoch);assert.equal(finalLanguage.source_revision,live.revision);
+    assert.deepEqual(JSON.parse(finalLanguage.categories),[{value:"Fiction",count:DOCUMENTS-1}]);
+    report.checks.fullRebuild={ticks,revision:live.revision,exactRowVerification:true,restarted:true,languageSummaryVerified:true};save();
     console.log("Native full rebuild passed; starting reading activity acceptance");
     const activity=await call("/activity");
     assert.equal(Object.values(activity.activity).length,9);

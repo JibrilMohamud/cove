@@ -9,6 +9,12 @@ on:
       - "infra/reader-state/**"
       - "src/storefront-strangler/production-audio-domain.*"
       - "src/features/fore/reading-restore.server.ts"
+      - "src/features/fore/social.server.ts"
+      - "src/features/fore/rights.server.ts"
+      - "src/features/fore/discovery.server.ts"
+      - "src/features/fore/pricing.server.ts"
+      - "src/storefront-strangler/production-query-facets.ts"
+      - "src/storefront-strangler/production-quarantine-metadata.ts"
   workflow_dispatch:
     inputs:
       reviewed_main_sha:
@@ -35,7 +41,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/staging/workload-native-http.test.mjs scripts/staging/workload-native-full-fixture.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs
+      - run: node --test scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/staging/workload-native-http.test.mjs scripts/staging/workload-native-full-fixture.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs scripts/staging/workload-native-perf-regression.test.mjs
       - run: node --check scripts/staging/workload-native-acceptance.mjs
       - run: npx esbuild scripts/staging/workload-native.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/workload-native.mjs
   hosted-native-acceptance:

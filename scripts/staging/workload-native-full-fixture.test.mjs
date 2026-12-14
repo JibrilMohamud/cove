@@ -47,7 +47,11 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     const stamp=one(source,"SELECT epoch,revision FROM cove_query_revision");
     target.exec(catalog("0004_candidate_summary.sql"));
     target.prepare("UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1").run(stamp.epoch);
-    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql","0008_target_filter_indexes.sql"])target.exec(catalog(n));
+    for(const n of ["0003_candidate_seal.sql","0005_revision_refresh.sql","0007_target_document_delta.sql","0008_target_filter_indexes.sql","0009_language_category_summary.sql"])target.exec(catalog(n));
+    const language=()=>one(target,"SELECT categories,source_epoch,source_revision FROM cove_query_language_categories WHERE language='en'");
+    assert.deepEqual(JSON.parse(language().categories),[{value:"Fiction",count:DOCUMENTS}]);
+    assert.equal(language().source_epoch,stamp.epoch);assert.equal(language().source_revision,0);
+    assert.throws(()=>target.exec("DELETE FROM cove_query_language_categories"),/immutable language category summary/);
     state.exec(reader("0001_target.sql"));
     state.exec("UPDATE cove_reader_cutover SET state='active',verified_at=1");
     state.exec(reader("0003_activity_target.sql"));
@@ -90,6 +94,8 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     const delta=await call("/tick");
     assert.equal(delta.refresh.state,"delta-published");
     assert.equal(delta.refresh.documents,2);
+    assert.deepEqual(JSON.parse(language().categories),[{value:"Fiction",count:DOCUMENTS-1}]);
+    assert.equal(language().source_revision,delta.refresh.revision);
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_fts").n,DOCUMENTS-1);
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_fts WHERE catalog_search_fts MATCH 'updated'").n,1);
     source.exec("UPDATE editions SET title='Intermediate' WHERE id='ed_gutenberg_1'");
@@ -112,6 +118,8 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_documents").n,DOCUMENTS);
     assert.equal(one(target,"SELECT COUNT(*) n FROM catalog_search_fts").n,DOCUMENTS-1);
     assert.equal(one(target,"SELECT total FROM cove_query_summary").total,DOCUMENTS-1);
+    assert.deepEqual(JSON.parse(language().categories),[{value:"Fiction",count:DOCUMENTS-1}]);
+    assert.equal(language().source_epoch,live.epoch);assert.equal(language().source_revision,live.revision);
     const activity=await call("/activity");
     assert.deepEqual(activity.activity,{sourceFence:true,targetReceipt:true,restoreReplay:true,mixedBatchDenied:true,erasureReplay:true,oldOwnerErasure:true,projectionReplay:true,staleFallback:true,projectionErasure:true});
     console.log("COVE_FULL_FIXTURE_CONTRACT "+JSON.stringify({documents:DOCUMENTS,delta:true,rebuildTicks:ticks,activity:true,providerNativeD1:false}));

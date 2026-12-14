@@ -84,19 +84,21 @@ export async function resolvePricingDecision(
     context: { source: "pricing", userId: opts.userId || null },
   });
   if (!rights.allowed) return null;
-  const offer = await db
-    .prepare(
-      `SELECT * FROM offers WHERE product_id=? AND sales_channel='retail' AND active=1 AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) ORDER BY created_at DESC LIMIT 1`,
-    )
-    .bind(productId, at, at)
-    .first<any>();
+  const [offer, assignment] = await Promise.all([
+    db
+      .prepare(
+        `SELECT * FROM offers WHERE product_id=? AND sales_channel='retail' AND active=1 AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>?) ORDER BY created_at DESC LIMIT 1`,
+      )
+      .bind(productId, at, at)
+      .first<any>(),
+    db
+      .prepare(
+        `SELECT a.*,p.base_currency,p.rounding_rule,p.fx_markup_bps FROM product_pricing_assignments a JOIN pricing_policies p ON p.id=a.policy_id AND p.status='active' WHERE a.product_id=?`,
+      )
+      .bind(productId)
+      .first<any>(),
+  ]);
   if (!offer) return null;
-  const assignment = await db
-    .prepare(
-      `SELECT a.*,p.base_currency,p.rounding_rule,p.fx_markup_bps FROM product_pricing_assignments a JOIN pricing_policies p ON p.id=a.policy_id AND p.status='active' WHERE a.product_id=?`,
-    )
-    .bind(productId)
-    .first<any>();
   const policy = assignment || {
     policy_id: "pricing_default",
     base_currency: String(offer.currency).toUpperCase(),
@@ -116,12 +118,20 @@ export async function resolvePricingDecision(
     String(region?.currency || offer.currency).toUpperCase(),
   );
   const trace: string[] = [`offer:${offer.id}`, `territory:${territory}`];
-  const schedule = await db
-    .prepare(
-      `SELECT * FROM price_schedules WHERE offer_id=? AND currency=? AND (territory_code IS NULL OR territory_code=?) AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY CASE WHEN territory_code=? THEN 0 ELSE 1 END,starts_at DESC LIMIT 1`,
-    )
-    .bind(offer.id, targetCurrency, territory, at, at, territory)
-    .first<any>();
+  const [schedule, promo] = await Promise.all([
+    db
+      .prepare(
+        `SELECT * FROM price_schedules WHERE offer_id=? AND currency=? AND (territory_code IS NULL OR territory_code=?) AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY CASE WHEN territory_code=? THEN 0 ELSE 1 END,starts_at DESC LIMIT 1`,
+      )
+      .bind(offer.id, targetCurrency, territory, at, at, territory)
+      .first<any>(),
+    db
+      .prepare(
+        `SELECT pr.*,pc.campaign_type campaign_type FROM promotions pr LEFT JOIN promotion_campaigns pc ON pc.id=pr.campaign_id WHERE pr.offer_id=? AND pr.active=1 AND (pr.territory_code IS NULL OR pr.territory_code=?) AND pr.starts_at<=? AND pr.ends_at>? AND (pc.id IS NULL OR (pc.status IN ('approved','scheduled','live') AND (pc.max_redemptions IS NULL OR (SELECT COUNT(*) FROM promotion_attribution_events pae WHERE pae.campaign_id=pc.id AND pae.event_type='order')<pc.max_redemptions) AND (pc.budget_minor IS NULL OR (SELECT COALESCE(SUM(CASE WHEN pae.event_type='order' THEN pae.funding_minor WHEN pae.event_type='refund' THEN -pae.funding_minor ELSE 0 END),0) FROM promotion_attribution_events pae WHERE pae.campaign_id=pc.id)<pc.budget_minor))) ORDER BY pr.starts_at DESC LIMIT 1`,
+      )
+      .bind(offer.id, territory, at, at)
+      .first<any>(),
+  ]);
   let base = Number(offer.amount_minor),
     fxRatePpm: number | null = null,
     fxSource: string | null = null;
@@ -167,12 +177,6 @@ export async function resolvePricingDecision(
   let amount = scheduled,
     promotion: any = null,
     promoDiscount = 0;
-  const promo = await db
-    .prepare(
-      `SELECT pr.*,pc.campaign_type campaign_type FROM promotions pr LEFT JOIN promotion_campaigns pc ON pc.id=pr.campaign_id WHERE pr.offer_id=? AND pr.active=1 AND (pr.territory_code IS NULL OR pr.territory_code=?) AND pr.starts_at<=? AND pr.ends_at>? AND (pc.id IS NULL OR (pc.status IN ('approved','scheduled','live') AND (pc.max_redemptions IS NULL OR (SELECT COUNT(*) FROM promotion_attribution_events pae WHERE pae.campaign_id=pc.id AND pae.event_type='order')<pc.max_redemptions) AND (pc.budget_minor IS NULL OR (SELECT COALESCE(SUM(CASE WHEN pae.event_type='order' THEN pae.funding_minor WHEN pae.event_type='refund' THEN -pae.funding_minor ELSE 0 END),0) FROM promotion_attribution_events pae WHERE pae.campaign_id=pc.id)<pc.budget_minor))) ORDER BY pr.starts_at DESC LIMIT 1`,
-    )
-    .bind(offer.id, territory, at, at)
-    .first<any>();
   if (promo) {
     const type = String(promo.campaign_type || promo.promotion_type || "").toLowerCase(),
       v = Number(promo.amount_minor || 0);
