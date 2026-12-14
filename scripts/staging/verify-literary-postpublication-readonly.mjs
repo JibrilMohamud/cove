@@ -69,7 +69,33 @@ function query(database, sql) {
   );
   return run;
 }
-const [owner, published, frontier, cutover] = await Promise.all([
+// The production owner activates each new UTC day at minute 25. Only the
+// detached capacity job has time to wait for that normal rollover. Never
+// accept yesterday as current or wait through an explicit non-active state.
+async function currentCutover() {
+  const day = new Date().toISOString().slice(0, 10);
+  const deadline = Date.parse(day + "T00:27:00Z");
+  const sql = "SELECT status FROM literary_budget_cutover WHERE day='" + day + "'";
+  let rows = await query(contentId, sql);
+  while (
+    process.env.COVE_DETACHED_SYNTHETIC_ACCEPTANCE === "1" &&
+    rows.length === 0 &&
+    Date.now() < deadline
+  ) {
+    const untilScheduled = Date.parse(day + "T00:25:00Z") - Date.now();
+    console.log("Awaiting today's scheduled literary budget activation", day);
+    await sleep(Math.min(deadline - Date.now(), Math.max(15000, untilScheduled)));
+    rows = await query(contentId, sql);
+  }
+  assert.equal(
+    new Date().toISOString().slice(0, 10),
+    day,
+    "Budget day changed during verification",
+  );
+  return rows;
+}
+const cutover = await currentCutover();
+const [owner, published, frontier] = await Promise.all([
   query(
     primary,
     "SELECT key,value FROM cove_runtime_config WHERE key IN " +
@@ -82,12 +108,6 @@ const [owner, published, frontier, cutover] = await Promise.all([
       " AND publication_state='published' LIMIT 4",
   ),
   query(contentId, "SELECT status FROM literary_legacy_reconcile_frontier WHERE id=1"),
-  query(
-    contentId,
-    "SELECT status FROM literary_budget_cutover WHERE day='" +
-      new Date().toISOString().slice(0, 10) +
-      "'",
-  ),
 ]);
 assert.deepEqual(Object.fromEntries(owner.map((x) => [x.key, x.value])), {
   literary_budget_domain: "isolated",
