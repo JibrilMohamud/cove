@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "version": "1ab39a4e-81f2-49df-80d5-dbc9c481c8b8",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "d5b2ac330ea392cb7dbef69cbd7cbd9dbf37aa8a13236c232f74e837782d7003",
+    "moduleSha256": "5f3ef0183beafe9f3e3af9766f1e137c20c69b315f4912724a1e359f26c34f6b",
     "firstPaintProviderIdentity": {
-      "etag": "1cace56e1e0745fe5b4cdf0d5461b677cd23d1073b49f95dae3e34cf13239f4b",
-      "sourceSha": "3c5889c63243be456aa1289a891f35e5b8894f9f"
+      "etag": "c8a35edeb765a1cce61651f5a859aea6043dcd1c15a7e5f58dc22e822db9f6aa",
+      "sourceSha": "77d7d28edbfcd1d847c62776e6cea75bbf88ef7b"
     }
   },
   "gateway": {
@@ -26,11 +26,13 @@
     "version": "f252025f-04c4-4e71-a9e9-134ee3f4c6c3"
   },
   "rollback": {
-    "ownerVersion": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
+    "ownerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
     "gatewayVersion": "25b6a3be-cff4-4fa9-b8c2-15c205121e8b",
     "providerVerified": true,
-    "verifiedAt": "2026-11-29T18:46:19.155Z",
-    "previousSafeGatewayVersion": "189125c0-3f07-470b-9280-a3869fef4017"
+    "verifiedAt": "2026-12-14T09:44:26.600Z",
+    "previousSafeGatewayVersion": "189125c0-3f07-470b-9280-a3869fef4017",
+    "previousHistoricalOwnerVersion": "7a005079-58be-4c62-9a5d-5e60c00ca72c",
+    "rollbackRehearsalVerified": false
   },
   "readinessUrl": "https://cove-production-owner-verifier.cove-jibrilmohamud.workers.dev/readiness",
   "cutoverVerified": true,
@@ -109,13 +111,13 @@
   },
   "ownerMaintenanceRefresh": {
     "transition": "catalog-query-reader-sync",
-    "sourceSha": "3c5889c63243be456aa1289a891f35e5b8894f9f",
-    "testedPullRequest": 1032,
-    "ownerBuildRunId": 49183500052,
+    "sourceSha": "77d7d28edbfcd1d847c62776e6cea75bbf88ef7b",
+    "testedPullRequest": 1039,
+    "ownerBuildRunId": 49256170016,
     "previousServingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
     "bindingCountPreserved": 61,
     "providerBindingsIdentical": false,
-    "providerVersionObservedAt": "2026-12-14T00:16:00.856207Z",
+    "providerVersionObservedAt": "2026-12-14T09:44:26.600Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
@@ -140,7 +142,20 @@
       "hostedDuplicateAndRetryVerified": true,
       "liveDeliveryVerified": true
     },
-    "deploymentId": "3440e394-e80f-4fdb-9540-dc80f9748977"
+    "deploymentId": "db14ce4f-4209-42ee-8381-1aac8f3f0e62",
+    "codeOnlyRefresh": {
+      "previousServingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+      "providerBindingsIdentical": true,
+      "bindingCountPreserved": 65,
+      "runtimeSettingsIdentical": true,
+      "mergedSha": "391390e3b415f198f9ffd43f12dd7538d2516460",
+      "testedTree": "54707b6d9753ec6ca0127fcd9f26edc18d00afc0",
+      "artifactId": 16736252095,
+      "artifactSha256": "8c1c424450ba990c08890be8418a31b9baeee3a678bef596b6ec5a283a309bf3",
+      "refreshEnabled": false,
+      "readinessVerified": true,
+      "guestCatalogSmokeVerified": true
+    }
   },
   "catalogIsolationEnrollment": {
     "testedPullRequest": 1027,
@@ -354,7 +369,7 @@
   "legacyAudioIsolationEnrollment": {
     "targetDb": "5010a8f5-2e84-4691-89e0-5af6cb8825a6",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
-    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "servingOwnerVersion": "1ab39a4e-81f2-49df-80d5-dbc9c481c8b8",
     "sourceSealed": true,
     "targetActive": true,
     "verifiedAtMs": 1797199608381,
@@ -453,7 +468,7 @@
     }
   },
   "relationalCatalog": {
-    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "servingOwnerVersion": "1ab39a4e-81f2-49df-80d5-dbc9c481c8b8",
     "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
     "rows": 1025511,
     "documents": 82247,
@@ -465,7 +480,7 @@
     "usDefaultCount": 77656
   },
   "readerSync": {
-    "servingOwnerVersion": "55af5359-59ea-49b8-91d8-c9b54443518d",
+    "servingOwnerVersion": "1ab39a4e-81f2-49df-80d5-dbc9c481c8b8",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
     "sourceSealed": true,
@@ -482,5 +497,67 @@
       "sync_download_metadata": 0
     },
     "sequenceAtCutover": 1
+  },
+  "relationalServingOwnerMaintenanceRefresh": {
+    "transition": "catalog-query-reader-sync",
+    "sourceSha": "3c5889c63243be456aa1289a891f35e5b8894f9f",
+    "testedPullRequest": 1032,
+    "ownerBuildRunId": 49183500052,
+    "previousServingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
+    "bindingCountPreserved": 61,
+    "providerBindingsIdentical": false,
+    "providerVersionObservedAt": "2026-12-14T00:16:00.856207Z",
+    "activeTrafficPercent": 100,
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "addedBindings": [
+      "CATALOG_QUERY_DB",
+      "COVE_CATALOG_QUERY_DB_ID",
+      "READER_STATE_DB",
+      "COVE_READER_STATE_DB_ID"
+    ],
+    "totalBindingCount": 65,
+    "queue": {
+      "name": "cove-ops-http-buffer-v1",
+      "id": "ece32bca0ec243c3a96de89b26f748de",
+      "consumer": "cove-legal-authority-production",
+      "consumerId": "96eb4bcc87844cf08dd80ba36f50e8d3",
+      "deadLetterQueue": "cove-ops-http-buffer-v1-dlq",
+      "maxConcurrency": 1,
+      "batchSize": 30,
+      "maxWaitTimeMs": 5000,
+      "maxRetries": 3,
+      "retryDelaySeconds": 10,
+      "hostedDuplicateAndRetryVerified": true,
+      "liveDeliveryVerified": true
+    },
+    "deploymentId": "3440e394-e80f-4fdb-9540-dc80f9748977"
+  },
+  "catalogAggregateRelease": {
+    "sourceSha": "77d7d28edbfcd1d847c62776e6cea75bbf88ef7b",
+    "mergedSha": "391390e3b415f198f9ffd43f12dd7538d2516460",
+    "ownerVersion": "1ab39a4e-81f2-49df-80d5-dbc9c481c8b8",
+    "productionTrace": {
+      "traceId": "a91f94f197aa868c1a9b16caf04242c8",
+      "ttfbMs": 499,
+      "status": 200
+    },
+    "homeSsrCards": 24,
+    "guestQueries": [
+      {
+        "query": "taxonomy=fiction/adventure&limit=3&page=2",
+        "count": 8918,
+        "returned": 3,
+        "facets": 7
+      },
+      {
+        "query": "q=Austen&limit=3",
+        "count": 39,
+        "returned": 3,
+        "facets": 7
+      }
+    ],
+    "automaticRefreshActive": false,
+    "fullProductionPerformanceCertified": false
   }
 }
