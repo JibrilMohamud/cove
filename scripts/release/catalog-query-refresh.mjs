@@ -127,6 +127,8 @@ export async function refreshCatalogQueryTick(source,target,{maxPages=2,maxWallM
       }else if(r.phase==="publish"){
         const counts=await one(target,"SELECT (SELECT COUNT(*) FROM catalog_search_documents WHERE suppressed=0) AS documents,(SELECT COUNT(*) FROM catalog_search_fts) AS indexed_count");
         if(counts.documents!==counts.indexed_count)throw Error("catalog_refresh_fts_count_mismatch");
+        const fts=await one(target,"SELECT COUNT(DISTINCT f.product_id) AS unique_count,COALESCE(SUM(CASE WHEN d.product_id IS NULL OR d.suppressed<>0 OR "+["external_book_id","title","subtitle","contributors_text","series_text","publisher_text","isbn13","categories_text","keywords_text","description"].map(c=>"f."+c+" IS NOT d."+c).join(" OR ")+" THEN 1 ELSE 0 END),0) AS mismatches FROM catalog_search_fts f LEFT JOIN catalog_search_documents d ON d.product_id=f.product_id");
+        if(fts.unique_count!==counts.documents||fts.mismatches!==0)throw Error("catalog_refresh_fts_content_mismatch");
         if(!same(await revision(source),stamp(r)))return {state:"source-changed",pages};
         // The source may change just after this receipt; the existing
         // customer read fence still checks current primary revision after

@@ -104,3 +104,17 @@ test("replica receipts, concurrent lease and stale guard fail closed",async()=>{
   assert.throws(()=>t.exec("INSERT INTO cove_query_refresh_guard VALUES('wrong','idle',0,'null',0)"),/lease or checkpoint lost/);
   s.close();t.close();
 });
+
+test("an equal-count corrupt FTS corpus cannot be published",async()=>{
+  const {s,t,a,b}=fixture();
+  s.exec("UPDATE catalog_search_documents SET title='New'");
+  for(let i=0;i<140;i++){
+    const r=await refreshCatalogQueryTick(a,b,{maxPages:1});
+    if(r.state==="publish")break;
+  }
+  assert.equal(t.prepare("SELECT phase FROM cove_query_refresh").get().phase,"publish");
+  t.exec("UPDATE catalog_search_fts SET title='Corrupt'");
+  await assert.rejects(refreshCatalogQueryTick(a,b),/fts_content_mismatch/);
+  assert.equal(t.prepare("SELECT state FROM cove_query_build").get().state,"building");
+  s.close();t.close();
+});
