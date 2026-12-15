@@ -222,6 +222,8 @@ try {
   assert.equal((await read(rotated)).id, appId, "unknown kid must fetch fresh JWKS");
   assert.ok(jwksCalls > warm.jwksCalls);
   assert.equal(userCalls, 0);
+  const elevated = await token(key2, { aal: "aal2" });
+  assert.equal((await read(elevated)).aal, "aal2");
   const parts = access.split(".");
   const tampered = parts[0] + "." + parts[1] + "." + "A".repeat(parts[2].length);
   assert.equal(await read(tampered), null);
@@ -233,6 +235,7 @@ try {
     { sub: randomUUID() },
     { session_id: randomUUID() },
     { nbf: seconds() + 300 },
+    { aal: "aal3" },
     { exp: seconds() - 5 },
   ]) {
     const invalid = await token(key2, patch, false);
@@ -264,6 +267,29 @@ try {
   await assert.rejects(read(), /temporarily unavailable/);
   failProvider = false;
   setReceipt(stamp());
+
+  // An existing session with no receipt or pending signup consent must
+  // enter the provider lifecycle once, not assume local verification.
+  setReceipt(null);
+  const beforeMigration = snapshot();
+  assert.equal((await read()).id, appId);
+  assert.ok(userCalls > beforeMigration.userCalls);
+  const enrolled = snapshot();
+  assert.equal((await read()).id, appId);
+  assert.deepEqual(snapshot(), { ...enrolled, reads: enrolled.reads + 1 });
+  db.prepare("INSERT INTO pending_account_legal_consents VALUES(?,?,?,?,?,?)").run(
+    subject,
+    email,
+    "2026-10-11",
+    "2026-10-11",
+    stamp(),
+    new Date(Date.now() + 3600_000).toISOString(),
+  );
+  const beforeConsent = snapshot();
+  assert.equal((await read()).id, appId);
+  assert.ok(userCalls > beforeConsent.userCalls);
+  assert.equal(db.prepare("SELECT count(*) n FROM pending_account_legal_consents").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM account_legal_consents").get().n, 1);
 
   const prior = snapshot();
   assert.equal((await read(access, "/account/management")).id, appId);

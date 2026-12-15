@@ -144,7 +144,7 @@ export async function verifiedSessionClaims(auth: ClaimsClient, providerUrl: str
     return {
       sub: c.sub,
       email: c.email,
-      aal: c.aal,
+      aal: c.aal === "aal2" ? ("aal2" as const) : ("aal1" as const),
       provider: c.app_metadata.provider,
       name:
         typeof c.user_metadata?.full_name === "string" ? c.user_metadata.full_name.slice(0, 80) : "",

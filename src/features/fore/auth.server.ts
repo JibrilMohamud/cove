@@ -503,7 +503,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
           name: gate.username || u.user_metadata?.full_name || "",
           registered: false,
           username: gate.username || undefined,
-          aal: level === "aal1" || level === "aal2" ? level : null,
+          aal: level === "aal2" ? "aal2" : level === "aal1" ? "aal1" : null,
           authProvider: String(u.app_metadata?.provider || u.identities?.[0]?.provider || "supabase"),
           authSubject: String(u.id || ""),
           sessionFingerprint: fp,

@@ -94,7 +94,7 @@ export async function customerCheck(browser, credentials, record, identityEviden
         samples: await proveEstablishedIdentity(context),
       });
     }
-    return { page, call, account };
+    return { page, call, account, context };
   }
   async function openReadablePage(page, bookId, reload = false) {
     if (reload) await page.reload({ waitUntil: "domcontentloaded" });
@@ -308,10 +308,27 @@ export async function customerCheck(browser, credentials, record, identityEviden
       await a.call(playback, { ...previousAudio, version: current.version }, "PUT");
     record("media decoded, position persisted and isolated");
     for (const client of [a, b, second]) {
+      // Retain the previous QA session only in memory. A browser that
+      // cleared its cookie is not evidence that the old token is denied.
+      const previousCookies = identityEvidence ? await client.context.cookies(origin) : [];
       assert((await client.call("/auth/logout", {})).signedOut);
       assert(!(await client.call("/account")).user);
+      if (identityEvidence) {
+        const replay = await browser.newContext({
+          serviceWorkers: "block",
+          storageState: { cookies: previousCookies, origins: [] },
+        });
+        try {
+          const response = await replay.request.get(root + "/account", { headers: { origin } });
+          assert.equal(response.status(), 200);
+          assert.ok(!(await response.json()).user, "Revoked pre-logout token replay admitted");
+        } finally {
+          await replay.close();
+        }
+      }
     }
     record("sign-out");
+    if (identityEvidence) record("pre-logout token replay denied");
   } finally {
     await Promise.all(contexts.map((c) => c.close()));
   }
