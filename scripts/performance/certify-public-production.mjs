@@ -178,7 +178,9 @@ async function geographic() {
         serverTiming: String(headers["server-timing"] || "")
           .split(",")
           .map((part) => part.trim())
-          .filter((part) => /^(?:cove_[a-z0-9_]+|cfEdge|cfWorker|cfOrigin);dur=[0-9]+(?:\.[0-9]+)?$/.test(part))
+          .filter((part) =>
+            /^(?:cove_[a-z0-9_]+|cfEdge|cfWorker|cfOrigin);dur=[0-9]+(?:\.[0-9]+)?$/.test(part),
+          )
           .join(", "),
         ttfbMs: parts.every((x) => Number.isFinite(x) && x >= 0)
           ? parts.reduce((a, b) => a + b, 0)

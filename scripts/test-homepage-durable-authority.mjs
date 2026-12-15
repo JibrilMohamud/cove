@@ -16,8 +16,14 @@ const built = await build({
   platform: "node",
   write: false,
 });
-const { recoveryHomepageCatalog, quarantineCatalogResponse, recoveryFreeRows, recoveryCatalogFromRows } =
-  await import("data:text/javascript;base64," + Buffer.from(built.outputFiles[0].contents).toString("base64"));
+const {
+  recoveryHomepageCatalog,
+  quarantineCatalogResponse,
+  recoveryFreeRows,
+  recoveryCatalogFromRows,
+} = await import(
+  "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].contents).toString("base64")
+);
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
@@ -52,40 +58,24 @@ function fixture() {
   `);
   for (const territory of ["US", "AU"]) {
     const source = territory === "US" ? "pg_us" : "pg_au";
-    const currency = territory === "US" ? "USD" : "AUD";
-    assert.ok(currency);
     for (let index = 1; index <= 26; index++) {
       const id = territory === "US" ? String(index) : "pgau_" + index;
       const product = "prd_gutenberg_" + id;
       const edition = "ed_gutenberg_" + id;
       const evidence = "ev_" + id;
       const grant = "grant_" + id;
-      db.prepare("INSERT INTO products VALUES(?,?,'gutenberg','ebook','active',?,?)").run(
-        product, "public_" + id, edition, id,
-      );
-      db.prepare("INSERT INTO editions VALUES(?,NULL,?,'en','available',NULL,'none')").run(
-        edition, "Book " + id,
-      );
-      db.prepare("INSERT INTO catalog_search_documents VALUES(?,'available',0,?,?)").run(
-        product, 27 - index, id,
-      );
-      db.prepare("INSERT INTO gutenberg_source_cache VALUES(?,?,?,'public-domain','approved','active',0,'regional-gutenberg-v2',?,?)").run(
-        id, source, id, evidence, JSON.stringify([territory]),
-      );
-      db.prepare("INSERT INTO gutenberg_rights_evidence VALUES(?,?,?,?,'approved','public-domain',?)").run(
-        evidence, id, source, id, territory,
-      );
-      db.prepare("INSERT INTO rights_grants VALUES(?,?,'active','allow','public-domain',?,'ebook','retail',NULL,NULL,'none',NULL,NULL,?)").run(
-        grant, edition, "gutenberg-" + source + "-public-domain", evidence,
-      );
-      db.prepare("INSERT INTO rights_grant_territories VALUES(?,?)").run(grant, territory);
-      db.prepare("INSERT INTO digital_assets VALUES(?,?,'epub',?,1,'none')").run(
-        "asset_" + id, edition, "version_" + id,
-      );
-      db.prepare("INSERT INTO asset_versions VALUES(?,?,NULL,?,?,1)").run(
-        "version_" + id, "asset_" + id, "epubs/" + id + ".epub", "a".repeat(64),
-      );
-      db.prepare("INSERT INTO offers VALUES(?,1,'retail','public-domain',0,NULL,NULL)").run(product);
+      db.exec(`
+        INSERT INTO products VALUES('${product}','public_${id}','gutenberg','ebook','active','${edition}','${id}');
+        INSERT INTO editions VALUES('${edition}',NULL,'Book ${id}','en','available',NULL,'none');
+        INSERT INTO catalog_search_documents VALUES('${product}','available',0,${27 - index},'${id}');
+        INSERT INTO gutenberg_source_cache VALUES('${id}','${source}','${id}','public-domain','approved','active',0,'regional-gutenberg-v2','${evidence}','["${territory}"]');
+        INSERT INTO gutenberg_rights_evidence VALUES('${evidence}','${id}','${source}','${id}','approved','public-domain','${territory}');
+        INSERT INTO rights_grants VALUES('${grant}','${edition}','active','allow','public-domain','gutenberg-${source}-public-domain','ebook','retail',NULL,NULL,'none',NULL,NULL,'${evidence}');
+        INSERT INTO rights_grant_territories VALUES('${grant}','${territory}');
+        INSERT INTO digital_assets VALUES('asset_${id}','${edition}','epub','version_${id}',1,'none');
+        INSERT INTO asset_versions VALUES('version_${id}','asset_${id}',NULL,'epubs/${id}.epub','${"a".repeat(64)}',1);
+        INSERT INTO offers VALUES('${product}',1,'retail','public-domain',0,NULL,NULL);
+      `);
     }
   }
   let batches = 0;
@@ -140,8 +130,12 @@ function fixture() {
     primary,
     sql,
     counts: () => ({ batches, reads }),
-    setInvalidReceipt: (value) => { invalidReceipt = value; },
-    setAfterBatch: (fn) => { afterBatch = fn; },
+    setInvalidReceipt: (value) => {
+      invalidReceipt = value;
+    },
+    setAfterBatch: (fn) => {
+      afterBatch = fn;
+    },
   };
 }
 
@@ -168,8 +162,9 @@ test("one primary batch preserves exact old first-page authorization, US and AU"
       const env = { PRIMARY_DB: f.primary };
       const metadata = await (await quarantineCatalogResponse(request, f.primary, true)).json();
       const ids = metadata.results.map((book) => "prd_gutenberg_" + book.sourceExternalId);
-      const expected = await (
-        recoveryCatalogFromRows(metadata, await recoveryFreeRows(env, f.sql, { territory, ids }))
+      const expected = await recoveryCatalogFromRows(
+        metadata,
+        await recoveryFreeRows(env, f.sql, { territory, ids }),
       ).json();
       const before = f.counts();
       const actual = await (await recoveryHomepageCatalog(env, f.sql, { territory })).json();
@@ -179,7 +174,10 @@ test("one primary batch preserves exact old first-page authorization, US and AU"
       assert.equal(actual.count, 25);
       if (territory === "US") {
         assert.equal(actual.results.filter((book) => book.offer).length, 16);
-        assert.equal(actual.results.find((book) => book.sourceExternalId === "9").readingAvailability.state, "on-demand");
+        assert.equal(
+          actual.results.find((book) => book.sourceExternalId === "9").readingAvailability.state,
+          "on-demand",
+        );
       } else {
         assert.equal(actual.results.filter((book) => book.offer?.currency === "AUD").length, 24);
       }
@@ -189,11 +187,12 @@ test("one primary batch preserves exact old first-page authorization, US and AU"
   }
 });
 
-test("withdrawal, epoch drift, malformed scope and invalid primary receipt fail closed", async () => {
+test("withdrawal, epoch drift, invalid scope and primary receipt fail closed", async () => {
   const f = fixture();
   try {
     const env = { PRIMARY_DB: f.primary };
-    const read = async () => (await recoveryHomepageCatalog(env, f.sql, { territory: "US" })).json();
+    const read = async () =>
+      (await recoveryHomepageCatalog(env, f.sql, { territory: "US" })).json();
     f.setAfterBatch(() => f.db.exec("UPDATE cove_baseline_clock SET withdrawal_sequence=1"));
     assert.ok((await read()).results.every((book) => !book.offer));
     f.setAfterBatch(() => {});
