@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -200,6 +207,24 @@ export function aggregateFleet(shards, run) {
   });
 }
 
+export function failedDiagnostics(report) {
+  const problems = [];
+  for (const cohort of report.cohorts || []) {
+    if (!cohort.passed)
+      problems.push("concurrency " + cohort.offered + " p75=" + Math.round(cohort.p75Ms) + "ms");
+  }
+  if (report.cohorts?.length !== 5) problems.push("incomplete concurrency cohorts");
+  if (!report.geography?.passed) {
+    for (const cohort of report.geography?.cohorts || []) {
+      if (!cohort.passed)
+        problems.push(cohort.city + " p75=" + Math.round(cohort.p75Ms) + "ms");
+    }
+    if (!report.geography?.cohorts?.length) problems.push("geographic evidence unavailable");
+  }
+  if (!report.browser?.passed) problems.push("browser evidence failed");
+  return problems;
+}
+
 function aggregate() {
   const run = identity();
   const report = read(reportPath);
@@ -210,6 +235,12 @@ function aggregate() {
     assert.deepEqual(report.policy, RELEASE_PERFORMANCE_POLICY);
     const root = "artifacts/capacity-fleet";
     const prefix = "cove-capacity-result-" + run.attempt + "-";
+    report.failedDiagnostics = failedDiagnostics(report);
+    assert.ok(
+      existsSync(root),
+      "Sustained evidence unavailable; " +
+        (report.failedDiagnostics.join("; ") || "no capacity receipts were downloaded"),
+    );
     const names = readdirSync(root).filter((name) => name.startsWith(prefix));
     const shards = names.map((name) => read(join(root, name, "shard.json")));
     report.sustained = aggregateFleet(shards, run);
@@ -221,7 +252,15 @@ function aggregate() {
       report.browser?.passed === true &&
       report.sustained.length === 2 &&
       report.sustained.every((phase) => phase.passed);
-    report.problem = report.passed ? null : "One or more strict production acceptance gates failed";
+    const failures = [
+      ...report.failedDiagnostics,
+      ...report.sustained.flatMap((phase, index) =>
+        phase.passed ? [] : ["sustained phase " + (index + 1) + " failed"],
+      ),
+    ];
+    report.problem = report.passed
+      ? null
+      : failures.join("; ") || "One or more strict production acceptance gates failed";
   } catch (error) {
     report.problem = String(error.message).slice(0, 700);
   } finally {

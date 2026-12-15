@@ -303,6 +303,10 @@ export function recoveryCatalogFromRows(
   data: StorefrontBootstrap["catalog"],
   allowed: RecoveryPresentationRow[],
 ) {
+  if (!data.results.length) {
+    delete data.warning;
+    return recoveryJson(data);
+  }
   const byId = new Map(allowed.map((r) => [r.productId, r]));
   data.results = data.results.map((b) => {
     const r = byId.get("prd_gutenberg_" + b.sourceExternalId);

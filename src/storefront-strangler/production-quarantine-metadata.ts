@@ -333,10 +333,10 @@ export async function quarantineCatalogResponse(
         : d1Sort(input, false) + ",d.product_id";
   const pageSql =
     "SELECT COALESCE(p.public_id,p.id) public_id,e.public_id edition_public_id,e.title,e.language,e.id edition_id,p.source_external_id,(SELECT av.source_url FROM digital_assets da JOIN asset_versions av ON av.id=da.current_version_id WHERE da.edition_id=e.id AND da.kind='cover' LIMIT 1) cover_url,(SELECT json_group_array(c.name) FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=e.id AND ec.role='author') authors_json" +
-      from +
-      " ORDER BY " +
-      order +
-      " LIMIT ? OFFSET ?";
+    from +
+    " ORDER BY " +
+    order +
+    " LIMIT ? OFFSET ?";
   const pageArgs = [...args, limit + 1, (page - 1) * limit];
   const result = readPage
     ? await readPage(pageSql, pageArgs)
@@ -434,7 +434,14 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
   const primary = env.PRIMARY_DB;
   if (!primary || typeof (primary as { withSession?: unknown }).withSession !== "function")
     throw Error("recovery_homepage_primary_unavailable");
-  const db = ownerFirstPaintReadDb(primary as Parameters<typeof ownerFirstPaintReadDb>[0]);
+  // Explicit batch statements must not be wrapped by the automatic grouping
+  // proxy, and a rights-bearing batch must never hedge or reuse a receipt.
+  const db = ownerFirstPaintReadDb(
+    primary as Parameters<typeof ownerFirstPaintReadDb>[0],
+    undefined,
+    undefined,
+    false,
+  );
   const request = new Request(
     "https://owner.internal/api/fore/catalog?search=&sort=popular&page=1&limit=24",
     { headers: { "x-cove-client-country": territory } },

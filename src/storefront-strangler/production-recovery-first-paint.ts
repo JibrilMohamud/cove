@@ -10,8 +10,8 @@ import { ownerFirstPaintReadDb, type OwnerReadMetrics } from "./owner-first-pain
 import { productionQuarantineConfigured, type QuarantineEnv } from "./production-quarantine-owner";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
 
-/** Parallel replica-eligible bibliographic presentation and current primary
- * market configuration, followed by the durable owner's fresh authorization. */
+/** Current primary market configuration runs in parallel with the durable
+ * owner's fresh, bounded metadata and authorization read. */
 export async function productionRecoveryFirstPaint(
   request: Request,
   env: QuarantineEnv,
@@ -33,9 +33,8 @@ export async function productionRecoveryFirstPaint(
     180,
   );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  // Keep market and payment configuration current. The separate catalog
-  // projection uses replica-eligible reads; the existing bounded primary
-  // hedge applies only to the localization batch, never rights authorization.
+  // Keep market and payment configuration current. The bounded primary
+  // hedge applies only to localization, never rights authorization.
   const db = ownerFirstPaintReadDb(
     primary as Parameters<typeof ownerFirstPaintReadDb>[0],
     metrics,
