@@ -546,6 +546,18 @@ export async function createAuth(request: Request, env: CoveEnv) {
         );
       response.headers.set("Cache-Control", "private, no-store");
     }
+    if (metrics.mode === "local_jwt" || metrics.mode === "provider") {
+      response = new Response(response.body, response);
+      response.headers.append(
+        "Server-Timing",
+        [
+          `cove_identity_${metrics.mode};dur=0`,
+          `cove_identity_provider_requests;desc="${metrics.providerRequests}"`,
+          `cove_identity_gate_reads;desc="${metrics.gateReads}"`,
+          `cove_identity_receipt_writes;desc="${metrics.receiptWrites}"`,
+        ].join(", "),
+      );
+    }
     return response;
   };
   async function handle(path: string): Promise<Response | null> {
