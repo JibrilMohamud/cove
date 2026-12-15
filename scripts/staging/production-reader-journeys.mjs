@@ -33,9 +33,10 @@ export async function customerCheck(browser, credentials, record) {
   }
   async function openReadablePage(page, bookId, reload = false) {
     if (reload) await page.reload({ waitUntil: "domcontentloaded" });
-    else await page.goto(origin + "/read/" + encodeURIComponent(bookId), {
-      waitUntil: "domcontentloaded",
-    });
+    else
+      await page.goto(origin + "/read/" + encodeURIComponent(bookId), {
+        waitUntil: "domcontentloaded",
+      });
     await page.waitForFunction(
       () => {
         if (!performance.getEntriesByName("cove-reader-ready").length) return false;

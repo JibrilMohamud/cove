@@ -42,13 +42,14 @@ jobs:
           [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           if [[ "$GITHUB_SHA" != "$REVIEWED_SHA" ]]; then
-            # Only the protected QA harness may differ from the deployed, accepted source.
+            # Only these exact QA test files may differ from the deployed, accepted source.
             status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$REVIEWED_SHA...$GITHUB_SHA" --jq .status)"
             [[ "$status" == ahead || "$status" == identical ]]
             git fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
             git diff --exit-code "$REVIEWED_SHA" "$GITHUB_SHA" -- . \
               ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
-              ':(exclude,top)scripts/staging/production-reader-journeys.mjs'
+              ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
+              ':(exclude,top)scripts/browser-qa/sharing.spec.mjs'
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$REVIEWED_SHA" '.head_sha==$sha and .head_branch=="main" and .path==".github/workflows/cove-workload-native-acceptance.yml" and .event=="workflow_dispatch" and .conclusion=="success"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e 'any(.jobs[]; .name=="hosted-native-acceptance" and .conclusion=="success")'

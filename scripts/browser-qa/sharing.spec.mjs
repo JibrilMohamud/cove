@@ -85,7 +85,23 @@ test("guest navigation stays private and fits the device", async ({ page }, test
       return;
     errors.push(e.message);
   });
-  const documentResponse = await page.goto("/community?tab=received");
+  // A hydrated shell can still have an account bootstrap in flight. Complete
+  // the actual anonymous account read before leaving each document so WebKit
+  // does not abort that request during the next full navigation.
+  async function navigateGuest(path) {
+    const [account, documentResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/fore/account" &&
+          response.request().method() === "GET",
+      ),
+      page.goto(path),
+    ]);
+    expect(account.ok(), "Guest account bootstrap succeeds").toBeTruthy();
+    expect((await account.json()).user).toBeNull();
+    return documentResponse;
+  }
+  const documentResponse = await navigateGuest("/community?tab=received");
   expect(documentResponse?.headers()["content-security-policy"]).not.toContain(
     "upgrade-insecure-requests",
   );
@@ -95,7 +111,7 @@ test("guest navigation stays private and fits the device", async ({ page }, test
   await expect(page.getByText(note)).toHaveCount(0);
   await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
   await noOverflow(page);
-  await page.goto("/community");
+  await navigateGuest("/community");
   // The outer provider marker alone does not prove Arena controls are mounted.
   await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Community", exact: true })).toBeVisible();
@@ -110,7 +126,7 @@ test("guest navigation stays private and fits the device", async ({ page }, test
   await expect(page.locator('.cove-arena[data-cove-arena-ready="true"]')).toBeVisible();
   expect(errors, "Guest Community rendered without application errors").toEqual([]);
   leavingCommunity = true;
-  await page.goto("/profile?section=sharing");
+  await navigateGuest("/profile?section=sharing");
   await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Make yourself at home." })).toBeVisible();
   await expect(page.getByText(note)).toHaveCount(0);
