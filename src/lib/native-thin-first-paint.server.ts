@@ -56,11 +56,9 @@ export async function maybeNativeThinFirstPaint(
       typeof env.COVE_STOREFRONT_READ_LIMITER?.limit !== "function"
     )
       throw Error("thin_not_enrolled");
-    const limiterStarted = performance.now();
     const verdict = await env.COVE_STOREFRONT_READ_LIMITER.limit({
       key: `search:catalog:ip:${ip}`,
     });
-    const limiterMs = performance.now() - limiterStarted;
     if (verdict?.success !== true) throw Error("owner_first_paint:rate-limited");
     phase = "owner";
     const { response, trace, headersMs } = await ownerFirstPaintHtmlResponse(
@@ -72,8 +70,6 @@ export async function maybeNativeThinFirstPaint(
         event: "native_first_paint_headers",
         trace,
         serviceClockMs: headersMs,
-        limiterClockMs: limiterMs,
-        outsideServiceClockMs: Math.max(0, performance.now() - start - headersMs),
         totalClockMs: performance.now() - start,
       }),
     );
@@ -86,8 +82,6 @@ export async function maybeNativeThinFirstPaint(
       "server-timing": [
         ...sanitizedStorefrontBackendTiming(response.headers.get("server-timing")),
         `cove_service_headers;dur=${headersMs.toFixed(1)}`,
-        `cove_frontend_limiter;dur=${limiterMs.toFixed(1)}`,
-        `cove_frontend_outside_service;dur=${Math.max(0, performance.now() - start - headersMs).toFixed(1)}`,
         "cove_ssr_local_rights;dur=0",
         "cove_native_thin;dur=0",
         ...(response.headers.get("x-cove-owner-read-mode") === "split-ui-v1"
