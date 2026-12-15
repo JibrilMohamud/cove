@@ -9,6 +9,7 @@ on:
       - "src/storefront-strangler/render.ts"
       - "scripts/check-owner-first-paint.mjs"
       - "scripts/test-homepage-durable-authority.mjs"
+      - "scripts/test-auth-identity-critical-path.mjs"
       - "scripts/release/build-production-consolidation.mjs"
       - "package.json"
       - "package-lock.json"
@@ -47,6 +48,8 @@ jobs:
         run: node scripts/check-owner-first-paint.mjs
       - name: Prove single primary homepage batch and live denial semantics on SQLite
         run: node --no-warnings scripts/test-homepage-durable-authority.mjs
+      - name: Prove real JWT verification and one-query identity, rotation and revocation
+        run: node --no-warnings scripts/test-auth-identity-critical-path.mjs
       - name: Prove native authenticated reader, account, catalog, operational rows and all seven schedules
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs'
