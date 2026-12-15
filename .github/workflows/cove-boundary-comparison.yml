@@ -1,0 +1,26 @@
+name: Cove request boundary comparison
+on:
+  pull_request:
+    paths: ["scripts/performance/boundaries/**", ".github/workflows/cove-boundary-comparison.yml"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/boundaries-dec15'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        sample: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: node scripts/performance/boundaries/client.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boundary-${{ matrix.sample }}
+          path: boundaries.json
+          retention-days: 14
