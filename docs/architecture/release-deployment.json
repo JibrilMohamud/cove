@@ -1204,8 +1204,10 @@
     },
     "readerJourneys": {
       "sha": "6865ef74cc9f162533aaa0142c96683b712df077",
-      "passed": false,
-      "pending": true
+      "passed": true,
+      "runId": 49481900497,
+      "artifactId": 16852240056,
+      "artifactDigest": "sha256:d232c711ed82c92737a5daadda965a03400113afbddfdee27f89582032a276fa"
     },
     "catalogMigration": {
       "path": "infra/catalog-query/0009_language_category_summary.sql",
