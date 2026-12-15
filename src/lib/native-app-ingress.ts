@@ -6,14 +6,12 @@ import {
   nativeAppConfigured,
   type NativeAppEnv,
 } from "./native-app-api";
-import { edgeBibliographicFirstPaint } from "./edge-bibliography";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
 import { applySecurityHeaders, securityTxt } from "./security-headers";
 
 type Env = NativeAppEnv &
   Parameters<typeof maybeNativeThinFirstPaint>[1] & {
-    COVE_EDGE_BIBLIOGRAPHY_ENABLED?: string;
     ASSETS?: { fetch(request: Request): Promise<Response> };
   };
 
@@ -45,12 +43,6 @@ export async function nativeAppIngress(
   if (document) return seal(document);
   const client = nativeAppClient(request);
   if (!client) return unavailable();
-  // An explicitly reviewed independent bibliography has no live offer or
-  // entitlement claims. All other routes and markets retain the live owner.
-  if (url.pathname === "/" && !url.search && request.method === "GET") {
-    const edge = await edgeBibliographicFirstPaint(request, env, client.country, client.ip);
-    if (edge) return seal(edge);
-  }
   const api = await nativeAppApi(request, { ...env, COVE_NATIVE_CLIENT: client });
   if (api) return seal(api);
   if (url.pathname === "/" && !url.search && request.method === "GET") {
