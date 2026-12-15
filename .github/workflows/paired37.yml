@@ -1,0 +1,27 @@
+name: Paired live storefront comparison
+on:
+  pull_request:
+    paths: ['scripts/performance/paired37.mjs']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.head_ref == 'perf/paired37' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        geo: ["no","yes"]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: node scripts/performance/paired37.mjs
+        env:
+          GEO: ${{ matrix.geo }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired37-${{ matrix.geo }}
+          path: paths.json
