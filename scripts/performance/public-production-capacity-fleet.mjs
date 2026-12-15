@@ -216,8 +216,7 @@ export function failedDiagnostics(report) {
   if (report.cohorts?.length !== 5) problems.push("incomplete concurrency cohorts");
   if (!report.geography?.passed) {
     for (const cohort of report.geography?.cohorts || []) {
-      if (!cohort.passed)
-        problems.push(cohort.city + " p75=" + Math.round(cohort.p75Ms) + "ms");
+      if (!cohort.passed) problems.push(cohort.city + " p75=" + Math.round(cohort.p75Ms) + "ms");
     }
     if (!report.geography?.cohorts?.length) problems.push("geographic evidence unavailable");
   }

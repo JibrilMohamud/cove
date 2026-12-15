@@ -105,7 +105,10 @@ test("exactly two synchronized 2,000-request cohorts pass without relaxing laten
 
 test("diagnostic failure preserves latency evidence when no fleet was admitted", () => {
   const report = {
-    cohorts: [{ offered: 1, passed: true }, { offered: 4, passed: false, p75Ms: 723 }],
+    cohorts: [
+      { offered: 1, passed: true },
+      { offered: 4, passed: false, p75Ms: 723 },
+    ],
     geography: { passed: false, cohorts: [{ city: "Chicago", passed: false, p75Ms: 952 }] },
     browser: { passed: true },
   };

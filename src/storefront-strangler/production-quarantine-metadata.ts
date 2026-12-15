@@ -340,7 +340,10 @@ export async function quarantineCatalogResponse(
   const pageArgs = [...args, limit + 1, (page - 1) * limit];
   const result = readPage
     ? await readPage(pageSql, pageArgs)
-    : await db.prepare(pageSql).bind(...pageArgs).all<CatalogRow>();
+    : await db
+        .prepare(pageSql)
+        .bind(...pageArgs)
+        .all<CatalogRow>();
   const hasNext = result.results.length > limit;
   const defer = preview || p.get("deferCount") === "1";
   // Return a lower bound only on explicit preview requests. A pending full page
@@ -460,7 +463,10 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
     },
   );
   if (!response.ok) return response;
-  return recoveryCatalogFromRows((await response.json()) as StorefrontBootstrap["catalog"], allowed);
+  return recoveryCatalogFromRows(
+    (await response.json()) as StorefrontBootstrap["catalog"],
+    allowed,
+  );
 }
 
 // Independent presentation is intentionally enrolled only for the exact
