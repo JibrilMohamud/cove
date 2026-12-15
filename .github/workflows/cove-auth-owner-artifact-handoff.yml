@@ -1,0 +1,35 @@
+name: Reviewed auth owner artifact handoff
+on:
+  push:
+    branches: [release/auth-owner-artifact-handoff]
+    paths: ['.github/workflows/cove-auth-owner-artifact-handoff.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  handoff:
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/release/auth-owner-artifact-handoff'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Re-export exact accepted public-source bundle (no deploy credentials)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49466176328" | jq -e '.head_sha=="4ff5bed42a8d2900ae62221d8818fb2a92a2d3a7" and .conclusion=="success" and .event=="pull_request"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16844098665" | jq -e '.expired==false and .name=="tested-production-owner" and .digest=="sha256:741fa8c624c98109da7ef3db81bd38d5820eaeccc7dd80d1fe573aa2a82d576b"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16844098665/zip" > artifact.zip
+          echo '741fa8c624c98109da7ef3db81bd38d5820eaeccc7dd80d1fe573aa2a82d576b  artifact.zip' | sha256sum -c
+          unzip -p artifact.zip owner.mjs > owner.mjs
+          echo 'f46941ea052c6cdbf0711b4dca8cdcdf79d0c8ab6211974943c9a832b1c26793  owner.mjs' | sha256sum -c
+          node --input-type=module <<'NODE'
+          import {readFileSync} from "node:fs";
+          import {createHash} from "node:crypto";
+          import {gzipSync} from "node:zlib";
+          const source=readFileSync("owner.mjs"), gzip=gzipSync(source,{level:9});
+          const digest=v=>createHash("sha256").update(v).digest("hex");
+          const encoded=gzip.toString("base64"), width=12000, parts=Math.ceil(encoded.length/width);
+          console.log("COVE_OWNER_HANDOFF_V1 "+JSON.stringify({artifactId:16844098665,sourceSha:"f60e368f926ce1f8a2f1c320059fca1d500c4e64",moduleSha256:digest(source),compressedSha256:digest(gzip),bytes:source.length,parts}));
+          for(let i=0;i<parts;i++)console.log("COVE_OWNER_HANDOFF_PART "+i+" "+encoded.slice(i*width,(i+1)*width));
+          NODE
