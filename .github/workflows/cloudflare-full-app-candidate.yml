@@ -4,6 +4,10 @@ on:
     paths:
       - "src/**"
       - "scripts/build-native-app-ingress.mjs"
+      - "scripts/edge-bibliography-publication*.mjs"
+      - "scripts/check-api-retry-budget.test.mjs"
+      - "docs/architecture/edge-bibliography-*.json"
+      - "docs/architecture/edge-bibliography-approvals/**"
       - "scripts/test-native-app-migration.mjs"
       - "scripts/release/native-app-*.mjs"
       - "wrangler.frontend.production.toml"
@@ -38,6 +42,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/release/native-app-authorization.test.mjs
       - run: node scripts/test-native-app-migration.mjs
+      - run: node --test scripts/edge-bibliography-publication.test.mjs scripts/check-api-retry-budget.test.mjs
       - run: npm run build
       - run: node scripts/build-native-app-ingress.mjs
       - run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
