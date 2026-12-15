@@ -5,6 +5,13 @@ import { ApiError, json, readBody, rateLimit, now } from "./service";
 import { emitNotification } from "./notifications.server";
 import { assessAccountTakeoverRisk } from "./risk-tax.server";
 import { probeAuthProviderSettings } from "./auth-provider-readiness";
+import {
+  authGate,
+  currentIdentity,
+  localIdentityRoute,
+  verifiedSessionClaims,
+  type AuthGate,
+} from "./auth-identity.server";
 export type CoveIdentity = {
   id: string;
   email: string;
@@ -167,7 +174,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
       } as any)
     : null;
   let checked: any = undefined;
-  async function user() {
+  async function providerUser() {
     if (checked !== undefined) return checked;
     if (!client) {
       checked = null;
@@ -178,6 +185,17 @@ export async function createAuth(request: Request, env: CoveEnv) {
     // Read the verified provider record, never a browser-supplied session/user object.
     checked = !error && data.user?.email_confirmed_at && data.user.email ? data.user : null;
     return checked;
+  }
+  // Sensitive auth operations still contact the provider and check Cove's
+  // current disable/revocation state before changing credentials or factors.
+  async function user() {
+    const u = await providerUser();
+    if (!u) return null;
+    const fp = await sessionFingerprint();
+    if (!fp) return null;
+    const gate = await authGate(env.DB, u.id, fp, u.email);
+    if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
+    return gate?.revoked_at ? null : u;
   }
   async function sessionFingerprint() {
     if (!client) return "";
@@ -359,62 +377,139 @@ export async function createAuth(request: Request, env: CoveEnv) {
       authSubject: String(u.id || ""),
     };
   }
+  // The freshness receipt is written only after a successful provider user
+  // verification. It is never extended by local JWT verification or by
+  // ordinary activity tracking. Old schemas remain on the provider path.
+  async function rememberProviderVerification(gate: AuthGate, fp: string) {
+    if (gate.provider_verified_at === undefined) return;
+    const at = now();
+    await env.DB.prepare(
+      "UPDATE account_sessions SET provider_verified_at=?,last_seen_at=?,user_agent_summary=?,ip_country=? WHERE user_id=? AND provider_session_id_hash=? AND revoked_at IS NULL",
+    )
+      .bind(
+        at,
+        at,
+        (request.headers.get("user-agent") || "").slice(0, 240),
+        (request.headers.get("cf-ipcountry") || "").slice(0, 2),
+        gate.app_id,
+        fp,
+      )
+      .run();
+  }
+
   async function identify() {
     if (env.FORE_AUTH_MODE !== "supabase") return;
     let identity: CoveIdentity | null = null;
-    if (client && request.headers.get("cookie")?.includes("fore-auth")) {
-      const u = await user();
-      if (u) {
-        identity = await bindIdentity(u);
-        const fp = await sessionFingerprint();
-        if (identity && fp) {
-          try {
-            const blocked = await env.DB.prepare(
-              "SELECT id FROM account_sessions WHERE user_id=? AND provider_session_id_hash=? AND revoked_at IS NOT NULL",
-            )
-              .bind(identity.id, fp)
-              .first<any>();
-            if (blocked) {
-              identity = null;
-            } else {
-              const at = now(),
-                existing = await env.DB.prepare(
-                  "SELECT id,last_seen_at FROM account_sessions WHERE user_id=? AND provider_session_id_hash=?",
-                )
-                  .bind(identity.id, fp)
-                  .first<any>();
-              if (existing)
-                await env.DB.prepare(
-                  "UPDATE account_sessions SET last_seen_at=?,user_agent_summary=?,ip_country=? WHERE id=?",
-                )
-                  .bind(
-                    at,
-                    (request.headers.get("user-agent") || "").slice(0, 240),
-                    (request.headers.get("cf-ipcountry") || "").slice(0, 2),
-                    existing.id,
-                  )
-                  .run();
-              else
-                await env.DB.prepare(
-                  "INSERT INTO account_sessions(id,user_id,provider_session_id_hash,user_agent_summary,ip_country,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)",
-                )
-                  .bind(
-                    `sess_${crypto.randomUUID()}`,
-                    identity.id,
-                    fp,
-                    (request.headers.get("user-agent") || "").slice(0, 240),
-                    (request.headers.get("cf-ipcountry") || "").slice(0, 2),
-                    at,
-                    at,
-                  )
-                  .run();
-              identity.sessionFingerprint = fp;
-            }
-          } catch {}
+    if (!client || !request.headers.get("cookie")?.includes("fore-auth")) {
+      identities.set(request, null);
+      return;
+    }
+    const ordinary = localIdentityRoute(request);
+    if (ordinary) {
+      const claims = await verifiedSessionClaims(client.auth, env.SUPABASE_URL!);
+      if (claims) {
+        const gate = await authGate(env.DB, claims.sub, claims.fingerprint, claims.email);
+        if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
+        if (gate?.revoked_at) {
+          identities.set(request, null);
+          return;
+        }
+        if (gate && currentIdentity(gate, claims.email) && gate.provider_verified_at) {
+          const age = Date.now() - Date.parse(gate.provider_verified_at);
+          if (age >= 0 && age < 5 * 60_000) {
+            identity = {
+              id: gate.app_id,
+              email: claims.email,
+              name: gate.username || claims.name,
+              registered: false,
+              username: gate.username || undefined,
+              aal: claims.aal,
+              authProvider: claims.provider,
+              authSubject: claims.sub,
+              sessionFingerprint: claims.fingerprint,
+            };
+            identities.set(request, identity);
+            return;
+          }
         }
       }
     }
+
+    // Fresh provider verification is mandatory for sensitive operations,
+    // new sessions, stale receipts, legacy keys, and ambiguous claims.
+    const u = await providerUser();
+    if (u) {
+      const fp = await sessionFingerprint();
+      if (!fp) {
+        identities.set(request, null);
+        return;
+      }
+      let gate = await authGate(env.DB, u.id, fp, u.email);
+      if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
+      if (gate?.revoked_at) {
+        identities.set(request, null);
+        return;
+      }
+      if (!gate || !currentIdentity(gate, u.email)) {
+        // Only lifecycle work (new account/profile/session, consent or changed
+        // email) may enter the established provisioning implementation.
+        const bound = await bindIdentity(u);
+        const at = now();
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO account_sessions(id,user_id,provider_session_id_hash,user_agent_summary,ip_country,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)",
+        )
+          .bind(
+            `sess_${crypto.randomUUID()}`,
+            bound.id,
+            fp,
+            (request.headers.get("user-agent") || "").slice(0, 240),
+            (request.headers.get("cf-ipcountry") || "").slice(0, 2),
+            at,
+            at,
+          )
+          .run();
+        gate = await authGate(env.DB, u.id, fp, u.email);
+      }
+      if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
+      if (gate && currentIdentity(gate, u.email)) {
+        const age = Date.now() - Date.parse(gate.provider_verified_at || "");
+        if (!Number.isFinite(age) || age < 0 || age >= 5 * 60_000)
+          await rememberProviderVerification(gate, fp);
+        // Provider-verified fallback retains the existing MFA assurance call;
+        // never infer privileged assurance from unverified cookie contents.
+        const assurance = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+        const level = assurance.data?.currentLevel;
+        identity = {
+          id: gate.app_id,
+          email: u.email,
+          name: gate.username || u.user_metadata?.full_name || "",
+          registered: false,
+          username: gate.username || undefined,
+          aal: level === "aal1" || level === "aal2" ? level : null,
+          authProvider: String(u.app_metadata?.provider || u.identities?.[0]?.provider || "supabase"),
+          authSubject: String(u.id || ""),
+          sessionFingerprint: fp,
+        };
+      }
+    }
     identities.set(request, identity);
+  }
+
+  async function revokeLocalSessions(userId: string, fingerprint?: string) {
+    const at = now();
+    if (fingerprint) {
+      await env.DB.prepare(
+        "UPDATE account_sessions SET revoked_at=COALESCE(revoked_at,?),revoked_reason='user_logout' WHERE user_id=? AND provider_session_id_hash=? AND revoked_at IS NULL",
+      )
+        .bind(at, userId, fingerprint)
+        .run();
+    } else {
+      await env.DB.prepare(
+        "UPDATE account_sessions SET revoked_at=COALESCE(revoked_at,?),revoked_reason='password_changed' WHERE user_id=? AND revoked_at IS NULL",
+      )
+        .bind(at, userId)
+        .run();
+    }
   }
   const decorate = (response: Response | null) => {
     if (!response) return response;
@@ -723,8 +818,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
       requireProviderAvailable(updated.error);
       if (updated.error) throw new ApiError(400, "The password could not be updated.");
       const bound = await bindIdentity(updated.data.user || u);
+      await revokeLocalSessions(bound.id);
       await securityEvent(bound.id, "password_changed", {});
-      await client.auth.signOut({ scope: "global" });
+      const signout = await client.auth.signOut({ scope: "global" });
+      requireProviderAvailable(signout.error);
       return json({ updated: true, signedOut: true });
     }
     if (path === "/auth/mfa/enroll") {
@@ -862,13 +959,23 @@ export async function createAuth(request: Request, env: CoveEnv) {
       return json({ revoked: true });
     }
     if (path === "/auth/logout") {
-      await client.auth.signOut({ scope: "local" });
+      // Revoke Cove's enrolled session before clearing the provider cookie.
+      // A copied, unexpired token cannot re-enter the local identity path.
+      const u = await user();
+      if (u) {
+        const fp = await sessionFingerprint();
+        if (!fp) throw new ApiError(503, AUTH_UNAVAILABLE);
+        const gate = await authGate(env.DB, u.id, fp, u.email);
+        if (gate) await revokeLocalSessions(gate.app_id, fp);
+      }
+      const result = await client.auth.signOut({ scope: "local" });
+      requireProviderAvailable(result.error);
       return json({ signedOut: true });
     }
     if (path === "/auth/password") {
       await budget("password", 5);
-      if (!(await user()))
-        throw new ApiError(401, "Open the password-reset link from your email first.");
+      const u = await user();
+      if (!u) throw new ApiError(401, "Open the password-reset link from your email first.");
       const input = z.object({ password: passwordSchema }).parse(await readBody(request, 2000));
       const { error } = await client.auth.updateUser({ password: input.password });
       requireProviderAvailable(error);
@@ -877,7 +984,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
           400,
           "The password could not be updated. Try a different password or request a new reset link.",
         );
-      await client.auth.signOut({ scope: "global" });
+      const bound = await bindIdentity(u);
+      await revokeLocalSessions(bound.id);
+      const signout = await client.auth.signOut({ scope: "global" });
+      requireProviderAvailable(signout.error);
       return json({ updated: true });
     }
     if (path === "/auth/username") {
