@@ -89,12 +89,23 @@ export function estimatedOutsideAppTtfbMs(headers, ttfbMs) {
 }
 
 /** Inspect complete wire headers, not the capped display-only timing string. */
+export function edgeFirstPaintProof(headers) {
+  const parts = new Set((headers.get("server-timing") || "").split(",").map((x) => x.trim()));
+  return (
+    parts.has("cove_native_thin;dur=0") &&
+    parts.has("cove_edge_current_receipt;dur=0") &&
+    parts.has("cove_backend_owner_primary;dur=0") &&
+    parts.has("cove_ssr_local_rights;dur=0") &&
+    parts.has("cove_edge_presentation_hit;dur=0") !== parts.has("cove_edge_presentation_miss;dur=0")
+  );
+}
 export function nativeFirstPaintProof(headers) {
   const parts = new Set((headers.get("server-timing") || "").split(",").map((x) => x.trim()));
   return (
     parts.has("cove_native_thin;dur=0") &&
     parts.has("cove_native_ingress;dur=0") &&
-    parts.has("cove_owner_split_ui;dur=0")
+    (edgeFirstPaintProof(headers) ||
+      (process.env.COVE_EXPECT_EDGE_FIRST_PAINT !== "1" && parts.has("cove_owner_split_ui;dur=0")))
   );
 }
 

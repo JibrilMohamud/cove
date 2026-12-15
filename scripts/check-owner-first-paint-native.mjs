@@ -212,10 +212,22 @@ try {
       COVE_NATIVE_THIN_FIRST_PAINT: "1",
     },
   });
+  const directConfig = config.workers.find((w) => w.name === "ssr-direct");
+  config.workers.push({
+    ...directConfig,
+    name: "ssr-edge",
+    bindings: { ...directConfig.bindings, COVE_EDGE_FIRST_PAINT: "1" },
+  });
   mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(config) : config);
   const url = "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev/";
   const gets = [];
-  for (const [index, name] of ["ssr", "ssr-fetch", "ssr-thin", "ssr-direct"].entries()) {
+  for (const [index, name] of [
+    "ssr",
+    "ssr-fetch",
+    "ssr-thin",
+    "ssr-direct",
+    "ssr-edge",
+  ].entries()) {
     const client = await mf.getWorker(name);
     const headers = {
       authorization: "Bearer " + "a".repeat(64),
@@ -241,11 +253,22 @@ try {
           );
           assert.match(response.headers.get("cache-control"), /no-store/);
           assert.match(response.headers.get("server-timing"), /cove_backend_owner_primary;dur=0/);
-          if (name === "ssr-thin" || name === "ssr-direct") {
+          if (name === "ssr-thin" || name === "ssr-direct" || name === "ssr-edge") {
             assert.match(response.headers.get("server-timing"), /cove_native_thin;dur=0/);
             assert.doesNotMatch(html, /__TSR|tsr-stream|react-refresh/);
             assert.match(html, /id="thin-search"/);
-            if (name === "ssr-direct") assert.ok(nativeFirstPaintProof(response.headers));
+            if (name === "ssr-direct" || name === "ssr-edge")
+              assert.ok(nativeFirstPaintProof(response.headers));
+            if (name === "ssr-edge") {
+              assert.match(
+                response.headers.get("server-timing"),
+                /cove_edge_current_receipt;dur=0/,
+              );
+              assert.match(
+                response.headers.get("server-timing"),
+                /cove_edge_presentation_(hit|miss);dur=0/,
+              );
+            }
           }
         }),
       );
@@ -298,6 +321,15 @@ try {
   releaseRead();
   await abandoned;
   assert.equal((await get()).status, 200, "Canceled caller cannot poison later visitors");
+  const edgeGet = gets[4];
+  const edgeWarm = await edgeGet();
+  assert.equal(edgeWarm.status, 200);
+  assert.match(edgeWarm.headers.get("server-timing"), /cove_edge_presentation_hit;dur=0/);
+  await edgeWarm.text();
+  ownerUnavailable = true;
+  const failedEdge = await edgeGet();
+  assert.equal(failedEdge.status, 503);
+  assert.doesNotMatch(await failedEdge.text(), /class=["']book-card["']/);
   ownerUnavailable = true;
   assert.equal((await get()).status, 503);
   ownerUnavailable = false;

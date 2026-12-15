@@ -15,6 +15,7 @@ import {
   recoveryHomepageBatch,
   recoveryCatalogFromRows,
   type RecoveryEnv,
+  type HomepageMetadataCache,
   type RecoveryPresentationRow,
 } from "./production-existing-free-recovery";
 import type { AuthoritySql } from "./legal-authority-core";
@@ -419,6 +420,10 @@ export async function quarantineCatalogResponse(
   });
 }
 
+// The existing independently verified catalog generation is the enrollment
+// for this optimization. Only the physical primary binding owns its cache;
+// no database or owner credential is added to the public frontend.
+const homepageMetadata = new WeakMap<object, HomepageMetadataCache<CatalogRow>>();
 /** Private durable-owner homepage query. Reuse the canonical page planner
  * and the unchanged rights predicate in a verified, non-hedged primary batch.
  * Other catalog routes retain their independent replica/query serving paths.
@@ -452,6 +457,17 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
     { headers: { "x-cove-client-country": territory } },
   );
   let allowed: RecoveryPresentationRow[] = [];
+  let cache: HomepageMetadataCache<CatalogRow> | undefined;
+  if (
+    env.CATALOG_QUERY_DB &&
+    env.COVE_CATALOG_QUERY_DB_ID === "bbcc3141-9d92-4799-b30d-9b99d6e5529d"
+  ) {
+    cache = homepageMetadata.get(primary);
+    if (!cache) {
+      cache = new Map();
+      homepageMetadata.set(primary, cache);
+    }
+  }
   const response = await quarantineCatalogResponse(
     request,
     db,
@@ -459,7 +475,14 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
     false,
     undefined,
     async (pageSql, args) => {
-      const batch = await recoveryHomepageBatch<CatalogRow>(db, sql, territory, pageSql, args);
+      const batch = await recoveryHomepageBatch<CatalogRow>(
+        db,
+        sql,
+        territory,
+        pageSql,
+        args,
+        cache,
+      );
       allowed = batch.allowed;
       return batch.metadata;
     },

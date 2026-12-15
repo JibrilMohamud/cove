@@ -108,7 +108,7 @@ function fixture() {
         prepare,
         async batch(statements) {
           batches++;
-          assert.equal(statements.length, 2);
+          assert.ok([2, 3].includes(statements.length));
           db.exec("BEGIN");
           let result;
           try {
@@ -207,6 +207,54 @@ test("withdrawal, epoch drift, invalid scope and primary receipt fail closed", a
       recoveryHomepageCatalog(env, f.sql, { territory: "US", ids: ["prd_gutenberg_1"] }),
       /scope_invalid/,
     );
+  } finally {
+    f.db.close();
+  }
+});
+
+test("revision-bound metadata hit checks live rights; suppression and ordering drift miss", async () => {
+  const f = fixture();
+  try {
+    f.db.exec(`
+      CREATE TABLE cove_query_revision(singleton PRIMARY KEY,epoch,revision);
+      INSERT INTO cove_query_revision VALUES(1,'${"a".repeat(32)}',0);
+      CREATE TRIGGER fixture_title AFTER UPDATE ON editions BEGIN UPDATE cove_query_revision SET revision=revision+1; END;
+      CREATE TRIGGER fixture_suppression AFTER UPDATE ON catalog_search_documents BEGIN UPDATE cove_query_revision SET revision=revision+1; END;
+    `);
+    const env = {
+      PRIMARY_DB: f.primary,
+      CATALOG_QUERY_DB: {},
+      COVE_CATALOG_QUERY_DB_ID: "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+    };
+    const read = async () =>
+      (await recoveryHomepageCatalog(env, f.sql, { territory: "US" })).json();
+    const first = await read();
+    assert.equal(first.results.filter((x) => x.offer).length, 24);
+    const before = f.counts();
+    assert.deepEqual(await read(), first);
+    assert.deepEqual(f.counts(), { batches: before.batches + 1, reads: before.reads });
+    // Rights change with no metadata revision. A cached positive cannot survive.
+    f.db.exec("INSERT INTO cove_legal_fences VALUES('1','*','deny')");
+    const denied = await read();
+    assert.equal(denied.results.find((x) => x.sourceExternalId === "1").offer, undefined);
+    f.db.exec("UPDATE rights_grants SET decision='deny' WHERE id='grant_2'");
+    assert.equal((await read()).results.find((x) => x.sourceExternalId === "2").offer, undefined);
+    // Current catalog suppression changes the generation and must remove
+    // the old metadata, not merely its availability.
+    const beforeChange = f.counts();
+    f.db.exec(
+      "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_3'",
+    );
+    const changed = await read();
+    assert.ok(changed.results.every((x) => x.sourceExternalId !== "3"));
+    assert.equal(changed.results.length, 24);
+    assert.equal(f.counts().batches, beforeChange.batches + 2);
+    // A changed epoch/withdrawal sequence during a warm primary batch denies.
+    f.setAfterBatch(() => f.db.exec("UPDATE cove_baseline_clock SET withdrawal_sequence=1"));
+    assert.ok((await read()).results.every((x) => !x.offer));
+    f.setAfterBatch(() => {});
+    f.setInvalidReceipt(true);
+    await assert.rejects(read, /primary_unverified/);
   } finally {
     f.db.close();
   }

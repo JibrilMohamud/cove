@@ -1,0 +1,12 @@
+{
+  "schema": "cove.canonical-writer-source-attestation.v1",
+  "releaseApproval": false,
+  "rationale": "Compared the exact restored locally tested recovery source to main 625568c9721e2cc806e3b39262afa735049f9f67. Only the read-only homepage helper differs. The prefix and all source from recoveryOwnerHomepage onward are byte-identical to main, including EPUB reconciliation, entitlement grant, and guard checks. Three existing SQL fingerprints and dispositions are preserved; the new file hash changes their site IDs. This is automated source review, not independent human or deployment approval.",
+  "files": [
+    {
+      "path": "src/storefront-strangler/production-existing-free-recovery.ts",
+      "sha256": "cd092895fe8c41a420a0f9357978dc5c9069404f84780ffc6ba592e1f2c6a50a",
+      "review": "Revision-bound read-only metadata reuse executes current rights queries in the existing primary batch and continues durable vetoes. No mutation, new writer, caller or guard changes. The existing source-bound stage and canonical ownership gates remain mandatory."
+    }
+  ]
+}

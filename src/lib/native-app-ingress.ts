@@ -7,11 +7,13 @@ import {
   type NativeAppEnv,
 } from "./native-app-api";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
+import { maybeEdgeFirstPaint } from "./edge-first-paint";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
 import { applySecurityHeaders, securityTxt } from "./security-headers";
 
 type Env = NativeAppEnv &
   Parameters<typeof maybeNativeThinFirstPaint>[1] & {
+    COVE_EDGE_FIRST_PAINT?: string;
     ASSETS?: { fetch(request: Request): Promise<Response> };
   };
 
@@ -48,10 +50,12 @@ export async function nativeAppIngress(
   if (url.pathname === "/" && !url.search && request.method === "GET") {
     const safe = isolateWorkerCountry(request);
     if (!safe) return unavailable();
-    const thin = await maybeNativeThinFirstPaint(new Request(canonicalAppOrigin + "/", safe), env);
-    if (thin?.ok) return seal(thin);
-    // Keep the complete native SSR as the fallback for logged-in users and
-    // transient first-paint failures. Never fetch Vercel or a seeded catalog.
+    const scoped = new Request(canonicalAppOrigin + "/", safe);
+    const edge = await maybeEdgeFirstPaint(scoped, env);
+    if (edge) return seal(edge);
+    const thin = await maybeNativeThinFirstPaint(scoped, env);
+    if (thin?.ok || thin?.status === 429) return seal(thin);
+    // Legacy non-enrolled clients retain their original transient fallback.
     await thin?.body?.cancel();
   }
   return fallback();

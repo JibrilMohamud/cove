@@ -301,6 +301,7 @@ jobs:
       COVE_SSR_STAGING_ORIGIN: "https://cove-storefront-ssr-staging.cove-jibrilmohamud.workers.dev"
       COVE_NATIVE_SSR_REQUIRED_COUNTRY: "US"
       COVE_EXPECT_NATIVE_THIN_FIRST_PAINT: "1"
+      COVE_EXPECT_EDGE_FIRST_PAINT: "1"
       COVE_NATIVE_SSR_SLOT: ${{ matrix.slot }}
     steps:
       - uses: actions/checkout@v6

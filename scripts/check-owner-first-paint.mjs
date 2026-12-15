@@ -14,6 +14,8 @@ try {
       contents: `export * from './src/storefront-strangler/owner-first-paint';
     export * from './src/lib/owner-first-paint-client';
     export * from './src/storefront-strangler/owner-first-paint-html';
+    export * from './src/storefront-strangler/owner-first-paint-presentation';
+    export * from './src/lib/edge-first-paint';
     export {resolveStorefrontContext} from './src/features/fore/localization.server';
     export {serveLeanAnonymousBootstrap} from './src/features/fore/storefront-anonymous-bootstrap.server';`,
       resolveDir: process.cwd(),
@@ -293,6 +295,92 @@ try {
         },
       }),
     /owner_first_paint:rate-limited/,
+  );
+  // The full real renderer runs at the frontend on a miss. No prior
+  // authorization survives a failed, denied, cross-country or replayed receipt.
+  let presentationCalls = 0;
+  let presentationMode = "live";
+  let lastReceipt;
+  const scoped = new Request("https://www.covereads.com/", {
+    headers: {
+      "x-cove-client-country": "US",
+      "cf-connecting-ip": "192.0.2.28",
+      "accept-language": "en-US,en;q=0.9",
+    },
+  });
+  const edgeEnv = {
+    COVE_EDGE_FIRST_PAINT: "1",
+    COVE_OWNER_FIRST_PAINT_RPC: "1",
+    COVE_OWNER_FIRST_PAINT_TRANSPORT: "fetch",
+    COVE_NATIVE_THIN_FIRST_PAINT: "1",
+    COVE_STOREFRONT_READ_LIMITER: { limit: async () => ({ success: true }) },
+    COVE_FIRST_PAINT_OWNER: {
+      async fetch(req) {
+        presentationCalls++;
+        assert.equal(req.url, "https://owner.internal/first-paint/presentation");
+        const raw = await req.json();
+        if (presentationMode === "denied") return new Response(null, { status: 403 });
+        if (presentationMode === "replay")
+          return Response.json(lastReceipt, { headers: { "cache-control": "no-store" } });
+        const result = await p.ownerFirstPaintPresentation(env, raw, performance.now());
+        lastReceipt = await result.response.clone().json();
+        return result.response;
+      },
+    },
+  };
+  const edgeFirst = await p.maybeEdgeFirstPaint(scoped, edgeEnv);
+  assert.equal(edgeFirst.status, 200);
+  assert.match(edgeFirst.headers.get("server-timing"), /cove_edge_presentation_miss/);
+  const edgeHtml = await edgeFirst.text();
+  const originalHtml = await (
+    await p.ownerFirstPaintHtml(await p.readOwnerFirstPaint(env, input, false), performance.now())
+  ).text();
+  assert.equal(
+    edgeHtml,
+    originalHtml,
+    "Full storefront bytes and controls match the live renderer",
+  );
+  const edgeSecond = await p.maybeEdgeFirstPaint(scoped, edgeEnv);
+  assert.equal(edgeSecond.status, 200);
+  assert.match(edgeSecond.headers.get("server-timing"), /cove_edge_presentation_hit/);
+  assert.equal(await edgeSecond.text(), edgeHtml);
+  assert.equal(lastReceipt.body, null);
+  assert.equal(presentationCalls, 2, "Each hit obtains fresh authority; no cached allow");
+  const current = await call();
+  const revoked = current.catalog.results[0];
+  await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
+    .bind(revoked.editionId)
+    .run();
+  const afterWithdrawal = await p.maybeEdgeFirstPaint(scoped, edgeEnv);
+  assert.equal(afterWithdrawal.status, 200);
+  assert.match(afterWithdrawal.headers.get("server-timing"), /cove_edge_presentation_miss/);
+  assert.ok(!(await afterWithdrawal.text()).includes('data-product="' + revoked.productId + '"'));
+
+  presentationMode = "replay";
+  assert.equal((await p.maybeEdgeFirstPaint(scoped, edgeEnv)).status, 503);
+  presentationMode = "denied";
+  assert.equal((await p.maybeEdgeFirstPaint(scoped, edgeEnv)).status, 503);
+  assert.equal(presentationCalls, 5);
+  presentationMode = "live";
+  allow = false;
+  assert.equal((await p.maybeEdgeFirstPaint(scoped, edgeEnv)).status, 503);
+  allow = true;
+  assert.equal(
+    await p.maybeEdgeFirstPaint(
+      new Request(scoped, {
+        headers: { ...Object.fromEntries(scoped.headers), cookie: "fore-auth=fixture" },
+      }),
+      edgeEnv,
+    ),
+    null,
+  );
+  assert.equal(presentationCalls, 6);
+  const different = new Request(scoped, {
+    headers: { ...Object.fromEntries(scoped.headers), "accept-language": "en-US" },
+  });
+  assert.match(
+    (await p.maybeEdgeFirstPaint(different, edgeEnv)).headers.get("server-timing"),
+    /cove_edge_presentation_miss/,
   );
   let ownerCalls = 0;
   const clientEnv = {

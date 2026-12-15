@@ -164,17 +164,63 @@ function filterCurrentRecoveryRows(
   }
   return allowed.filter((row, i) => allowed.findIndex((x) => x.productId === row.productId) === i);
 }
-/** Execute the exact existing metadata page and its rights predicate in one
- * read-only primary batch. The second statement derives the same first 24
- * IDs from the same page plan, not a stale cache or a caller-supplied list.
- * This helper is only reached from the authenticated durable homepage route.
+type HomepageRevision = { epoch: string; revision: number };
+type HomepageMetadata = { source_external_id: string };
+export type HomepageMetadataCache<T extends HomepageMetadata> = Map<
+  string,
+  {
+    scope: string;
+    revision: HomepageRevision;
+    rows: T[];
+  }
+>;
+const homepageRevisionSql = "SELECT epoch,revision FROM cove_query_revision WHERE singleton=1";
+function checkedHomepageRevision(raw: unknown): HomepageRevision | null {
+  const row = raw as HomepageRevision;
+  return row &&
+    /^[a-f0-9]{32}$/.test(row.epoch) &&
+    Number.isSafeInteger(row.revision) &&
+    row.revision >= 0
+    ? row
+    : null;
+}
+function homepageIds(rows: HomepageMetadata[]) {
+  return [
+    ...new Set(
+      rows
+        .slice(0, 24)
+        .map((row) => "prd_gutenberg_" + row.source_external_id)
+        .filter((id) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id)),
+    ),
+  ];
+}
+type HomepageBatchReceipt<T> = { results: T[]; meta?: { rows_written?: number } };
+function homepageReceipt(raw: unknown, length: number) {
+  const rows = raw as HomepageBatchReceipt<unknown>[];
+  if (
+    !Array.isArray(rows) ||
+    rows.length !== length ||
+    rows.some((row) => !row || !Array.isArray(row.results) || (row.meta?.rows_written ?? 0) !== 0)
+  )
+    throw Error("recovery_homepage_batch_invalid");
+  return rows;
+}
+
+/** Cache only exact nonauthorizing metadata, never rights or availability.
+ * On a hit one primary batch reads the current source revision and computes
+ * current rights for the previously selected IDs. No positive receipt is
+ * retained. An unchanged source revision proves page ordering and metadata
+ * are unchanged; all rights, time windows and durable vetoes are re-read.
+ * The primary revision triggers cover every relation in the fixed page plan.
+ * On a generation change, execute the original exact page/rights batch.
  */
-export async function recoveryHomepageBatch<T extends { source_external_id: string }>(
+export async function recoveryHomepageBatch<T extends HomepageMetadata>(
   db: CatalogDB,
   sql: AuthoritySql,
   territory: string,
   pageSql: string,
   pageArgs: unknown[],
+  cache?: HomepageMetadataCache<T>,
 ) {
   if (
     !["US", "AU"].includes(territory) ||
@@ -187,36 +233,82 @@ export async function recoveryHomepageBatch<T extends { source_external_id: stri
   const page = db.prepare(pageSql).bind(...pageArgs);
   if (marketIsWithdrawn(sql, territory))
     return { metadata: await page.all<T>(), allowed: [] as RecoveryRow[] };
+  const scope = JSON.stringify([pageSql, pageArgs]);
+  const cached = cache?.get(territory);
+  if (cached && cached.scope === scope) {
+    const clock = baselineClock(sql);
+    const at = new Date().toISOString();
+    const ids = homepageIds(cached.rows);
+    // Revision and rights are evaluated in the same primary transaction.
+    // A changed revision suppresses the speculative rights query itself.
+    const authority = db
+      .prepare(
+        recoveryFreeSql.replace("__IDS__", ids.length ? ids.map(() => "?").join(",") : "NULL") +
+          " AND EXISTS(SELECT 1 FROM cove_query_revision WHERE singleton=1 AND epoch=? AND revision=?)",
+      )
+      .bind(
+        ...ids,
+        territory,
+        at,
+        at,
+        at,
+        at,
+        at,
+        at,
+        at,
+        at,
+        cached.revision.epoch,
+        cached.revision.revision,
+      );
+    const rows = homepageReceipt(
+      await db.batch([db.prepare(homepageRevisionSql).bind(), authority]),
+      2,
+    );
+    const revision =
+      rows[0].results.length === 1 ? checkedHomepageRevision(rows[0].results[0]) : null;
+    if (
+      revision?.epoch === cached.revision.epoch &&
+      revision.revision === cached.revision.revision
+    ) {
+      const allowed = rows[1].results as RecoveryDbRow[];
+      if (allowed.some((row) => !ids.includes(row.productId)))
+        throw Error("recovery_homepage_batch_scope_mismatch");
+      return {
+        metadata: { results: cached.rows },
+        allowed: filterCurrentRecoveryRows(sql, territory, clock, allowed),
+      };
+    }
+    // Never return stale metadata or authority. Retire only the entry this
+    // invocation inspected; an interleaved request may already replace it.
+    if (cache?.get(territory) === cached) cache.delete(territory);
+  }
   const clock = baselineClock(sql);
   const at = new Date().toISOString();
   const candidateSql = "SELECT 'prd_gutenberg_'||source_external_id FROM (" + pageSql + ")";
   const authority = db
     .prepare(recoveryFreeSql.replace("__IDS__", candidateSql))
     .bind(...pageArgs.slice(0, -2), 24, 0, territory, at, at, at, at, at, at, at, at);
-  const results = (await db.batch([page, authority])) as [
-    { results: T[]; meta?: { rows_written?: number } },
-    { results: RecoveryDbRow[]; meta?: { rows_written?: number } },
-  ];
-  if (
-    results.length !== 2 ||
-    !Array.isArray(results[0].results) ||
-    results[0].results.length > 25 ||
-    !Array.isArray(results[1].results) ||
-    results.some((receipt) => (receipt.meta?.rows_written ?? 0) !== 0)
-  )
-    throw Error("recovery_homepage_batch_invalid");
-  const ids = new Set(
-    results[0].results
-      .slice(0, 24)
-      .map((row) => "prd_gutenberg_" + row.source_external_id)
-      .filter((id) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id)),
+  const results = homepageReceipt(
+    await db.batch(
+      cache ? [page, authority, db.prepare(homepageRevisionSql).bind()] : [page, authority],
+    ),
+    cache ? 3 : 2,
   );
-  if (results[1].results.some((row) => !ids.has(row.productId)))
+  const metadata = results[0] as HomepageBatchReceipt<T>;
+  const rights = results[1].results as RecoveryDbRow[];
+  if (metadata.results.length > 25) throw Error("recovery_homepage_batch_invalid");
+  const ids = homepageIds(metadata.results);
+  if (rights.some((row) => !ids.includes(row.productId)))
     throw Error("recovery_homepage_batch_scope_mismatch");
-  return {
-    metadata: results[0],
-    allowed: filterCurrentRecoveryRows(sql, territory, clock, results[1].results),
-  };
+  const revision =
+    results[2]?.results.length === 1 ? checkedHomepageRevision(results[2].results[0]) : null;
+  if (
+    cache &&
+    revision &&
+    new TextEncoder().encode(JSON.stringify(metadata.results)).length <= 131072
+  )
+    cache.set(territory, { scope, revision, rows: metadata.results });
+  return { metadata, allowed: filterCurrentRecoveryRows(sql, territory, clock, rights) };
 }
 
 export function recoveryOwnerHomepage(env: RecoveryEnv, territory: string) {

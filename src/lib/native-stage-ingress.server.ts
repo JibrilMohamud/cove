@@ -4,12 +4,14 @@ import {
   rejectUnauthenticatedStagingRequest,
   stageNoStore,
 } from "./cloudflare-ssr-stage-gate.server";
+import { maybeEdgeFirstPaint } from "./edge-first-paint";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { applySecurityHeaders } from "./security-headers";
 import type { OwnerFirstPaintClientEnv } from "./owner-first-paint-client";
 
 type StageEnv = OwnerFirstPaintClientEnv & {
   COVE_SSR_STAGING?: string;
+  COVE_EDGE_FIRST_PAINT?: string;
   COVE_SSR_STAGING_GATE_KEY?: string;
   COVE_NATIVE_THIN_FIRST_PAINT?: string;
   COVE_CANONICAL_READONLY_RPC?: string;
@@ -94,7 +96,8 @@ export async function nativeStageIngress(
   const headers = new Headers(safe.headers);
   headers.delete("authorization");
   const anonymous = new Request(safe, { headers });
-  const response = await maybeNativeThinFirstPaint(anonymous, env);
+  const edge = await maybeEdgeFirstPaint(new Request("https://www.covereads.com/", anonymous), env);
+  const response = edge || (await maybeNativeThinFirstPaint(anonymous, env));
   if (!response) return fallback();
   const secured = seal(response);
   const resultHeaders = new Headers(secured.headers);
