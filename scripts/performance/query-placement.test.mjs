@@ -29,21 +29,29 @@ function request(path, colo, country = "US") {
 }
 
 function accepted(colo, hash = digest) {
-  const arm = { digest: hash, ms: 5, db: 2, placement: null };
+  const arm = {
+    digest: hash,
+    primary: false,
+    sql: 1,
+    region: "WNAM",
+    ms: 5,
+    db: 2,
+    placement: null,
+  };
   return item({
-    schema: "cove.query-placement.v3",
+    schema: "cove.query-placement.v4",
     colo,
     country: "US",
     revision,
     receipt: receipt(),
-    rows: Array.from({ length: 12 }, () => ({ edge: arm, smart: arm })),
+    rows: Array.from({ length: 12 }, () => ({ edge: arm, smart: arm, regional: arm })),
   });
 }
 
 function rejected(colo, expected, rate = false) {
   return item(
     {
-      schema: rate ? "cove.query-placement-rate-limited.v3" : "cove.query-placement-rejected.v3",
+      schema: rate ? "cove.query-placement-rate-limited.v4" : "cove.query-placement-rejected.v4",
       colo,
       country: "US",
       expected,
@@ -89,13 +97,13 @@ function fakeClock() {
   };
 }
 
-test("one real regional ingress executes all twelve pairs and charges triple quota", async () => {
+test("one real regional ingress executes all twelve balanced triples within quota", async () => {
   const calls = [];
   const quotas = [];
   const service = (mode) => ({
     fetch: async () => {
       calls.push(mode);
-      return Response.json({ digest, db: 1 });
+      return Response.json({ digest, db: 1, primary: false, sql: 0.1, region: "WNAM" });
     },
   });
   const env = {
@@ -103,6 +111,7 @@ test("one real regional ingress executes all twelve pairs and charges triple quo
     EXPIRES: String(Date.now() + 60000),
     edge: service("edge"),
     smart: service("smart"),
+    regional: service("regional"),
     LIMITER: {
       limit: async (options) => {
         quotas.push(options);
@@ -116,18 +125,16 @@ test("one real regional ingress executes all twelve pairs and charges triple quo
   assert.ok(Buffer.byteLength(raw) < 10000, "Provider HTTP body ceiling");
   const b = JSON.parse(raw);
   assert.equal(classify(item(b), revision, "ORD").rows.length, 12);
-  assert.equal(calls.length, 24);
-  assert.deepEqual(calls.slice(0, 8), [
-    "edge",
-    "smart",
-    "smart",
-    "edge",
-    "edge",
-    "smart",
-    "smart",
-    "edge",
-  ]);
-  assert.deepEqual(quotas, [{ key: "campaign", delta: 3 }]);
+  assert.equal(calls.length, 36);
+  for (let index = 0; index < 3; index++) {
+    const column = calls.filter((_, i) => i % 3 === index);
+    for (const mode of ["edge", "smart", "regional"])
+      assert.equal(column.filter((x) => x === mode).length, 4);
+  }
+  const broken = structuredClone(b);
+  broken.rows[0].regional.digest = "0".repeat(64);
+  assert.throws(() => classify(item(broken), revision, "ORD"));
+  assert.deepEqual(quotas, [{ key: "campaign", delta: 5 }]);
   const wrong = await worker.fetch(request("/compare/ORD", "CMH"), env);
   assert.equal(wrong.status, 409);
   assert.equal(classify(item(await wrong.json(), 409), revision, "ORD").kind, "route-rejected");
@@ -137,14 +144,14 @@ test("one real regional ingress executes all twelve pairs and charges triple quo
   });
   assert.equal(limited.status, 429);
   assert.equal(classify(item(await limited.json(), 429), revision, "ORD").kind, "rate-rejected");
-  assert.equal(calls.length, 24);
+  assert.equal(calls.length, 36);
   assert.equal((await worker.fetch(request("/compare/ORD", "ORD", "CA"), env)).status, 404);
   assert.equal(
     (await worker.fetch(request("/compare/ORD", "ORD"), { ...env, EXPIRES: "0" })).status,
     410,
   );
   assert.equal((await worker.fetch(request("/compare/ORD?sql=x", "ORD"), env)).status, 404);
-  assert.equal(calls.length, 24);
+  assert.equal(calls.length, 36);
 });
 
 test("replay the real failure shape: valid ORD after an offline probe is retained", async () => {

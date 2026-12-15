@@ -26,7 +26,7 @@ assert.match(publicCache, /path === "\/api\/fore\/taxonomy" && data.countsPendin
 assert.match(storefront, /countsPending\?: boolean/);
 assert.match(
   storefront,
-  /refetchInterval: \(query\) => \(query.state.data\?\.countsPending \? 5_000 : false\)/,
+  /refetchInterval: \(query\) =>\s*query\.state\.data\?\.countsPending && !query\.state\.error\s*\? Math\.min\(60000, 5000 \* 2 \*\* Math\.min\(4, query\.state\.dataUpdateCount - 1\)\)\s*: false/,
 );
 assert.match(storefront, /if \(!countsPending && node.count <= 0\) return null/);
 assert.match(storefront, /countsPending \|\| child.count > 0/);

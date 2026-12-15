@@ -1,4 +1,4 @@
-// Temporary diagnostic endpoint. Route discovery never calls either private
+// Temporary diagnostic endpoint. Route discovery never calls any private
 // service. Timed requests can use only an exact, admitted ingress.
 const colos = ["ORD", "IAD", "DFW", "LAX"];
 const reply = (body, status = 200) =>
@@ -28,7 +28,7 @@ export default {
       if (!(await env.LIMITER.limit({ key: "route" })).success)
         return reply({ error: "rate-limit" }, 429);
       return reply({
-        schema: "cove.query-placement-route.v3",
+        schema: "cove.query-placement-route.v4",
         colo,
         country,
         revision: env.REVISION,
@@ -38,7 +38,7 @@ export default {
     if (!colos.includes(colo) || (expected !== "ANY" && colo !== expected))
       return reply(
         {
-          schema: "cove.query-placement-rejected.v3",
+          schema: "cove.query-placement-rejected.v4",
           colo,
           country,
           expected,
@@ -47,13 +47,11 @@ export default {
         },
         409,
       );
-    // Each request runs three original four-pair blocks. Charge three
-    // quota units before issuing any catalog work; the 24-unit/minute
-    // binding therefore retains its existing workload allowance.
-    if (!(await env.LIMITER.limit({ key: "campaign", delta: 3 })).success)
+    // Charge five units for 36 calls, preserving the eight-call unit ceiling.
+    if (!(await env.LIMITER.limit({ key: "campaign", delta: 5 })).success)
       return reply(
         {
-          schema: "cove.query-placement-rate-limited.v3",
+          schema: "cove.query-placement-rate-limited.v4",
           colo,
           country,
           expected,
@@ -65,7 +63,9 @@ export default {
     const rows = [];
     for (let i = 0; i < 12; i++) {
       const pair = {};
-      for (const mode of i % 2 ? ["smart", "edge"] : ["edge", "smart"]) {
+      const modes = ["edge", "smart", "regional"];
+      const order = [...modes.slice(i % 3), ...modes.slice(0, i % 3)];
+      for (const mode of i % 2 ? order.reverse() : order) {
         const started = performance.now();
         const response = await env[mode].fetch("https://catalog.internal/measure");
         if (!response.ok) throw Error("placement arm failed");
@@ -76,11 +76,12 @@ export default {
           placement: response.headers.get("cf-placement"),
         };
       }
-      if (pair.edge.digest !== pair.smart.digest) throw Error("catalog divergence");
+      if (pair.edge.digest !== pair.smart.digest || pair.edge.digest !== pair.regional.digest)
+        throw Error("catalog divergence");
       rows.push(pair);
     }
     return reply({
-      schema: "cove.query-placement.v3",
+      schema: "cove.query-placement.v4",
       colo,
       country,
       revision: env.REVISION,
