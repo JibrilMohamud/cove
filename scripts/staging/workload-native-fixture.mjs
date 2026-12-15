@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier -- Closed synthetic fixture, no customer data. */
 export const DOCUMENTS=82247;
+export const SEED_BATCH=500;
 export const DIMENSIONS=`
 INSERT INTO publishers VALUES('press','Synthetic Press');
 INSERT INTO contributors VALUES('author','Synthetic Author');
@@ -37,5 +38,16 @@ export function seedBatch(lo,hi){
     cte+"INSERT INTO edition_taxonomy_nodes SELECT "+ed+",'node' FROM n",
     cte+"INSERT INTO series_memberships SELECT 'series',"+ed+" FROM n WHERE i%10=0",
     cte+"INSERT INTO catalog_search_documents SELECT "+prd+",CAST(i AS TEXT),'Synthetic '||i,'','Synthetic Author','Synthetic Series','Synthetic Press','','Fiction','fixture','Synthetic description','available',0,'USD',0,0,0,'2026-01-01','2026-01-01',NULL,NULL,1,2,3,4,5,6 FROM n",
-  ].join(";")+";";
+  ].map((statement,index)=>statement+(index===6?"":" WHERE 1")+" ON CONFLICT("+[
+    "id","id","edition_id,contributor_id,role","edition_id,category_id","edition_id,language_code,kind",
+    "edition_id,taxonomy_node_id","series_id,edition_id","product_id",
+  ][index]+") DO NOTHING").join(";")+";";
+}
+
+/** Check every seeded relation and FTS, not only the document count. */
+export async function verifySeed(one){
+  for(const table of ["products","editions","edition_contributors","edition_categories","edition_languages","edition_taxonomy_nodes","catalog_search_documents","catalog_search_fts","series_memberships"]){
+    const expected=table==="series_memberships"?Math.floor(DOCUMENTS/10):DOCUMENTS;
+    if((await one("SELECT COUNT(*) n FROM "+table)).n!==expected)throw Error("qa_seed_count_"+table);
+  }
 }

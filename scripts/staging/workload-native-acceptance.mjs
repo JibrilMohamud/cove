@@ -4,8 +4,9 @@ import {randomBytes} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {mkdirSync,readFileSync,writeFileSync,existsSync,rmSync} from "node:fs";
 import {build} from "esbuild";
+import {createQaApi} from "./workload-native-api.mjs";
 import {MAILBOX_PROTOCOL,CRON,REBUILD_BATCH,MAILBOX_SCHEMA,COMMAND_INSERT,COMMAND_READ,decodeCommandReceipt} from "./workload-native-mailbox.mjs";
-import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,seedBatch} from "./workload-native-fixture.mjs";
+import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,SEED_BATCH,seedBatch,verifySeed} from "./workload-native-fixture.mjs";
 const account="f51e8ccbc394e2d6016ff8c2c303d54b";
 const env=process.env,run=env.GITHUB_RUN_ID,attempt=env.GITHUB_RUN_ATTEMPT;
 assert.equal(env.GITHUB_REPOSITORY,"JibrilMohamud/cove");
@@ -31,31 +32,33 @@ const persist=()=>writeFileSync(statePath,JSON.stringify(state,null,2),{mode:0o6
 const apiBase="https://api.cloudflare.com/client/v4/accounts/"+account;
 const safeName=role=>{assert.ok(["source","catalog","reader"].includes(role));return name+"-"+role;};
 const pathOf=role=>{const id=state.databases[role];assert.match(id||"",/^[a-f0-9-]{36}$/);return "/d1/database/"+id;};
-async function api(method,path,token,body,absent=false){
-  const r=await fetch(apiBase+path,{method,headers:{authorization:"Bearer "+token,...(body?{"content-type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:"error",signal:AbortSignal.timeout(60000)});
-  if(absent&&r.status===404)return null;
-  if(!r.ok)throw Error("qa_api_"+method+"_"+r.status);
-  const j=await r.json();if(j.success!==true)throw Error("qa_api_rejected");return j.result;
-}
-async function sql(role,sql,params=[]){
-  const rows=await api("POST",pathOf(role)+"/query",d1Token,{sql,params});
+let apiDeadline=Date.now()+63*60000;
+const controlApi=createQaApi({base:apiBase,onThrottle:event=>{
+  const info=report.apiThrottle??={count:0,recent:[]};
+  info.count++;info.recent.push(event);if(info.recent.length>20)info.recent.shift();
+  console.warn("Protected QA API throttle",JSON.stringify(event));save();
+}});
+const api=(method,path,token,body,absent=false,options={})=>controlApi(method,path,token,body,absent,{...options,deadline:Math.min(apiDeadline,options.deadline??Infinity)});
+async function sql(role,sql,params=[],options={}){
+  const rows=await api("POST",pathOf(role)+"/query",d1Token,{sql,params},false,{operation:role+"_query",...options});
   assert.ok(Array.isArray(rows)&&rows.length&&rows.every(x=>x.success===true),"QA D1 statement failed");return rows[0].results;
 }
-const one=async(role,query)=>(await sql(role,query))[0];
+const one=async(role,query)=>(await sql(role,query,[],{replaySafe:true,operation:role+"_read"}))[0];
 const catalog=n=>readFileSync("infra/catalog-query/"+n,"utf8");
 const reader=n=>readFileSync("infra/reader-state/"+n,"utf8");
 async function cleanup(){
+  apiDeadline=Date.now()+5*60000;
   const failures=[];
   // Only exact names created in this run and verified QA IDs are removable.
   if(state.worker){
     try{
       const settings=await api("GET","/workers/scripts/"+name+"/settings",workerToken,undefined,true);
       if(settings){
-        await api("POST","/workers/scripts/"+name+"/subdomain",workerToken,{enabled:false,previews_enabled:false});
-        await api("PUT","/workers/scripts/"+name+"/schedules",workerToken,[]);
+        await api("POST","/workers/scripts/"+name+"/subdomain",workerToken,{enabled:false,previews_enabled:false},false,{replaySafe:true,operation:"cleanup_disable"});
+        await api("PUT","/workers/scripts/"+name+"/schedules",workerToken,[],false,{replaySafe:true,operation:"cleanup_schedules"});
         const schedules=await api("GET","/workers/scripts/"+name+"/schedules",workerToken);
         assert.deepEqual(schedules.schedules,[]);
-        await api("DELETE","/workers/scripts/"+name,workerToken,undefined,true);
+        await api("DELETE","/workers/scripts/"+name,workerToken,undefined,true,{replaySafe:true,operation:"cleanup_worker_delete"});
       }
       assert.equal(await api("GET","/workers/scripts/"+name+"/settings",workerToken,undefined,true),null);
       state.worker=false;persist();
@@ -64,7 +67,7 @@ async function cleanup(){
   if(!state.worker)for(const role of Object.keys(state.databases)){
     try{
       const path=pathOf(role),d=await api("GET",path,d1Token,undefined,true);
-      if(d){assert.equal(d.name,safeName(role));assert.equal(d.uuid,state.databases[role]);await api("DELETE",path,d1Token);}
+      if(d){assert.equal(d.name,safeName(role));assert.equal(d.uuid,state.databases[role]);await api("DELETE",path,d1Token,undefined,true,{replaySafe:true,operation:"cleanup_database_delete"});}
       assert.equal(await api("GET",path,d1Token,undefined,true),null);
       delete state.databases[role];persist();
     }catch{failures.push(role);}
@@ -92,6 +95,7 @@ if(process.argv.includes("--cleanup")){
     }
     await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",outfile:dir+"/worker.mjs"});
     const runKey=randomBytes(32).toString("hex"),expires=Date.now()+62*60000;
+    apiDeadline=Math.min(apiDeadline,expires-120000);
     await sql("source",MAILBOX_SCHEMA);
     const config={name,account_id:account,main:"worker.mjs",compatibility_date:"2026-11-15",workers_dev:false,preview_urls:false,routes:[],observability:{enabled:false},vars:{QA_ONLY:"1",EXPIRES:String(expires),QA_RUN_KEY:runKey},d1_databases:Object.entries(state.databases).map(([role,database_id])=>({binding:role.toUpperCase(),database_id,database_name:safeName(role)}))};
     writeFileSync(dir+"/wrangler.jsonc",JSON.stringify(config),{mode:0o600});
@@ -121,10 +125,10 @@ if(process.argv.includes("--cleanup")){
       const command=path.slice(1),id=++seq;
       assert.ok(["ready","tick","rebuild","activity"].includes(command));
       const until=Math.min(expires-120000,Date.now()+(command==="ready"?18*60000:4*60000));
-      await sql("source",COMMAND_INSERT,[id,runKey,command]);
+      await sql("source",COMMAND_INSERT+" ON CONFLICT(id) DO NOTHING",[id,runKey,command],{replaySafe:true,deadline:until,operation:"mailbox_insert_"+command});
       let last="pending";
       while(Date.now()<until){
-        const rows=await sql("source",COMMAND_READ,[id,runKey]);
+        const rows=await sql("source",COMMAND_READ,[id,runKey],{replaySafe:true,deadline:until,operation:"mailbox_poll_"+command});
         assert.equal(rows.length,1,"native mailbox command missing");
         const row=rows[0];last=row.state;
         const result=decodeCommandReceipt(row,id,command);
@@ -138,8 +142,17 @@ if(process.argv.includes("--cleanup")){
     console.log("Private scheduled native bindings verified; seeding full-size synthetic catalog");
     for(const role of ["source","catalog"]){
       await sql(role,catalog("0001_candidate.sql"));await sql(role,DIMENSIONS);
-      for(let lo=1;lo<=DOCUMENTS;lo+=2000)await sql(role,seedBatch(lo,Math.min(lo+1999,DOCUMENTS)));
-      assert.equal((await one(role,"SELECT COUNT(*) n FROM catalog_search_documents")).n,DOCUMENTS);
+      for(let lo=1;lo<=DOCUMENTS;lo+=SEED_BATCH){
+        const hi=Math.min(lo+SEED_BATCH-1,DOCUMENTS);
+        await sql(role,seedBatch(lo,hi),[],{replaySafe:true,operation:"seed_"+role+"_"+lo+"_"+hi});
+        // Spread D1 CPU/memory use across time windows.
+        await new Promise(r=>setTimeout(r,750));
+        if(hi===DOCUMENTS||hi%10000===0){
+          report.checks.seedProgress={role,through:hi,total:DOCUMENTS};save();
+          console.log("Synthetic seed checkpoint",JSON.stringify(report.checks.seedProgress));
+        }
+      }
+      await verifySeed(query=>one(role,query));
     }
     await sql("source","ALTER TABLE asset_versions ADD COLUMN asset_id TEXT");
     await sql("source",ACTIVITY_SOURCE_SCHEMA);
