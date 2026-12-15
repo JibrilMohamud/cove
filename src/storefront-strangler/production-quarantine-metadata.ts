@@ -480,8 +480,57 @@ type ShadowCatalogEnv = RecoveryEnv & {
   CATALOG_SHADOW_PROBE_TOKEN?: string;
 };
 type ShadowRevisionDb = {
-  withSession(mode: "first-primary"): CatalogDB;
+  withSession(mode: "first-primary" | "first-unconstrained"): CatalogDB;
 };
+
+// Session consistency is monotonic, not a transaction snapshot. The detached
+// revision is checked before and after the multi-statement projection, then
+// compared with a freshly read canonical primary revision.
+function catalogProjectionReadDb(session: CatalogDB, stats: { reads: number; replicaReads: number }) {
+  type Statement = ReturnType<CatalogDB["prepare"]>;
+  const wrap = (statement: Statement): Statement => {
+    const all = async <T>() => {
+      const result = (await statement.all<T>()) as {
+        success?: boolean;
+        results: T[];
+        meta?: { served_by_primary?: boolean; changes?: number; rows_written?: number };
+      };
+      if (
+        result.success !== true ||
+        !Array.isArray(result.results) ||
+        typeof result.meta?.served_by_primary !== "boolean" ||
+        (result.meta.changes ?? 0) !== 0 ||
+        (result.meta.rows_written ?? 0) !== 0
+      )
+        throw Error("catalog_projection_receipt_invalid");
+      stats.reads++;
+      if (!result.meta.served_by_primary) stats.replicaReads++;
+      return result;
+    };
+    return {
+      bind: (...args) => wrap(statement.bind(...args)),
+      all,
+      first: async <T>() => (await all<T>()).results[0] ?? null,
+      run: async () => {
+        throw Error("catalog_projection_write_denied");
+      },
+    };
+  };
+  const db: CatalogDB = {
+    prepare: (sql) => {
+      if (
+        !/^(SELECT|WITH)\s/i.test(sql) ||
+        /;|--|\/\*/.test(sql)
+      )
+        throw Error("catalog_projection_statement_denied");
+      return wrap(session.prepare(sql));
+    },
+    batch: async () => {
+      throw Error("catalog_projection_batch_denied");
+    },
+  };
+  return db;
+}
 type ShadowPageReceipt = {
   generation: string;
   sourceEpoch: string;
@@ -675,7 +724,12 @@ export async function quarantineCatalogPresentationResponse(
     !preview
   ) {
     try {
-      const db = (env.CATALOG_QUERY_DB as unknown as ShadowRevisionDb).withSession("first-primary");
+      const started = performance.now();
+      const stats = { reads: 0, replicaReads: 0 };
+      const db = catalogProjectionReadDb(
+        (env.CATALOG_QUERY_DB as unknown as ShadowRevisionDb).withSession("first-unconstrained"),
+        stats,
+      );
       const receipt = await db
         .prepare(
           "SELECT source_epoch,source_revision,s.* FROM cove_query_build CROSS JOIN cove_query_summary s WHERE singleton=1 AND state='verified' AND verified_at>0",
@@ -684,16 +738,47 @@ export async function quarantineCatalogPresentationResponse(
       if (
         receipt &&
         /^[a-f0-9]{32}$/.test(receipt.source_epoch) &&
-        Number.isSafeInteger(receipt.source_revision)
+        Number.isSafeInteger(receipt.source_revision) &&
+        receipt.source_revision >= 0
       ) {
         const response = await quarantineCatalogResponse(request, db, preview, true, receipt);
-        const live = await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
-          .withSession("first-primary")
-          .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")
-          .first<{ epoch: string; revision: number }>();
-        if (live?.epoch === receipt.source_epoch && live.revision === receipt.source_revision) {
-          console.info(JSON.stringify({ event: "recovery_catalog_query_hit" }));
-          return response;
+        const end = await db
+          .prepare(
+            "SELECT source_epoch,source_revision FROM cove_query_build WHERE singleton=1 AND state='verified' AND verified_at>0",
+          )
+          .first<{ source_epoch: string; source_revision: number }>();
+        // A refresh observed during page/facet reads invalidates the entire
+        // projection. A matching bookmark alone is not a freshness proof.
+        if (
+          end?.source_epoch === receipt.source_epoch &&
+          end.source_revision === receipt.source_revision
+        ) {
+          const live = (await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
+            .withSession("first-primary")
+            .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")
+            .all<{ epoch: string; revision: number }>()) as {
+            success?: boolean;
+            results: { epoch: string; revision: number }[];
+            meta?: { served_by_primary?: boolean; changes?: number; rows_written?: number };
+          };
+          if (
+            live.success === true &&
+            live.meta?.served_by_primary === true &&
+            (live.meta.changes ?? 0) === 0 &&
+            (live.meta.rows_written ?? 0) === 0 &&
+            live.results?.length === 1 &&
+            live.results[0].epoch === receipt.source_epoch &&
+            live.results[0].revision === receipt.source_revision
+          ) {
+            console.info(
+              JSON.stringify({
+                event: "recovery_catalog_query_hit",
+                ...stats,
+                clockMs: performance.now() - started,
+              }),
+            );
+            return response;
+          }
         }
       }
     } catch {

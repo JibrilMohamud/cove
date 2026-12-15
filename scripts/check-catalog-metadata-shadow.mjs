@@ -531,6 +531,45 @@ test("revision-pinned presentation is independent of cron age but not a cleared 
   const pinned = await readRevisionShadowPopular(f.db, "US", 1, 24, clock);
   assert.equal(pinned.generation, active.generation);
   assert.equal(pinned.sourceRevision, active.revision);
+  const token = "a".repeat(64);
+  let sessions = 0;
+  let writeReceipt = false;
+  const env = {
+    CATALOG_SHADOW_PROBE_TOKEN: token,
+    PUBLIC_SOURCE_DB: {
+      withSession(mode) {
+        assert.equal(mode, "first-unconstrained");
+        sessions++;
+        return {
+          prepare(sql) {
+            return {
+              bind(...args) {
+                return {
+                  async all() {
+                    return {
+                      success: true,
+                      results: f.target.prepare(sql).all(...args),
+                      meta: { served_by_primary: false, changes: 0, rows_written: writeReceipt ? 1 : 0 },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    },
+  };
+  const request = () =>
+    new Request("https://catalog-shadow.internal/popular-revision?market=US&limit=24", {
+      headers: { authorization: "Bearer " + token },
+    });
+  const response = await syncWorker.fetch(request(), env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).sourceRevision, active.revision);
+  assert.equal(sessions, 1);
+  writeReceipt = true;
+  assert.equal((await syncWorker.fetch(request(), env)).status, 503);
   f.target.exec("UPDATE cove_catalog_shadow_control SET checked_at=0");
   await assert.rejects(readRevisionShadowPopular(f.db, "US", 1, 24, clock), /catalog_shadow_stale/);
 });

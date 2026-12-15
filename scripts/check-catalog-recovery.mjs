@@ -302,20 +302,42 @@ console.log(
     .run(epoch);
   let canonicalReads = 0;
   let duplicateCountQueries = 0;
+  let drift = false;
+  let invalidReceipt = false;
+  let invalidPrimary = false;
+  let targetSessions = 0;
   function session(store) {
     return {
       withSession(mode) {
-        assert.equal(mode, "first-primary");
+        assert.equal(mode, store === primary ? "first-primary" : "first-unconstrained");
+        if (store === independent) targetSessions++;
         return {
           prepare(sql) {
             if (store === primary && !sql.includes("cove_query_revision")) canonicalReads++;
             if (sql.startsWith("SELECT COUNT(*) AS total")) duplicateCountQueries++;
             const stmt = store.prepare(sql);
+            const all = (...args) => {
+              const results = stmt.all(...args);
+              if (store === independent && drift && sql.startsWith("SELECT COALESCE(p.public_id,p.id)")) {
+                independent.exec("UPDATE cove_query_build SET source_revision=source_revision+1");
+                drift = false;
+              }
+              return {
+                success: true,
+                results,
+                meta: {
+                  served_by_primary: store === primary && !invalidPrimary,
+                  rows_written: store === independent && invalidReceipt ? 1 : 0,
+                  changes: 0,
+                },
+              };
+            };
             return {
               first: () => stmt.get(),
+              all: () => all(),
               bind: (...args) => ({
                 first: () => stmt.get(...args),
-                all: () => ({ results: stmt.all(...args) }),
+                all: () => all(...args),
               }),
             };
           },
@@ -377,6 +399,21 @@ console.log(
   assert.equal((await browse("deferCount=1&limit=1")).facets, undefined);
   assert.equal(duplicateCountQueries, 0);
   assert.equal(canonicalReads, 0);
+  assert.ok(targetSessions > 0);
+  drift = true;
+  assert.deepEqual((await browse("sort=popular&limit=1")).results, baseline.results);
+  assert.ok(canonicalReads > 0, "mid-projection revision drift must fall back");
+  independent.exec("UPDATE cove_query_build SET source_revision=0");
+  let before = canonicalReads;
+  invalidReceipt = true;
+  await browse("sort=popular&limit=1");
+  assert.ok(canonicalReads > before, "write receipt must fall back");
+  invalidReceipt = false;
+  before = canonicalReads;
+  invalidPrimary = true;
+  await browse("sort=popular&limit=1");
+  assert.ok(canonicalReads > before, "non-primary canonical receipt must fall back");
+  invalidPrimary = false;
   primary.exec("DELETE FROM edition_languages WHERE language_code='en'");
   assert.equal((await browse("language=en")).count, 0);
   assert.ok(canonicalReads > 0);

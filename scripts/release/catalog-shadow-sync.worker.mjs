@@ -93,8 +93,46 @@ export default {
     try {
       const read =
         url.pathname === "/popular-revision" ? readRevisionShadowPopular : readFreshShadowPopular;
+      // Only the revision-fenced consumer may admit a replica. The legacy
+      // heartbeat diagnostic and scheduled refresh retain direct primary reads.
+      let db = env.PUBLIC_SOURCE_DB;
+      if (url.pathname === "/popular-revision") {
+        if (typeof db.withSession !== "function") throw Error("shadow_session_unavailable");
+        const session = db.withSession("first-unconstrained");
+        db = {
+          prepare(sql) {
+            return {
+              bind(...args) {
+                return {
+                  async all() {
+                    const started = performance.now();
+                    const receipt = await session.prepare(sql).bind(...args).all();
+                    if (
+                      receipt.success !== true ||
+                      !Array.isArray(receipt.results) ||
+                      typeof receipt.meta?.served_by_primary !== "boolean" ||
+                      (receipt.meta.rows_written ?? 0) !== 0 ||
+                      (receipt.meta.changes ?? 0) !== 0
+                    )
+                      throw Error("shadow_replica_receipt_invalid");
+                    console.info(
+                      JSON.stringify({
+                        event: "catalog_shadow_projection_read",
+                        servedByPrimary: receipt.meta.served_by_primary,
+                        servedByRegion: receipt.meta.served_by_region,
+                        clockMs: performance.now() - started,
+                      }),
+                    );
+                    return receipt;
+                  },
+                };
+              },
+            };
+          },
+        };
+      }
       const result = await read(
-        env.PUBLIC_SOURCE_DB,
+        db,
         url.searchParams.get("market"),
         Number(url.searchParams.get("page") || 1),
         Number(url.searchParams.get("limit") || 24),
