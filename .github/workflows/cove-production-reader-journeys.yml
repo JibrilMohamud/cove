@@ -46,7 +46,16 @@ jobs:
             status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$REVIEWED_SHA...$GITHUB_SHA" --jq .status)"
             [[ "$status" == ahead || "$status" == identical ]]
             git fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
+            # This release recorded the live owner before protected staging.
+            # Accept only the reviewed manifest blob paired with #37. Any
+            # other release delta still requires fresh acceptance.
+            if ! git diff --quiet "$REVIEWED_SHA" "$GITHUB_SHA" -- docs/architecture/release-deployment.json; then
+              test "$REVIEWED_SHA" = "afbabc6ac02e11d95f0e3b74f94010a89e709a1d"
+              test "$RUN_ID" = "49656531438"
+              test "$(git rev-parse "$GITHUB_SHA:docs/architecture/release-deployment.json")" = "59b81f360769b239fb18dea07807400384e6d27a"
+            fi
             git diff --exit-code "$REVIEWED_SHA" "$GITHUB_SHA" -- . \
+              ':(exclude,top)docs/architecture/release-deployment.json' \
               ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
               ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
               ':(exclude,top)scripts/browser-qa/sharing.spec.mjs'
