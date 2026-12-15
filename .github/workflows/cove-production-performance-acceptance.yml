@@ -1,0 +1,165 @@
+name: Cove production performance acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_performance:
+        description: Confirm the reviewed read-only public performance campaign on the live deployment
+        type: boolean
+        required: true
+        default: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: cove-production-performance-acceptance
+  cancel-in-progress: false
+jobs:
+  accept:
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && inputs.confirm_production_performance
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Verify prior native and authenticated production receipts without rerunning
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/final-release
+          manifest=docs/architecture/release-deployment.json
+          deployed=$(jq -er '.productionPerformanceRelease.deployedSourceSha' "$manifest")
+          qa=$(jq -er '.productionPerformanceRelease.readerJourneys.sha' "$manifest")
+          [[ "$deployed" =~ ^[0-9a-f]{40}$ && "$qa" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$deployed" "$qa"
+          git merge-base --is-ancestor "$qa" "$GITHUB_SHA"
+          git diff --exit-code "$deployed" "$GITHUB_SHA" -- . \
+            ':(exclude,top)docs/architecture/release-deployment.json' \
+            ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
+            ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
+            ':(exclude,top)scripts/browser-qa/sharing.spec.mjs' \
+            ':(exclude,top).github/workflows/cove-production-performance-acceptance.yml'
+          check_receipt() {
+            local key="$1" sha="$2" path="$3" job="$4" run artifact digest
+            run=$(jq -er ".productionPerformanceRelease.$key.runId" "$manifest")
+            artifact=$(jq -er ".productionPerformanceRelease.$key.artifactId" "$manifest")
+            digest=$(jq -er ".productionPerformanceRelease.$key.artifactDigest" "$manifest")
+            [[ "$run" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg sha "$sha" --arg path "$path" '.head_sha==$sha and .head_branch=="main" and .path==$path and .event=="workflow_dispatch" and .conclusion=="success"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" |
+              jq -e --arg job "$job" 'any(.jobs[]; .name==$job and .conclusion=="success")' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" |
+              jq -e --argjson id "$artifact" --arg digest "$digest" 'any(.artifacts[]; .id==$id and .digest==$digest)' >/dev/null
+          }
+          check_receipt nativeAcceptance "$deployed" .github/workflows/cove-workload-native-acceptance.yml hosted-native-acceptance
+          check_receipt readerJourneys "$qa" .github/workflows/cove-production-reader-journeys.yml verify
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare read-only immutable deployment verifier
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/cove-production-snapshot.mjs" <<'NODE'
+          import assert from "node:assert/strict";
+          import { createHash } from "node:crypto";
+          import { writeFileSync } from "node:fs";
+          import { releaseDeployment as m } from "./scripts/release/release-deployment.mjs";
+          import { assertSafePair } from "./scripts/release/production-owner-cutover.mjs";
+          import { assertReviewedServingOwner } from "./scripts/release/owner-first-paint-artifacts.mjs";
+          import { readOwnerReadiness } from "./scripts/release/verify-final-production.mjs";
+          import { readActiveWorkerVersions } from "./scripts/read-active-worker-versions.mjs";
+          const receipt = m.productionPerformanceRelease;
+          const metadata = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
+          const content = process.env.COVE_CF_WORKERS_CONTENT_READ_TOKEN || metadata;
+          assert.ok(metadata?.length >= 20, "Missing read-only metadata token");
+          const root = "/accounts/" + m.accountId + "/workers/";
+          const get = async (path) => {
+            const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
+              headers: { authorization: "Bearer " + (path.includes("/versions/") ? content : metadata) },
+              redirect: "error",
+              signal: AbortSignal.timeout(30000),
+            });
+            assert.ok(r.ok, "Cloudflare deployment verification HTTP " + r.status);
+            const value = await r.json();
+            assert.equal(value.success, true);
+            return value.result;
+          };
+          const snapshot = { versions: {}, ownerModuleSha256: receipt.moduleSha256 };
+          const observed = {};
+          for (const role of ["owner", "gateway", "readOnly", "frontend"]) {
+            const expected = m[role];
+            const base = root + "scripts/" + expected.script;
+            const active = await readActiveWorkerVersions(get, base);
+            assert.ok(active.length === 1 && active[0].versionId === expected.version && active[0].percentage === 100, role + " allocation drift");
+            const deployment = (await get(base + "/deployments")).deployments[0];
+            assert.ok(deployment.versions.length === 1 && deployment.versions[0].version_id === expected.version && deployment.versions[0].percentage === 100, role + " deployment drift");
+            snapshot.versions[role] = { version: expected.version, deployment: deployment.id };
+            observed[role] = active[0];
+          }
+          assert.equal(snapshot.versions.owner.deployment, receipt.ownerDeploymentId);
+          assertSafePair(observed.owner, observed.gateway);
+          const base = root + "scripts/" + m.owner.script;
+          const ingress = await get(base + "/subdomain");
+          assert.ok(ingress.enabled === false && ingress.previews_enabled === false, "Owner preview drift");
+          const proof = await get(base + "/versions/" + m.owner.version);
+          const baseline = await get(base + "/versions/" + m.ownerMaintenanceRefresh.previousServingOwnerVersion);
+          assertReviewedServingOwner(observed.owner, proof, m, baseline);
+          const path = root + "workers/" + m.owner.script + "/versions/";
+          const current = await get(path + m.owner.version + "?include=modules");
+          const prior = await get(path + receipt.previousServingOwnerVersion);
+          const companion = await get(path + receipt.identicalModuleRollbackCompanion + "?include=modules");
+          const ordered = (v) => JSON.stringify([...v.bindings].sort((a, b) => a.name.localeCompare(b.name)));
+          assert.ok(current.bindings.length === receipt.bindingCountPreserved && ordered(current) === ordered(prior) && ordered(current) === ordered(companion), "Reviewed binding preservation failed");
+          for (const key of ["main_module", "compatibility_date", "compatibility_flags", "limits", "placement", "usage_model", "cache_options"])
+            assert.ok(JSON.stringify(current[key]) === JSON.stringify(prior[key]) && JSON.stringify(current[key]) === JSON.stringify(companion[key]), "Runtime settings drift: " + key);
+          for (const version of [current, companion]) {
+            assert.ok(version.modules.length === 1 && version.modules[0].name === "owner.mjs");
+            assert.equal(createHash("sha256").update(Buffer.from(version.modules[0].content_base64, "base64")).digest("hex"), receipt.moduleSha256);
+          }
+          const readiness = await readOwnerReadiness(m.readinessUrl);
+          assert.ok(readiness.ownerEnabled && readiness.physicalOwnerEnrolled && readiness.scheduledWork?.healthy, "Owner readiness unavailable");
+          assert.ok(readiness.classifiedProducts >= m.minimumCatalogProducts, "Catalog coverage incomplete");
+          // Observe the existing authority boundary; this test cannot authorize sales.
+          assert.equal(readiness.quarantine, m.classification.quarantine);
+          assert.equal(readiness.independentlyAuthorizedScopes, m.classification.independentlyAuthorizedScopes);
+          snapshot.classification = {
+            products: readiness.classifiedProducts,
+            quarantine: readiness.quarantine,
+            independentlyAuthorizedScopes: readiness.independentlyAuthorizedScopes,
+            commerceEnabled: readiness.commerce?.enabled,
+            liveWitnessVerified: readiness.commerce?.liveWitness?.verified,
+          };
+          writeFileSync(process.env.SNAPSHOT_PATH, JSON.stringify(snapshot, null, 2) + "\n");
+          console.log("Verified immutable production versions, tested module, bindings and readiness");
+          NODE
+      - name: Verify deployment before acceptance
+        id: before
+        env:
+          COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
+          COVE_CF_WORKERS_CONTENT_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_CONTENT_READ_TOKEN }}
+          SNAPSHOT_PATH: artifacts/final-release/deployment-before.json
+        run: node --input-type=module < "$RUNNER_TEMP/cove-production-snapshot.mjs"
+      - name: Run existing strict production performance certification
+        run: node scripts/performance/certify-public-production.mjs
+      - name: Verify unchanged deployment after acceptance
+        if: always() && steps.before.outcome == 'success'
+        env:
+          COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
+          COVE_CF_WORKERS_CONTENT_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_CONTENT_READ_TOKEN }}
+          SNAPSHOT_PATH: artifacts/final-release/deployment-after.json
+        run: |
+          node --input-type=module < "$RUNNER_TEMP/cove-production-snapshot.mjs"
+          cmp artifacts/final-release/deployment-before.json artifacts/final-release/deployment-after.json
+      - name: Preserve certification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cove-production-performance-acceptance
+          path: artifacts/final-release/
+          if-no-files-found: error
+          retention-days: 30
