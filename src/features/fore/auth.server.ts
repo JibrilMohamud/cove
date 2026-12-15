@@ -66,7 +66,11 @@ function requireProviderAvailable(
 function safeRay(value: string | null) {
   return value && /^[a-f0-9]{16}(?:-[A-Z]{3})?$/i.test(value) ? value : null;
 }
-function providerTransport(request: Request, configuredUrl: string): typeof fetch {
+function providerTransport(
+  request: Request,
+  configuredUrl: string,
+  onRequest: () => void,
+): typeof fetch {
   const provider = new URL(configuredUrl);
   return async (input, init) => {
     const target = new URL(
@@ -106,6 +110,7 @@ function providerTransport(request: Request, configuredUrl: string): typeof fetc
       });
     };
     try {
+      onRequest();
       const response = await fetch(input, init);
       if (response.status >= 500 || response.status === 429 || response.status === 408)
         report(response.status, response);
@@ -146,7 +151,12 @@ export async function createAuth(request: Request, env: CoveEnv) {
     url = new URL(request.url);
   const configured =
     env.FORE_AUTH_MODE === "supabase" && !!env.SUPABASE_URL && !!env.SUPABASE_PUBLISHABLE_KEY;
-  const transport = configured ? providerTransport(request, env.SUPABASE_URL!) : fetch;
+  const metrics = { mode: "none", providerRequests: 0, gateReads: 0, receiptWrites: 0 };
+  const transport = configured
+    ? providerTransport(request, env.SUPABASE_URL!, () => {
+        metrics.providerRequests++;
+      })
+    : fetch;
   const client = configured
     ? createServerClient(env.SUPABASE_URL!, env.SUPABASE_PUBLISHABLE_KEY!, {
         global: { fetch: transport },
@@ -173,6 +183,10 @@ export async function createAuth(request: Request, env: CoveEnv) {
         },
       } as any)
     : null;
+  const readGate = (subject: string, fingerprint: string, email: string) => {
+    metrics.gateReads++;
+    return authGate(env.DB, subject, fingerprint, email);
+  };
   let checked: any = undefined;
   async function providerUser() {
     if (checked !== undefined) return checked;
@@ -193,7 +207,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
     if (!u) return null;
     const fp = await sessionFingerprint();
     if (!fp) return null;
-    const gate = await authGate(env.DB, u.id, fp, u.email);
+    const gate = await readGate(u.id, fp, u.email);
     if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
     return gate?.revoked_at ? null : u;
   }
@@ -382,6 +396,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
   // ordinary activity tracking. Old schemas remain on the provider path.
   async function rememberProviderVerification(gate: AuthGate, fp: string) {
     if (gate.provider_verified_at === undefined) return;
+    metrics.receiptWrites++;
     const at = now();
     await env.DB.prepare(
       "UPDATE account_sessions SET provider_verified_at=?,last_seen_at=?,user_agent_summary=?,ip_country=? WHERE user_id=? AND provider_session_id_hash=? AND revoked_at IS NULL",
@@ -401,6 +416,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
     if (env.FORE_AUTH_MODE !== "supabase") return;
     let identity: CoveIdentity | null = null;
     if (!client || !request.headers.get("cookie")?.includes("fore-auth")) {
+      metrics.mode = "anonymous";
       identities.set(request, null);
       return;
     }
@@ -408,7 +424,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
     if (ordinary) {
       const claims = await verifiedSessionClaims(client.auth, env.SUPABASE_URL!);
       if (claims) {
-        const gate = await authGate(env.DB, claims.sub, claims.fingerprint, claims.email);
+        const gate = await readGate(claims.sub, claims.fingerprint, claims.email);
         if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
         if (gate?.revoked_at) {
           identities.set(request, null);
@@ -428,6 +444,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
               authSubject: claims.sub,
               sessionFingerprint: claims.fingerprint,
             };
+            metrics.mode = "local_jwt";
             identities.set(request, identity);
             return;
           }
@@ -437,6 +454,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
 
     // Fresh provider verification is mandatory for sensitive operations,
     // new sessions, stale receipts, legacy keys, and ambiguous claims.
+    metrics.mode = "provider";
     const u = await providerUser();
     if (u) {
       const fp = await sessionFingerprint();
@@ -444,7 +462,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
         identities.set(request, null);
         return;
       }
-      let gate = await authGate(env.DB, u.id, fp, u.email);
+      let gate = await readGate(u.id, fp, u.email);
       if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
       if (gate?.revoked_at) {
         identities.set(request, null);
@@ -468,7 +486,7 @@ export async function createAuth(request: Request, env: CoveEnv) {
             at,
           )
           .run();
-        gate = await authGate(env.DB, u.id, fp, u.email);
+        gate = await readGate(u.id, fp, u.email);
       }
       if (gate?.disabled_at) throw new ApiError(403, "This account is being erased.");
       if (gate && currentIdentity(gate, u.email)) {
@@ -963,14 +981,14 @@ export async function createAuth(request: Request, env: CoveEnv) {
       // A copied, unexpired token cannot re-enter the local identity path.
       const claims = await verifiedSessionClaims(client.auth, env.SUPABASE_URL!);
       if (claims) {
-        const gate = await authGate(env.DB, claims.sub, claims.fingerprint, claims.email);
+        const gate = await readGate(claims.sub, claims.fingerprint, claims.email);
         if (gate) await revokeLocalSessions(gate.app_id, claims.fingerprint);
       } else {
         const u = await user();
         if (u) {
           const fp = await sessionFingerprint();
           if (!fp) throw new ApiError(503, AUTH_UNAVAILABLE);
-          const gate = await authGate(env.DB, u.id, fp, u.email);
+          const gate = await readGate(u.id, fp, u.email);
           if (gate) await revokeLocalSessions(gate.app_id, fp);
         }
       }
@@ -1011,5 +1029,5 @@ export async function createAuth(request: Request, env: CoveEnv) {
     }
     throw new ApiError(404, "Sign-in action not found.");
   }
-  return { identify, handle, decorate };
+  return { identify, handle, decorate, identityMetrics: () => ({ ...metrics }) };
 }

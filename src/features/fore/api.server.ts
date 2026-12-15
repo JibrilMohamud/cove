@@ -2784,11 +2784,22 @@ export async function handleCoveApi(
   }
   timings.api = performance.now() - started;
   // Numeric request-local timings only. Exclude URLs, identity, locale and SQL.
+  const identityMetrics = auth.identityMetrics();
   response.headers.append(
     "Server-Timing",
-    Object.entries(timings)
-      .map(([name, duration]) => `cove_${name};dur=${duration.toFixed(1)}`)
-      .join(", "),
+    [
+      ...Object.entries(timings).map(
+        ([name, duration]) => `cove_${name};dur=${duration.toFixed(1)}`,
+      ),
+      ...(identityMetrics.mode === "local_jwt" || identityMetrics.mode === "provider"
+        ? [
+            `cove_identity_${identityMetrics.mode};dur=0`,
+            `cove_identity_provider_requests;desc="${identityMetrics.providerRequests}"`,
+            `cove_identity_gate_reads;desc="${identityMetrics.gateReads}"`,
+            `cove_identity_receipt_writes;desc="${identityMetrics.receiptWrites}"`,
+          ]
+        : []),
+    ].join(", "),
   );
   return response;
 }

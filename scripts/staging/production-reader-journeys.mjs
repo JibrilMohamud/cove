@@ -6,7 +6,65 @@ import { pathToFileURL } from "node:url";
 
 const origin = "https://www.covereads.com";
 const root = origin + "/api/fore";
-export async function customerCheck(browser, credentials, record) {
+// Inspect only the algorithm and presence of a key ID, never persist a
+// bearer token, cookie, JWT claims, session identifier or user identifier.
+async function proveIssuedSigningKey(context) {
+  const cookies = (await context.cookies(origin)).filter((cookie) =>
+    /^fore-auth(?:\.\d+)?$/.test(cookie.name),
+  );
+  const raw = cookies
+    .sort((a, b) => Number(a.name.split(".")[1] || 0) - Number(b.name.split(".")[1] || 0))
+    .map((cookie) => decodeURIComponent(cookie.value))
+    .join("");
+  let header;
+  try {
+    const payload = raw.startsWith("base64-")
+      ? Buffer.from(raw.slice(7), "base64url").toString("utf8")
+      : raw;
+    const token = JSON.parse(payload).access_token;
+    header = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+  } catch {
+    throw Error("Unable to inspect issued JWT signing algorithm");
+  }
+  assert.ok(
+    ["ES256", "RS256"].includes(header?.alg) && typeof header?.kid === "string" && header.kid,
+    "Provider must issue an asymmetric JWT with a key identifier",
+  );
+  return header.alg;
+}
+
+async function proveEstablishedIdentity(context) {
+  const samples = [];
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    const response = await context.request.get(root + "/account", { headers: { origin } });
+    assert.equal(response.status(), 200);
+    assert.ok((await response.json()).user?.id, "Established identity lost");
+    const timing = response.headers()["server-timing"] || "";
+    const count = (key) => {
+      const match = timing.match(new RegExp("cove_identity_" + key + ';desc="([0-9]+)"'));
+      assert.ok(match, "Missing identity receipt: " + key);
+      return Number(match[1]);
+    };
+    assert.ok(timing.includes("cove_identity_local_jwt;dur=0"), "Local JWT path not used");
+    const sample = {
+      providerRequests: count("provider_requests"),
+      primaryGateReads: count("gate_reads"),
+      receiptWrites: count("receipt_writes"),
+      totalMs: Math.round(performance.now() - started),
+    };
+    assert.equal(sample.primaryGateReads, 1);
+    assert.equal(sample.receiptWrites, 0);
+    // A cold isolate may obtain public signing keys once; an already-warm
+    // request must not call the provider at all.
+    assert.ok(sample.providerRequests <= 1);
+    samples.push(sample);
+  }
+  assert.ok(samples.some((sample) => sample.providerRequests === 0), "No warm JWT verification");
+  return samples;
+}
+
+export async function customerCheck(browser, credentials, record, identityEvidence) {
   const contexts = [];
   async function device(role) {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
@@ -29,6 +87,13 @@ export async function customerCheck(browser, credentials, record) {
     assert(auth.signedIn && !auth.mfaRequired);
     const account = await call("/account");
     assert(account.user?.id);
+    if (identityEvidence) {
+      identityEvidence.push({
+        role,
+        signingAlgorithm: await proveIssuedSigningKey(context),
+        samples: await proveEstablishedIdentity(context),
+      });
+    }
     return { page, call, account };
   }
   async function openReadablePage(page, bookId, reload = false) {
@@ -274,10 +339,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     sha: env.GITHUB_SHA,
     deployedSha: env.REVIEWED_SHA,
     completed: [],
+    identity: [],
     passed: false,
   };
   try {
-    await customerCheck(browser, credentials, (step) => report.completed.push(step));
+    await customerCheck(
+      browser,
+      credentials,
+      (step) => report.completed.push(step),
+      report.identity,
+    );
     report.passed = true;
   } catch (error) {
     console.error(
