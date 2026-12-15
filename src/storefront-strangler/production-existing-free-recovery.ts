@@ -200,9 +200,7 @@ function homepageReceipt(raw: unknown, length: number) {
   if (
     !Array.isArray(rows) ||
     rows.length !== length ||
-    rows.some(
-      (row) => !row || !Array.isArray(row.results) || (row.meta?.rows_written ?? 0) !== 0,
-    )
+    rows.some((row) => !row || !Array.isArray(row.results) || (row.meta?.rows_written ?? 0) !== 0)
   )
     throw Error("recovery_homepage_batch_invalid");
   return rows;
@@ -268,7 +266,10 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     );
     const revision =
       rows[0].results.length === 1 ? checkedHomepageRevision(rows[0].results[0]) : null;
-    if (revision?.epoch === cached.revision.epoch && revision.revision === cached.revision.revision) {
+    if (
+      revision?.epoch === cached.revision.epoch &&
+      revision.revision === cached.revision.revision
+    ) {
       const allowed = rows[1].results as RecoveryDbRow[];
       if (allowed.some((row) => !ids.includes(row.productId)))
         throw Error("recovery_homepage_batch_scope_mismatch");
@@ -288,7 +289,9 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     .prepare(recoveryFreeSql.replace("__IDS__", candidateSql))
     .bind(...pageArgs.slice(0, -2), 24, 0, territory, at, at, at, at, at, at, at, at);
   const results = homepageReceipt(
-    await db.batch(cache ? [page, authority, db.prepare(homepageRevisionSql).bind()] : [page, authority]),
+    await db.batch(
+      cache ? [page, authority, db.prepare(homepageRevisionSql).bind()] : [page, authority],
+    ),
     cache ? 3 : 2,
   );
   const metadata = results[0] as HomepageBatchReceipt<T>;
@@ -299,7 +302,11 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     throw Error("recovery_homepage_batch_scope_mismatch");
   const revision =
     results[2]?.results.length === 1 ? checkedHomepageRevision(results[2].results[0]) : null;
-  if (cache && revision && new TextEncoder().encode(JSON.stringify(metadata.results)).length <= 131072)
+  if (
+    cache &&
+    revision &&
+    new TextEncoder().encode(JSON.stringify(metadata.results)).length <= 131072
+  )
     cache.set(territory, { scope, revision, rows: metadata.results });
   return { metadata, allowed: filterCurrentRecoveryRows(sql, territory, clock, rights) };
 }
