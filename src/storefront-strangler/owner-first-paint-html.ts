@@ -5,10 +5,7 @@ import { OWNER_FIRST_PAINT_PRIMARY } from "./owner-first-paint";
 
 /** Same DTO/territory validation, now next to the native authority and renderer.
  * No first-paint HTML is constructed until the entire primary read succeeds. */
-export function ownerFirstPaintHtml(
-  reply: { nonce: string; country: string; body: string; timing: string },
-  handlerStarted: number,
-) {
+export function checkedOwnerFirstPaintBootstrap(reply: { country: string; body: string }) {
   const value = JSON.parse(reply.body) as StorefrontBootstrap;
   if (
     !value?.context ||
@@ -30,6 +27,14 @@ export function ownerFirstPaintHtml(
       currency: value.context.currency,
     }).toString(),
   });
+  return value;
+}
+
+export function ownerFirstPaintHtml(
+  reply: { nonce: string; country: string; body: string; timing: string },
+  handlerStarted: number,
+) {
+  const value = checkedOwnerFirstPaintBootstrap(reply);
   const html = renderStranglerStorefront(value, "https://www.covereads.com", true);
   const bytes = new TextEncoder().encode(html);
   if (bytes.length > 1_048_576) throw Error("owner_first_paint_html_oversized");

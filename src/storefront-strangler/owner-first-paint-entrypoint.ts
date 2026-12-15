@@ -1,6 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { readOwnerFirstPaint, type OwnerFirstPaintEnv } from "./owner-first-paint";
 import { ownerFirstPaintHtml } from "./owner-first-paint-html";
+import { ownerFirstPaintPresentation } from "./owner-first-paint-presentation";
+import { presentationPath } from "../lib/first-paint-presentation-receipt";
 import { bootstrapFailureKind } from "./failure";
 
 /** Named private binding only. The owner's default ingress never dispatches here. */
@@ -8,8 +10,9 @@ export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPai
   async fetch(request: Request) {
     const entered = performance.now();
     const html = request.url === "https://owner.internal/first-paint/html";
+    const presentation = request.url === presentationPath;
     if (
-      (!html && request.url !== "https://owner.internal/first-paint") ||
+      (!html && !presentation && request.url !== "https://owner.internal/first-paint") ||
       request.method !== "POST"
     )
       return new Response(null, { status: 404 });
@@ -23,11 +26,25 @@ export class CoveStorefrontReadEntrypoint extends WorkerEntrypoint<OwnerFirstPai
         !["fetch-v1", "fetch-v2"].includes(
           this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT || "",
         ) ||
-        (html && this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v2")
+        ((html || presentation) &&
+          this.env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v2")
       )
         throw Error("owner_first_paint_fetch_not_enrolled");
       const body = await request.text();
       if (body.length > 4096) return new Response(null, { status: 400 });
+      if (presentation) {
+        const result = await ownerFirstPaintPresentation(this.env, JSON.parse(body), entered);
+        console.info(
+          JSON.stringify({
+            event: "owner_first_paint_presentation_complete",
+            trace: result.reply.nonce,
+            same: result.same,
+            clockMs: performance.now() - entered,
+            ...result.reply.metrics,
+          }),
+        );
+        return result.response;
+      }
       const reply = await readOwnerFirstPaint(this.env, JSON.parse(body), !html);
       const response = html
         ? ownerFirstPaintHtml(reply, entered)

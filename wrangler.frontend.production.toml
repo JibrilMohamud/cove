@@ -42,6 +42,7 @@ entrypoint = "CoveFrontendEntrypoint"
 [vars]
 COVE_NATIVE_FRONTEND = "1"
 COVE_NATIVE_THIN_FIRST_PAINT = "1"
+COVE_EDGE_FIRST_PAINT = "1"
 COVE_OWNER_FIRST_PAINT_RPC = "1"
 COVE_OWNER_FIRST_PAINT_TRANSPORT = "fetch"
 FORE_PUBLIC_URL = "https://www.covereads.com"
