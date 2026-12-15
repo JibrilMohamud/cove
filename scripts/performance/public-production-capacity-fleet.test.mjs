@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { geographicRequest, sample } from "./certify-public-production.mjs";
+import {
+  aggregateFleet,
+  FLEET_SIZE,
+  PER_PHASE,
+  planFleet,
+  scheduledAt,
+} from "./public-production-capacity-fleet.mjs";
+
+const run = { sha: "a".repeat(40), runId: "1234", attempt: "1" };
+const created = "2026-01-01T00:00:00Z";
+const ready = Array.from({ length: FLEET_SIZE }, (_, shard) => ({
+  name: "cove-capacity-ready-1-" + shard + "-" + shard.toString(16).padStart(64, "0"),
+  expired: false,
+  created_at: created,
+}));
+
+test("Globalping per-location limits and reuse IDs never include a global limit", () => {
+  for (const locations of [[{ country: "US", city: "Chicago", limit: 1 }], "measurement-id"]) {
+    const body = geographicRequest(locations);
+    assert.deepEqual(body.locations, locations);
+    assert.equal(Object.hasOwn(body, "limit"), false);
+    assert.equal(body.measurementOptions.protocol, "HTTPS");
+  }
+});
+
+test("HTTP 200 without server cards is not successful; HTTP 503 is retained", async () => {
+  for (const [status, html, valid, failure] of [
+    [200, '<article class="book-card"></article>', true, undefined],
+    [200, "<html>unavailable</html>", false, "missing_server_cards"],
+    [503, "<html>unavailable</html>", false, "http_status"],
+  ]) {
+    const row = await sample(0, async (_url, options) => {
+      assert.equal(options.headers.accept, "text/html");
+      return new Response(html, { status, headers: { "content-type": "text/html" } });
+    });
+    assert.equal(row.valid, valid);
+    assert.equal(row.failure, failure);
+    assert.equal(row.status, status);
+  }
+});
+
+test("incomplete or shared-egress fleets cannot start", () => {
+  assert.equal(planFleet(ready.slice(0, -1), "1"), null);
+  const shared = ready.map((artifact, index) => ({
+    ...artifact,
+    name: "cove-capacity-ready-1-" + index + "-" + "a".repeat(64),
+  }));
+  assert.throws(() => planFleet(shared, "1"), /share an egress/);
+  assert.equal(planFleet(ready, "2"), null);
+});
+
+function fixture() {
+  const plan = planFleet(ready, run.attempt);
+  return plan.members.map(({ shard, egress }) => ({
+    ...run,
+    shard,
+    egress,
+    plan,
+    phases: plan.phaseStarts.map((start) =>
+      Array.from({ length: PER_PHASE }, (_, index) => {
+        const target = scheduledAt(start, shard, index);
+        return {
+          slot: index * FLEET_SIZE + shard,
+          scheduledAtMs: target,
+          launchedAtMs: target,
+          launchDelayMs: 0,
+          ttfbMs: 100,
+          status: 200,
+          valid: true,
+          htmlContentType: true,
+          cards: 24,
+        };
+      }),
+    ),
+  }));
+}
+
+test("exactly two synchronized 2,000-request cohorts pass without relaxing latency gates", () => {
+  const shards = fixture();
+  const phases = aggregateFleet(shards, run);
+  assert.deepEqual(
+    phases.map((phase) => phase.offered),
+    [2000, 2000],
+  );
+  assert.ok(phases.every((phase) => phase.passed));
+  assert.equal(phases[0].rows.at(-1).scheduledAtMs - phases[0].start, 19990);
+  assert.equal(phases[1].start - phases[0].start, 90000);
+  assert.throws(() => aggregateFleet(shards.slice(1), run), /Missing client results/);
+  shards[0].phases[0][0].status = 503;
+  assert.equal(aggregateFleet(shards, run)[0].passed, false);
+  shards[0].phases[0][0].status = 200;
+  shards[0].phases[0][0].ttfbMs = null;
+  assert.equal(aggregateFleet(shards, run)[0].passed, false);
+  shards[0].phases[0][0].ttfbMs = 1500;
+  assert.equal(aggregateFleet(shards, run)[0].passed, false);
+  shards[0].phases[0][0].ttfbMs = 100;
+  shards[0].phases[0][0].launchedAtMs += 100;
+  shards[0].phases[0][0].launchDelayMs = 100;
+  assert.equal(aggregateFleet(shards, run)[0].passed, false);
+});

@@ -7,7 +7,13 @@ import {
   sustainedLatencyPass,
   RELEASE_PERFORMANCE_POLICY as policy,
 } from "./canonical-stage-thresholds.mjs";
-import { validateHtml, percentile } from "../check-production-storefront-performance.mjs";
+import {
+  validateHtml,
+  percentile,
+  safeCloudflareRay,
+  safeProbeTelemetry,
+  visibleServerBookCount,
+} from "../check-production-storefront-performance.mjs";
 
 const origin = "https://www.covereads.com";
 const pause = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
@@ -33,58 +39,105 @@ export function assessPublicSamples(rows, offered, { sustained = false } = {}) {
     rows,
   };
 }
-async function sample(launchDelayMs = 0) {
+export async function sample(launchDelayMs = 0, fetcher = fetch) {
   const start = performance.now();
-  let ttfbMs = null,
-    status = 0;
+  let ttfbMs = null;
+  let status = 0;
+  let failure = "transport_or_body";
+  let details = {};
   try {
-    const r = await fetch(origin + "/", {
-      headers: { "accept-language": "en-US,en;q=0.9", "cache-control": "no-cache" },
+    const r = await fetcher(origin + "/", {
+      headers: {
+        accept: "text/html",
+        "accept-language": "en-US,en;q=0.9",
+        "cache-control": "no-cache",
+      },
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     });
     ttfbMs = performance.now() - start;
     status = r.status;
-    validateHtml(r.status, r.headers.get("content-type") || "", await r.text());
-    return {
-      ttfbMs,
-      status,
-      valid: true,
-      launchDelayMs,
-      colo: r.headers.get("cf-ray")?.split("-").at(-1) || null,
+    const ray = safeCloudflareRay(r.headers);
+    details = {
+      ray,
+      colo: ray?.split("-").at(-1) || null,
+      providerChallenge: r.headers.get("cf-mitigated") === "challenge",
     };
+    const html = await r.text();
+    const contentType = r.headers.get("content-type") || "";
+    details = {
+      ...details,
+      ...safeProbeTelemetry(r.headers, ttfbMs, performance.now() - start),
+      cards: visibleServerBookCount(html),
+      bytes: Buffer.byteLength(html),
+      htmlContentType: contentType.toLowerCase().includes("text/html"),
+    };
+    failure =
+      status !== 200
+        ? "http_status"
+        : !details.htmlContentType
+          ? "non_html"
+          : html.length > 4000000
+            ? "oversize_html"
+            : "missing_server_cards";
+    validateHtml(r.status, contentType, html);
+    return { ...details, ttfbMs, status, valid: true, launchDelayMs };
   } catch {
-    return { ttfbMs: ttfbMs ?? performance.now() - start, status, valid: false, launchDelayMs };
+    return {
+      ...details,
+      ttfbMs: ttfbMs ?? performance.now() - start,
+      status,
+      valid: false,
+      launchDelayMs,
+      failure,
+    };
   }
 }
+
+export function geographicRequest(locations) {
+  // Per-location limit and a global limit are mutually exclusive. Reuse
+  // the original measurement ID for later rounds on the exact same probes.
+  return {
+    type: "http",
+    target: "www.covereads.com",
+    locations,
+    measurementOptions: {
+      protocol: "HTTPS",
+      request: {
+        method: "GET",
+        path: "/",
+        headers: {
+          accept: "text/html",
+          "accept-language": "en-US,en;q=0.9",
+          "cache-control": "no-cache",
+        },
+      },
+    },
+  };
+}
+
 async function geographic() {
   const endpoint = "https://api.globalping.io/v1/measurements",
     cities = ["Chicago", "Los Angeles", "Ashburn", "Dallas"],
     rounds = [];
   let locations = cities.map((city) => ({ country: "US", city, limit: 1 }));
+  const measurementIds = [];
   for (let round = 0; round < 4; round++) {
+    if (round === 2) await pause(65000);
     const created = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        type: "http",
-        target: "www.covereads.com",
-        locations,
-        limit: 4,
-        measurementOptions: {
-          protocol: "HTTPS",
-          request: {
-            method: "GET",
-            path: "/",
-            headers: { "accept-language": "en-US,en;q=0.9", "cache-control": "no-cache" },
-          },
-        },
-      }),
+      body: JSON.stringify(geographicRequest(locations)),
       signal: AbortSignal.timeout(20000),
     });
-    assert.equal(created.status, 202, "Independent geographic measurement unavailable");
+    if (created.status !== 202) {
+      const detail = (await created.text()).slice(0, 500);
+      throw Error("Globalping creation HTTP " + created.status + ": " + detail);
+    }
     const { id } = await created.json();
     assert.match(id || "", /^[a-zA-Z0-9-]{10,100}$/);
+    assert.ok(!measurementIds.includes(id), "Repeated geographic measurement");
+    measurementIds.push(id);
     let completed;
     for (let i = 0; i < 45; i++) {
       await pause(1000);
@@ -97,7 +150,7 @@ async function geographic() {
       }
     }
     assert.ok(
-      completed && completed.results?.length === 4,
+      completed?.status === "finished" && completed.results?.length === 4,
       "Geographic request missing or measurement incomplete",
     );
     const rows = completed.results.map(({ probe, result }) => {
@@ -129,7 +182,7 @@ async function geographic() {
       "Required independent US source cities missing",
     );
     rounds.push(rows);
-    locations = id;
+    locations = measurementIds[0];
   }
   const cohorts = cities.map((city) => ({
     city,
@@ -141,6 +194,7 @@ async function geographic() {
   return {
     source: "globalping-direct-public-https",
     sourceCities: cities,
+    measurementIds,
     ingressColos: [...new Set(rounds.flat().map((x) => x.colo))],
     cohorts,
     passed: cohorts.every((x) => x.passed),
@@ -186,19 +240,39 @@ async function browserLab() {
           });
           assert.equal(response?.status(), 200);
           await page.locator(".book-card").first().waitFor({ timeout: 15000 });
+          // Both storefront implementations publish the readiness marker.
+          // Also exercise the native module's actual control after capturing
+          // LCP so the interaction cannot skew the timing.
+          const timing = response.headers()["server-timing"] || "";
+          const thin = timing.split(",").some((part) => part.trim() === "cove_native_thin;dur=0");
           await page.locator('html[data-cove-client-ready="true"]').waitFor({ timeout: 15000 });
           await page.waitForTimeout(2500);
           const row = await page.evaluate(() => ({
             ttfbMs: performance.getEntriesByType("navigation")[0]?.responseStart,
             lcpMs: window.__coveLcp,
           }));
+          if (thin) {
+            await page.locator("#thin-filter-toggle").click({ timeout: 5000 });
+            await page.locator("#thin-filter-dialog[open]").waitFor({ timeout: 5000 });
+            assert.equal(
+              await page.locator("#thin-filter-toggle").getAttribute("aria-expanded"),
+              "true",
+            );
+          }
           rows.push({
             ...row,
+            nativeThin: thin,
             valid: Number.isFinite(row.lcpMs) && row.lcpMs > 0,
             launchDelayMs: 0,
           });
-        } catch {
-          rows.push({ valid: false, ttfbMs: null, lcpMs: null, launchDelayMs: 0 });
+        } catch (error) {
+          rows.push({
+            valid: false,
+            ttfbMs: null,
+            lcpMs: null,
+            launchDelayMs: 0,
+            failure: String(error?.name || "BrowserError"),
+          });
         } finally {
           await context.close();
         }
@@ -226,10 +300,13 @@ export async function certifyPublicProduction() {
   const report = {
     schema: "cove.public-production-performance.v1",
     sha: process.env.GITHUB_SHA,
+    runId: process.env.GITHUB_RUN_ID,
+    attempt: process.env.GITHUB_RUN_ATTEMPT,
     origin,
     policy,
     cohorts: [],
     sustained: [],
+    diagnosticsPassed: false,
     passed: false,
   };
   mkdirSync("artifacts/final-release", { recursive: true });
@@ -239,47 +316,49 @@ export async function certifyPublicProduction() {
       JSON.stringify(report, null, 2) + "\n",
     );
   save();
-  try {
-    for (const count of [1, 4, 8, 16, 32]) {
-      report.cohorts.push(
-        assessPublicSamples(
-          await Promise.all(Array.from({ length: count }, () => sample())),
-          count,
-        ),
-      );
-      save();
-    }
-    for (let phase = 0; phase < 2; phase++) {
-      const started = performance.now(),
-        pending = [];
-      for (let n = 0; n < 2000; n++) {
-        const target = started + n * 10;
-        await pause(target - performance.now());
-        pending.push(sample(Math.max(0, performance.now() - target)));
-      }
-      report.sustained.push(
-        assessPublicSamples(await Promise.all(pending), 2000, { sustained: true }),
-      );
-      save();
-    }
-    report.geography = await geographic();
+  for (const count of [1, 4, 8, 16, 32]) {
+    const result = assessPublicSamples(
+      await Promise.all(Array.from({ length: count }, () => sample())),
+      count,
+    );
+    report.cohorts.push(result);
     save();
-    report.browser = await browserLab();
-    report.passed =
-      report.cohorts.every((x) => x.passed) &&
-      report.sustained.length === 2 &&
-      report.sustained.every((x) => x.passed) &&
-      report.geography.passed &&
-      report.browser.passed;
-  } catch (error) {
-    report.problem = error.message;
-  } finally {
-    save();
+    if (!result.passed) break;
   }
+  // Collect both independent diagnostics even when one provider fails.
+  try {
+    report.geography = await geographic();
+  } catch (error) {
+    report.geography = { passed: false, problem: String(error.message).slice(0, 700) };
+  }
+  save();
+  try {
+    report.browser = await browserLab();
+  } catch (error) {
+    report.browser = { passed: false, problem: String(error.message).slice(0, 700) };
+  }
+  report.diagnosticsPassed =
+    report.cohorts.length === 5 &&
+    report.cohorts.every((x) => x.passed) &&
+    report.geography.passed &&
+    report.browser.passed;
+  // A single runner cannot offer the required 4,000 requests while
+  // respecting the deployed 180-per-minute per-IP limiter. Only the fleet
+  // evidence aggregator can certify sustained production capacity.
+  report.problem = "Sustained acceptance requires synchronized independent client evidence";
+  save();
   return report;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const report = await certifyPublicProduction();
-  console.log(JSON.stringify({ passed: report.passed, problem: report.problem || null }));
-  if (!report.passed) process.exitCode = 1;
+  console.log(
+    JSON.stringify({
+      diagnosticsPassed: report.diagnosticsPassed,
+      cohorts: report.cohorts.map(({ rows, ...metrics }) => metrics),
+      geography: report.geography?.problem || report.geography?.passed,
+      browser: report.browser?.problem || report.browser?.passed,
+    }),
+  );
+  // The legacy complete-release caller cannot mistake diagnostics for a pass.
+  if (!process.argv.includes("--diagnostics") || !report.diagnosticsPassed) process.exitCode = 1;
 }
