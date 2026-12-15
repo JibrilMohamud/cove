@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "53b96061-a575-4322-8f51-c026da049d90",
+    "version": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "fbc3190a92108a41f1f15f7168971dcb7ee3a1f2b734521d80c80f9396e4207d",
+    "moduleSha256": "f46941ea052c6cdbf0711b4dca8cdcdf79d0c8ab6211974943c9a832b1c26793",
     "firstPaintProviderIdentity": {
-      "etag": "14c36e6d220018610675d1f8f58cb797555d7d86e0be59ba359c393fee01e8d9",
-      "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a"
+      "etag": "b0f314f42d971d2b81cdeed30546ab002f8ea3e52fc040dca3d772485a44d924",
+      "sourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64"
     }
   },
   "gateway": {
@@ -111,13 +111,13 @@
   },
   "ownerMaintenanceRefresh": {
     "transition": "catalog-query-reader-sync",
-    "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a",
-    "testedPullRequest": 1053,
-    "ownerBuildRunId": 49413724168,
+    "sourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64",
+    "testedPullRequest": 1060,
+    "ownerBuildRunId": 49466176328,
     "previousServingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
     "bindingCountPreserved": 61,
     "providerBindingsIdentical": false,
-    "providerVersionObservedAt": "2026-12-14T23:40:33.58287Z",
+    "providerVersionObservedAt": "2026-12-15T05:02:16.163965Z",
     "activeTrafficPercent": 100,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
@@ -142,7 +142,7 @@
       "hostedDuplicateAndRetryVerified": true,
       "liveDeliveryVerified": true
     },
-    "deploymentId": "9fd103e3-514a-43a6-bb62-299633d9c5b8",
+    "deploymentId": "73757d48-dd01-4d44-9cee-12df52bb9271",
     "codeOnlyRefresh": {
       "previousServingOwnerVersion": "aaaa66c6-16c6-41f4-9239-e66a1d4797e0",
       "providerBindingsIdentical": true,
@@ -397,7 +397,7 @@
   "legacyAudioIsolationEnrollment": {
     "targetDb": "5010a8f5-2e84-4691-89e0-5af6cb8825a6",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "sourceSealed": true,
     "targetActive": true,
     "verifiedAtMs": 1797199608381,
@@ -496,7 +496,7 @@
     }
   },
   "relationalCatalog": {
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
     "rows": 1025511,
     "documents": 82247,
@@ -508,7 +508,7 @@
     "usDefaultCount": 77656
   },
   "readerSync": {
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
     "sourceSealed": true,
@@ -848,7 +848,7 @@
     }
   },
   "catalogRefreshEnrollment": {
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
     "sourceJournalInstalled": true,
@@ -941,7 +941,7 @@
     }
   },
   "readerActivityEnrollment": {
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
     "sourceSealed": true,
@@ -966,11 +966,16 @@
     "nativeOwnerRouteRegressionPassed": true,
     "nativeOwnerRouteRegressionRunId": 49343523580,
     "controlledAuthenticationFixture": true,
-    "authenticatedProductionVerified": true,
+    "authenticatedProductionVerified": false,
     "rollbackRequiresReconciliation": true,
     "sameRoutingRollbackVersion": "f4b3a386-5454-4734-9021-24821a34702e",
     "runtimeFlag": "COVE_READER_ACTIVITY_ENABLED",
-    "guestSmokeVerified": true
+    "guestSmokeVerified": true,
+    "previousAuthenticatedProductionVerification": {
+      "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+      "runId": 49430895338,
+      "passed": true
+    }
   },
   "previousReaderActivityOwnerMaintenanceRefresh": {
     "transition": "catalog-query-reader-sync",
@@ -1049,7 +1054,7 @@
     }
   },
   "readerProjectionEnrollment": {
-    "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "servingOwnerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
     "previousServingOwnerVersion": "08328349-c968-4f4c-825f-410c84b4e2ec",
     "sameRoutingRollbackVersion": "f4b3a386-5454-4734-9021-24821a34702e",
     "mergedSha": "234a995b78f081b1900b178e861e62e13cf58a38",
@@ -1083,8 +1088,13 @@
     "canonicalTransactionsRemainOnPrimary": true,
     "active": true,
     "guestSmokeVerified": true,
-    "authenticatedProductionVerified": true,
-    "productionCapacityCertified": false
+    "authenticatedProductionVerified": false,
+    "productionCapacityCertified": false,
+    "previousAuthenticatedProductionVerification": {
+      "servingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+      "runId": 49430895338,
+      "passed": true
+    }
   },
   "previousFinalPerformanceOwnerMaintenanceRefresh": {
     "transition": "catalog-query-reader-sync",
@@ -1163,6 +1173,160 @@
     }
   },
   "productionPerformanceRelease": {
+    "deployedSourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64",
+    "testedPullRequest": 1060,
+    "testedHead": "4ff5bed42a8d2900ae62221d8818fb2a92a2d3a7",
+    "testedTree": "e8f088f0673c05073af23b66868dc32e059cb5c6",
+    "ownerBuildRunId": 49466176328,
+    "ownerBuildArtifactId": 16844098665,
+    "ownerBuildArtifactDigest": "sha256:741fa8c624c98109da7ef3db81bd38d5820eaeccc7dd80d1fe573aa2a82d576b",
+    "moduleSha256": "f46941ea052c6cdbf0711b4dca8cdcdf79d0c8ab6211974943c9a832b1c26793",
+    "ownerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
+    "ownerDeploymentId": "73757d48-dd01-4d44-9cee-12df52bb9271",
+    "deployedAt": "2026-12-15T05:02:16.163965Z",
+    "previousServingOwnerVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "identicalModuleRollbackCompanion": "c513f066-39ac-42ee-b77b-c5187fc2e77b",
+    "identicalCompanionSwitchRehearsed": true,
+    "previousCodeRollbackRetained": true,
+    "previousCodeRollbackRehearsedDuringThisRelease": false,
+    "activeTrafficPercent": 100,
+    "bindingCountPreserved": 67,
+    "providerBindingsIdentical": true,
+    "runtimeSettingsIdentical": true,
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "nativeAcceptance": {
+      "sha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64",
+      "passed": false,
+      "pending": true
+    },
+    "readerJourneys": {
+      "sha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64",
+      "passed": false,
+      "pending": true
+    },
+    "catalogMigration": {
+      "path": "infra/catalog-query/0009_language_category_summary.sql",
+      "sha256": "7541cc01ee9313df1c5ae047142cc3d82ace5d15cfc0035d859286e1cccd2511",
+      "databaseId": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+      "sourceEpoch": "279f7ead781c4411d398f886999561a9",
+      "sourceRevision": 0,
+      "schemaObjects": 6,
+      "languages": 66,
+      "stale": 0,
+      "missingOrDifferent": 0,
+      "extra": 0,
+      "verified": true
+    },
+    "productionCapacityCertified": false,
+    "unrestrictedCommerceReleaseCertified": false,
+    "immutableOwnerMetadataProof": {
+      "schema": "cove.immutable-owner-metadata-proof.v1",
+      "providerModuleBytesVerified": true,
+      "verifiedModuleSha256": "f46941ea052c6cdbf0711b4dca8cdcdf79d0c8ab6211974943c9a832b1c26793",
+      "verifiedAt": "2026-12-15T05:02:16.163965Z",
+      "bindingCount": 67,
+      "bindingsSha256": "61d47368bf19890e68621fc4bd2204c4ef5995e0e6e559fbc550a57e19dc78fe",
+      "runtimeMetadataSha256": "55d18adb63c5e02f0d339d3c9cc349a4cc74346d73d83aa6fd123df3a5fcf9ab",
+      "versions": [
+        {
+          "role": "owner",
+          "id": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
+          "etag": "b0f314f42d971d2b81cdeed30546ab002f8ea3e52fc040dca3d772485a44d924",
+          "sourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64"
+        },
+        {
+          "role": "companion",
+          "id": "c513f066-39ac-42ee-b77b-c5187fc2e77b",
+          "etag": "b0f314f42d971d2b81cdeed30546ab002f8ea3e52fc040dca3d772485a44d924",
+          "sourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64"
+        },
+        {
+          "role": "previous",
+          "id": "53b96061-a575-4322-8f51-c026da049d90",
+          "etag": "14c36e6d220018610675d1f8f58cb797555d7d86e0be59ba359c393fee01e8d9",
+          "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a"
+        }
+      ]
+    }
+  },
+  "previousAuthenticationOwnerMaintenanceRefresh": {
+    "transition": "catalog-query-reader-sync",
+    "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a",
+    "testedPullRequest": 1053,
+    "ownerBuildRunId": 49413724168,
+    "previousServingOwnerVersion": "dcebca71-68ca-497f-b41a-ae389b1ae6b6",
+    "bindingCountPreserved": 61,
+    "providerBindingsIdentical": false,
+    "providerVersionObservedAt": "2026-12-14T23:40:33.58287Z",
+    "activeTrafficPercent": 100,
+    "providerModuleHashVerified": true,
+    "providerVersionPreviewsDisabled": true,
+    "addedBindings": [
+      "CATALOG_QUERY_DB",
+      "COVE_CATALOG_QUERY_DB_ID",
+      "READER_STATE_DB",
+      "COVE_READER_STATE_DB_ID"
+    ],
+    "totalBindingCount": 65,
+    "queue": {
+      "name": "cove-ops-http-buffer-v1",
+      "id": "ece32bca0ec243c3a96de89b26f748de",
+      "consumer": "cove-legal-authority-production",
+      "consumerId": "96eb4bcc87844cf08dd80ba36f50e8d3",
+      "deadLetterQueue": "cove-ops-http-buffer-v1-dlq",
+      "maxConcurrency": 1,
+      "batchSize": 30,
+      "maxWaitTimeMs": 5000,
+      "maxRetries": 3,
+      "retryDelaySeconds": 10,
+      "hostedDuplicateAndRetryVerified": true,
+      "liveDeliveryVerified": true
+    },
+    "deploymentId": "9fd103e3-514a-43a6-bb62-299633d9c5b8",
+    "codeOnlyRefresh": {
+      "previousServingOwnerVersion": "aaaa66c6-16c6-41f4-9239-e66a1d4797e0",
+      "providerBindingsIdentical": true,
+      "bindingCountPreserved": 65,
+      "runtimeSettingsIdentical": true,
+      "mergedSha": "fbddcbc450e6139fe15ef9121d85b07006b4da3c",
+      "testedTree": "b7870f03048eb362d651361e5b3cad1b4e15270c",
+      "artifactId": 16744435751,
+      "artifactSha256": "8a052a6edc3bed68fa0cd44df4698b0ea7453ad79d3fa65c15371e1a0942046f",
+      "refreshEnabled": false,
+      "activityEnabled": false,
+      "readinessVerified": true,
+      "guestCatalogSmokeVerified": true
+    },
+    "configurationOnlyRefresh": {
+      "previousServingOwnerVersion": "a5cdf601-3ffb-44c3-80d0-a16b6d8863e8",
+      "moduleHashIdentical": true,
+      "existingBindingsPreserved": 65,
+      "addedBinding": "COVE_CATALOG_QUERY_REFRESH_ENABLED",
+      "totalBindings": 66,
+      "runtimeSettingsIdentical": true,
+      "activityEnabled": false
+    },
+    "activityCutover": {
+      "previousServingOwnerVersion": "569c10e6-73a8-4a76-8449-2b1aacca57d1",
+      "existingBindingsPreserved": 66,
+      "addedBinding": "COVE_READER_ACTIVITY_ENABLED",
+      "totalBindings": 67,
+      "sameRoutingRollbackVersion": "a68cdcc7-d5e8-4306-8ccb-1889a1c7018f",
+      "mergedSha": "02b1b40b74a27836d30e23ef03206007786691b5",
+      "testedHead": "2c6fe62e78e7bf01d5ae8787a7769a3aee0f4f38",
+      "testedTree": "57cdfe3a00f2261d8d67d677a52861421783ccdc",
+      "artifactId": 16786011375,
+      "artifactSha256": "4496987615bd1b1ba12c595054727ac3b56ae40b815d651ea82ed530292b38fa",
+      "providerModuleMatchesFinalTestedBuild": true,
+      "all24WorkflowsPassed": true,
+      "refreshEnabled": true,
+      "activityEnabled": true,
+      "guestCatalogSmokeVerified": true,
+      "authenticatedProductionVerified": false
+    }
+  },
+  "previousAuthenticationPerformanceRelease": {
     "deployedSourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a",
     "testedPullRequest": 1053,
     "testedHead": "bca77d562ae74d246564fa01f50d0e2790180bbc",
@@ -1243,5 +1407,66 @@
         }
       ]
     }
+  },
+  "authenticationCriticalPathRelease": {
+    "sourceSha": "f60e368f926ce1f8a2f1c320059fca1d500c4e64",
+    "ownerVersion": "90f8ffe2-2660-404d-b430-5340cf1e97c3",
+    "ownerDeploymentId": "73757d48-dd01-4d44-9cee-12df52bb9271",
+    "activatedAt": "2026-12-15T05:02:16.163965Z",
+    "all14CandidateWorkflowsPassed": true,
+    "nativeOwnerRegressionRunId": 49466176328,
+    "authFixture": {
+      "warmProviderRequests": 0,
+      "warmPrimaryGateReads": 1,
+      "warmReceiptWrites": 0,
+      "rotationRefreshRevocationPassed": true
+    },
+    "migration": {
+      "path": "drizzle/0092_auth_provider_verification_receipt.sql",
+      "sha256": "11a2efdaa1991953f9ef57ccf951c1c93750ca12510102f249360d1f235c7d4f",
+      "databaseId": "4bd657ac-8789-403e-a28c-93aba8d0a989",
+      "journalId": 96,
+      "appliedAt": "2026-12-15T04:59:19Z",
+      "column": "provider_verified_at",
+      "type": "TEXT",
+      "nullable": true,
+      "existingSessions": 11,
+      "preGrantedVerificationReceipts": 0,
+      "verified": true
+    },
+    "postDeploymentPublicSmoke": [
+      {
+        "path": "/",
+        "status": 200,
+        "headersMs": 284
+      },
+      {
+        "path": "/api/fore/auth/options",
+        "status": 200,
+        "headersMs": 148
+      },
+      {
+        "path": "/api/fore/account",
+        "status": 200,
+        "headersMs": 118
+      },
+      {
+        "path": "/api/fore/account/collection?kind=library",
+        "status": 401,
+        "headersMs": 227
+      },
+      {
+        "path": "/api/fore/catalog?sort=popular&page=1&limit=24",
+        "status": 200,
+        "headersMs": 454
+      }
+    ],
+    "allPublicSmokePassed": true,
+    "realIssuedJwtAndAuthenticatedPerformanceVerified": false,
+    "productionNativeWorkloadAcceptanceVerified": false,
+    "previousCodeRollbackVersion": "53b96061-a575-4322-8f51-c026da049d90",
+    "rollbackSchemaCompatible": true,
+    "readinessVerifiedOnAllThreeTransitions": true,
+    "artifactHandoffRunId": 49467418050
   }
 }
