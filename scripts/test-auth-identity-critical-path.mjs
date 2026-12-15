@@ -44,11 +44,10 @@ let writes = 0;
 let refreshToken;
 
 async function signingKey() {
-  const pair = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"],
-  );
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
   const jwk = {
     ...(await crypto.subtle.exportKey("jwk", pair.publicKey)),
     kid: randomUUID(),
@@ -75,10 +74,7 @@ async function token(key = key1, patch = {}, accept = true) {
     user_metadata: { full_name: "Fixture" },
     ...patch,
   };
-  const prefix = [
-    { alg: "ES256", typ: "JWT", kid: key.jwk.kid },
-    body,
-  ]
+  const prefix = [{ alg: "ES256", typ: "JWT", kid: key.jwk.kid }, body]
     .map((value) => Buffer.from(JSON.stringify(value)).toString("base64url"))
     .join(".");
   const signature = await crypto.subtle.sign(
@@ -312,7 +308,9 @@ try {
   assert.equal((await auth.handle("/auth/logout")).status, 200);
   assert.equal(logoutCalls, 1);
   assert.equal(await read(), null, "a replayed unexpired token cannot bypass Cove logout");
-  console.log("PASS: rotation, refresh, malformed claims, disabled accounts, DB/provider failure, sensitive routes and logout replay");
+  console.log(
+    "PASS: rotation, refresh, malformed claims, disabled accounts, DB/provider failure, sensitive routes and logout replay",
+  );
 } finally {
   globalThis.fetch = originalFetch;
   db.close();

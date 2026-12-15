@@ -60,7 +60,10 @@ async function proveEstablishedIdentity(context) {
     assert.ok(sample.providerRequests <= 1);
     samples.push(sample);
   }
-  assert.ok(samples.some((sample) => sample.providerRequests === 0), "No warm JWT verification");
+  assert.ok(
+    samples.some((sample) => sample.providerRequests === 0),
+    "No warm JWT verification",
+  );
   return samples;
 }
 

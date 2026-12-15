@@ -504,7 +504,9 @@ export async function createAuth(request: Request, env: CoveEnv) {
           registered: false,
           username: gate.username || undefined,
           aal: level === "aal2" ? "aal2" : level === "aal1" ? "aal1" : null,
-          authProvider: String(u.app_metadata?.provider || u.identities?.[0]?.provider || "supabase"),
+          authProvider: String(
+            u.app_metadata?.provider || u.identities?.[0]?.provider || "supabase",
+          ),
           authSubject: String(u.id || ""),
           sessionFingerprint: fp,
         };

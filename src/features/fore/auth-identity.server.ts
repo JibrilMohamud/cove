@@ -147,7 +147,9 @@ export async function verifiedSessionClaims(auth: ClaimsClient, providerUrl: str
       aal: c.aal === "aal2" ? ("aal2" as const) : ("aal1" as const),
       provider: c.app_metadata.provider,
       name:
-        typeof c.user_metadata?.full_name === "string" ? c.user_metadata.full_name.slice(0, 80) : "",
+        typeof c.user_metadata?.full_name === "string"
+          ? c.user_metadata.full_name.slice(0, 80)
+          : "",
       fingerprint: [...hash].map((x) => x.toString(16).padStart(2, "0")).join(""),
     };
   } catch {
