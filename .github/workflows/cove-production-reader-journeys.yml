@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_main_sha && inputs.confirm_production_qa
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && inputs.confirm_production_qa
     environment: cove-production-release-audit
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -31,15 +31,27 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Require successful isolated native acceptance of current main
+      - name: Require successful native acceptance and unchanged deployed application
         env:
+          REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
           RUN_ID: ${{ inputs.native_run }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '.head_sha==$sha and .head_branch=="main" and .path==".github/workflows/cove-workload-native-acceptance.yml" and .event=="workflow_dispatch" and .conclusion=="success"'
+          if [[ "$GITHUB_SHA" != "$REVIEWED_SHA" ]]; then
+            # Only these exact QA test files may differ from the deployed, accepted source.
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$REVIEWED_SHA...$GITHUB_SHA" --jq .status)"
+            [[ "$status" == ahead || "$status" == identical ]]
+            git fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
+            git diff --exit-code "$REVIEWED_SHA" "$GITHUB_SHA" -- . \
+              ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
+              ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
+              ':(exclude,top)scripts/browser-qa/sharing.spec.mjs'
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$REVIEWED_SHA" '.head_sha==$sha and .head_branch=="main" and .path==".github/workflows/cove-workload-native-acceptance.yml" and .event=="workflow_dispatch" and .conclusion=="success"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e 'any(.jobs[]; .name=="hosted-native-acceptance" and .conclusion=="success")'
       - uses: actions/setup-node@v6
         with: { node-version: "22", cache: npm }

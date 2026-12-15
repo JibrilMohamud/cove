@@ -31,6 +31,46 @@ export async function customerCheck(browser, credentials, record) {
     assert(account.user?.id);
     return { page, call, account };
   }
+  async function openReadablePage(page, bookId, reload = false) {
+    if (reload) await page.reload({ waitUntil: "domcontentloaded" });
+    else
+      await page.goto(origin + "/read/" + encodeURIComponent(bookId), {
+        waitUntil: "domcontentloaded",
+      });
+    await page.waitForFunction(
+      () => {
+        if (!performance.getEntriesByName("cove-reader-ready").length) return false;
+        return Array.from(document.querySelectorAll(".epub-container iframe")).some((frame) => {
+          const body = frame.contentDocument?.body;
+          const box = frame.getBoundingClientRect();
+          return (
+            box.width > 0 &&
+            box.height > 0 &&
+            !!body &&
+            (!!(body.innerText || body.textContent || "").trim() ||
+              !!body.querySelector("img, svg, image"))
+          );
+        });
+      },
+      undefined,
+      { timeout: 45000 },
+    );
+  }
+  async function savedBrowserPosition(client, collection, productId) {
+    const deadline = Date.now() + 30000;
+    do {
+      const item = (await client.call(collection)).items.find((x) => x.productId === productId);
+      if (
+        item &&
+        /^epubcfi\(.+!.+\)$/.test(item.cfi || "") &&
+        Number.isInteger(item.version) &&
+        item.version > 0
+      )
+        return item;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } while (Date.now() < deadline);
+    throw Error("Reader did not persist a real EPUB location");
+  }
   try {
     const a = await device("buyer"),
       b = await device("outsider");
@@ -56,11 +96,23 @@ export async function customerCheck(browser, credentials, record) {
     assert(book, "No unused downloadable public-domain QA edition");
     const bookId = book.id,
       productId = book.productId,
-      cfi = "epubcfi(/6/2)",
       label = randomUUID();
     const collection = "/account/collection?kind=library&bookId=" + encodeURIComponent(bookId);
     assert(!(await a.call(collection)).items.length && !(await b.call(collection)).items.length);
-    const position = { bookId, cfi, status: "reading", expectedVersion: 0, progress: 0.35 };
+    // Obtain a real navigable CFI from the deployed reader, not a synthetic package-only CFI.
+    await openReadablePage(a.page, bookId);
+    await savedBrowserPosition(a, collection, productId);
+    await a.page.close();
+    const saved = await savedBrowserPosition(a, collection, productId);
+    const cfi = saved.cfi;
+    record("browser opened EPUB and persisted genuine initial location");
+    const position = {
+      bookId,
+      cfi,
+      status: "reading",
+      expectedVersion: saved.version,
+      progress: 0.35,
+    };
     await a.call("/library", position);
     await a.call("/library", position, "POST", [409]);
     const note = await a.call("/annotations", { bookId, cfi, quote: book.title, note: label });
@@ -140,13 +192,11 @@ export async function customerCheck(browser, credentials, record) {
     );
     assert(download.ok() && (await download.body()).subarray(0, 4).toString("hex") === "504b0304");
     const page = second.page;
-    await page.goto(origin + "/read/" + encodeURIComponent(bookId), {
-      waitUntil: "domcontentloaded",
-    });
-    await page.locator(".epub-container iframe").first().waitFor({ timeout: 45000 });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.locator(".epub-container iframe").first().waitFor({ timeout: 45000 });
-    record("authorized download and reader reload");
+    record("authorized EPUB download");
+    await openReadablePage(page, bookId);
+    record("authenticated second-device reader restored");
+    await openReadablePage(page, bookId, true);
+    record("authenticated reader reload");
     const editions = (await a.call("/audiobooks")).results;
     const selected = editions.find((e) => e.coverage.preparedTracks > 0) ?? editions[0];
     const audio = "/audio/" + selected.id,
@@ -207,7 +257,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
       env.GITHUB_REF === "refs/heads/main" &&
       env.GITHUB_REPOSITORY === "JibrilMohamud/cove" &&
-      env.GITHUB_SHA === env.REVIEWED_SHA,
+      /^[0-9a-f]{40}$/.test(env.GITHUB_SHA || "") &&
+      /^[0-9a-f]{40}$/.test(env.REVIEWED_SHA || ""),
   );
   const credentials = {};
   for (const role of ["buyer", "outsider"]) {
@@ -219,7 +270,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   assert(credentials.buyer.login.toLowerCase() !== credentials.outsider.login.toLowerCase());
   const browser = await chromium.launch();
-  const report = { sha: env.GITHUB_SHA, completed: [], passed: false };
+  const report = {
+    sha: env.GITHUB_SHA,
+    deployedSha: env.REVIEWED_SHA,
+    completed: [],
+    passed: false,
+  };
   try {
     await customerCheck(browser, credentials, (step) => report.completed.push(step));
     report.passed = true;
