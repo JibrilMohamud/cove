@@ -300,24 +300,34 @@ console.log(
       "UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1",
     )
     .run(epoch);
+  let sessions = 0,
+    batches = 0;
   let canonicalReads = 0;
   let duplicateCountQueries = 0;
   function session(store) {
     return {
       withSession(mode) {
-        assert.equal(mode, "first-primary");
+        assert.equal(mode, store === primary ? "first-primary" : "first-unconstrained");
+        if (store === independent) sessions++;
         return {
+          batch(statements) {
+            batches++;
+            return statements.map((s) => s.all());
+          },
           prepare(sql) {
             if (store === primary && !sql.includes("cove_query_revision")) canonicalReads++;
             if (sql.startsWith("SELECT COUNT(*) AS total")) duplicateCountQueries++;
             const stmt = store.prepare(sql);
-            return {
-              first: () => stmt.get(),
-              bind: (...args) => ({
-                first: () => stmt.get(...args),
-                all: () => ({ results: stmt.all(...args) }),
+            const prepared = (...args) => ({
+              bind: prepared,
+              first: () => stmt.get(...args),
+              all: () => ({
+                success: true,
+                results: stmt.all(...args),
+                meta: { served_by_primary: store === primary, rows_written: 0, changes: 0 },
               }),
-            };
+            });
+            return prepared();
           },
         };
       },
@@ -328,10 +338,10 @@ console.log(
     CATALOG_QUERY_DB: session(independent),
     COVE_CATALOG_QUERY_DB_ID: "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
   };
-  async function browse(params) {
+  async function browse(params, headers = {}) {
     const response = await quarantineCatalogPresentationResponse(
       new Request("https://fixture.invalid/api/fore/catalog?" + params, {
-        headers: { "x-cove-client-country": "US" },
+        headers: { "x-cove-client-country": "US", ...headers },
       }),
       isolatedEnv,
     );
@@ -339,6 +349,14 @@ console.log(
     return response.json();
   }
   const baseline = await browse("sort=popular&limit=1");
+  assert.equal(sessions, 1);
+  assert.deepEqual(await browse("sort=popular&limit=1"), baseline);
+  assert.equal(sessions, 1);
+  await browse("sort=popular&limit=1", { cookie: "session=private" });
+  await browse("sort=popular&limit=1", { authorization: "Bearer private" });
+  assert.equal(sessions, 3);
+  assert.equal((await browse("sort=popular&limit=1", { "x-cove-client-country": "AU" })).count, 0);
+  assert.equal(sessions, 4);
   assert.equal(baseline.count, 3);
   assert.equal(baseline.facets.languages.length, 2);
   assert.equal((await browse("category=Fiction&limit=1")).count, 3);
@@ -377,6 +395,8 @@ console.log(
   assert.equal((await browse("deferCount=1&limit=1")).facets, undefined);
   assert.equal(duplicateCountQueries, 0);
   assert.equal(canonicalReads, 0);
+  assert.ok(batches > 0);
+  assert.equal((await browse("language=en")).count, 2);
   primary.exec("DELETE FROM edition_languages WHERE language_code='en'");
   assert.equal((await browse("language=en")).count, 0);
   assert.ok(canonicalReads > 0);

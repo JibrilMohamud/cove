@@ -115,10 +115,23 @@ export function CoveProvider({
       history.replaceState(null, "", location.pathname);
     }
   }, []);
+  const accountRequest = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      reloadVersion.current++;
+      accountRequest.current?.abort();
+    },
+    [],
+  );
   const reload = useCallback(async () => {
+    accountRequest.current?.abort();
+    const controller = new AbortController();
+    accountRequest.current = controller;
     const version = ++reloadVersion.current;
     try {
-      const next = await api<AccountData>("/account");
+      const next = await api<AccountData>("/account", "GET", undefined, {
+        signal: controller.signal,
+      });
       if (version !== reloadVersion.current) return;
       const nextAccount = next.user?.id || null;
       await setOfflineAccount(nextAccount).catch(() => {});
@@ -138,6 +151,7 @@ export function CoveProvider({
       setErrorRequestId(e instanceof CoveRequestError ? e.requestId : null);
       if (e instanceof CoveRequestError && [401, 403].includes(e.status)) {
         await setOfflineAccount(null).catch(() => {});
+        if (version !== reloadVersion.current) return;
         queryClient.clear();
         lastAccount.current = null;
         setData({ user: null, library: [], annotations: [], bookmarks: [], definitions: [] });
@@ -173,10 +187,10 @@ export function CoveProvider({
       unregister?.();
     };
   }, [reload]);
+  const userId = data.user?.id;
   useEffect(() => {
-    if (!data.user) return;
+    if (!userId) return;
     let disposed = false;
-    const userId = data.user.id;
     const flush = () => {
       // Only signed-in browsers need offline mutation replay. A logout can
       // unmount this effect while the chunks are loading: never replay for
@@ -197,7 +211,7 @@ export function CoveProvider({
       disposed = true;
       window.removeEventListener("online", flush);
     };
-  }, [data.user]);
+  }, [userId]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (

@@ -74,7 +74,7 @@ export function classify(item, revision, expected, digest) {
   assert.equal(typeof o.ingress, "string");
   if (
     o.status === 409 &&
-    b.schema === "cove.query-placement-rejected.v3" &&
+    b.schema === "cove.query-placement-rejected.v4" &&
     b.expected === expected &&
     b.colo !== expected &&
     b.upstreamRequests === 0 &&
@@ -83,7 +83,7 @@ export function classify(item, revision, expected, digest) {
     return { kind: "route-rejected" };
   if (
     o.status === 429 &&
-    b.schema === "cove.query-placement-rate-limited.v3" &&
+    b.schema === "cove.query-placement-rate-limited.v4" &&
     b.expected === expected &&
     b.colo === expected &&
     b.upstreamRequests === 0 &&
@@ -91,13 +91,15 @@ export function classify(item, revision, expected, digest) {
   )
     return { kind: "rate-rejected" };
   assert.equal(o.status, 200);
-  assert.equal(b.schema, "cove.query-placement.v3");
+  assert.equal(b.schema, "cove.query-placement.v4");
   assert.equal(b.colo, expected);
   assert.ok(colos.includes(b.colo));
   assert.match(b.receipt, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
   assert.equal(b.rows.length, requiredPairs);
   for (const pair of b.rows) {
-    for (const arm of [pair.edge, pair.smart]) {
+    for (const arm of [pair.edge, pair.smart, pair.regional]) {
+      assert.equal(typeof arm.primary, "boolean");
+      assert.ok(Number.isFinite(arm.sql) && arm.sql >= 0);
       assert.match(arm.digest, /^[a-f0-9]{64}$/);
       digest ??= arm.digest;
       assert.equal(arm.digest, digest);
@@ -199,7 +201,7 @@ export async function collectPlacement({
   const receipts = new Set();
   const ids = new Set();
   const report = {
-    schema: "cove.query-placement-campaign.v3",
+    schema: "cove.query-placement-campaign.v4",
     revision,
     methodology: "12 alternating paired service calls per actual-ingress receipt",
     budget: { limit: budget, reserved: 0 },
@@ -300,11 +302,13 @@ export async function collectPlacement({
   } finally {
     for (const [colo, samples] of Object.entries(rows)) {
       const stats = {};
-      for (const mode of ["edge", "smart"]) {
+      for (const mode of ["edge", "smart", "regional"]) {
         const ms = samples.map((r) => r[mode].ms).sort((a, b) => a - b);
         stats[mode] = {
           p50: ms[Math.ceil(ms.length * 0.5) - 1] ?? null,
           p95: ms[Math.ceil(ms.length * 0.95) - 1] ?? null,
+          replicas: samples.filter((r) => r[mode].primary === false).length,
+          regions: [...new Set(samples.map((r) => r[mode].region))],
           placement: [...new Set(samples.map((r) => r[mode].placement))],
         };
       }

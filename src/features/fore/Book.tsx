@@ -423,7 +423,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       ),
     enabled: recommendationsEnabled && !!recVisitor && !!b?.productId,
     staleTime: 5 * 60_000,
-    retry: 1,
+    retry: false,
   });
   useEffect(() => {
     if (recommendationsEnabled && recVisitor && b?.productId) {

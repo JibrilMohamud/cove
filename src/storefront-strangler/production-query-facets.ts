@@ -155,8 +155,10 @@ export async function queryFacetsWithCount(
     );
     groups.set(id, group);
   }
-  for (const { where, binds, fields, source } of groups.values()) {
-    const row = await db
+  // Each distinct self-exclusion is one statement. Submit the independent
+  // statements together and validate the entire transaction before use.
+  const statements = Array.from(groups.values(), ({ where, binds, fields, source }) =>
+    db
       .prepare(
         "WITH candidate AS MATERIALIZED (SELECT d.product_id,e.id edition_id,p.format,pub.name publisher,d.availability,d.price_minor,d.currency" +
           source +
@@ -165,8 +167,34 @@ export async function queryFacetsWithCount(
           ") SELECT " +
           fields.join(","),
       )
-      .bind(...binds, ...params)
-      .first<Record<string, string | number | null>>();
+      .bind(...binds, ...params),
+  );
+  type Aggregate = Record<string, string | number | null>;
+  if (statements.length > 7) throw Error("catalog_facets_unbounded");
+  const rows: (Aggregate | null)[] = [];
+  if (statements.length > 1 && typeof db.batch === "function") {
+    const receipts = (await db.batch(statements)) as {
+      success: boolean;
+      results: Aggregate[];
+      meta?: { rows_written?: number; changes?: number };
+    }[];
+    if (!Array.isArray(receipts) || receipts.length !== statements.length)
+      throw Error("catalog_facets_incomplete");
+    for (const r of receipts) {
+      if (
+        !r.success ||
+        r.meta?.rows_written ||
+        r.meta?.changes ||
+        !Array.isArray(r.results) ||
+        r.results.length !== 1
+      )
+        throw Error("catalog_facets_invalid");
+      rows.push(r.results[0]);
+    }
+  } else {
+    for (const statement of statements) rows.push(await statement.first<Aggregate>());
+  }
+  for (const row of rows) {
     if (!row) throw Error("catalog_facet_missing");
     for (const [name, value] of Object.entries(row)) {
       if (name === "total") {

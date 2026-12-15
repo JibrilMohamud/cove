@@ -59,7 +59,7 @@ assert.match(cache, /data\.facetsPending === true \|\| data\.countPending === tr
 assert.match(store, /countPending\?: boolean/);
 assert.match(
   store,
-  /query\.state\.data\?\.facetsPending \|\| query\.state\.data\?\.countPending \? 5_000 : false/,
+  /refetchInterval: \(query\) =>\s*!query\.state\.error && \(query\.state\.data\?\.facetsPending \|\| query\.state\.data\?\.countPending\)\s*\? Math\.min\(60000, 5000 \* 2 \*\* Math\.min\(4, query\.state\.dataUpdateCount - 1\)\)\s*: false/,
 );
 assert.match(store, /disabled=\{!catalogDisplay\?\.next\}/);
 assert.match(api, /input\.page \* result\.limit < result\.count/);
