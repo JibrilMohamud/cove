@@ -81,7 +81,10 @@ function fixture() {
 test("exactly two synchronized 2,000-request cohorts pass without relaxing latency gates", () => {
   const shards = fixture();
   const phases = aggregateFleet(shards, run);
-  assert.deepEqual(phases.map((phase) => phase.offered), [2000, 2000]);
+  assert.deepEqual(
+    phases.map((phase) => phase.offered),
+    [2000, 2000],
+  );
   assert.ok(phases.every((phase) => phase.passed));
   assert.equal(phases[0].rows.at(-1).scheduledAtMs - phases[0].start, 19990);
   assert.equal(phases[1].start - phases[0].start, 90000);

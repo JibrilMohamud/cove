@@ -62,7 +62,10 @@ export function planFleet(artifacts, attempt) {
     return { shard, egress: match[2], createdAt };
   });
   members.sort((a, b) => a.shard - b.shard);
-  assert.ok(members.every((member, index) => member.shard === index), "Fleet shard missing");
+  assert.ok(
+    members.every((member, index) => member.shard === index),
+    "Fleet shard missing",
+  );
   assert.equal(
     new Set(members.map((member) => member.egress)).size,
     FLEET_SIZE,
