@@ -89,6 +89,8 @@ test("exactly two synchronized 2,000-request cohorts pass without relaxing laten
   shards[0].phases[0][0].status = 503;
   assert.equal(aggregateFleet(shards, run)[0].passed, false);
   shards[0].phases[0][0].status = 200;
+  shards[0].phases[0][0].ttfbMs = null;
+  assert.equal(aggregateFleet(shards, run)[0].passed, false);
   shards[0].phases[0][0].ttfbMs = 1500;
   assert.equal(aggregateFleet(shards, run)[0].passed, false);
   shards[0].phases[0][0].ttfbMs = 100;

@@ -183,6 +183,8 @@ export function aggregateFleet(shards, run) {
         const valid =
           row.valid === true &&
           row.status === 200 &&
+          Number.isFinite(row.ttfbMs) &&
+          row.ttfbMs >= 0 &&
           row.htmlContentType === true &&
           Number.isInteger(row.cards) &&
           row.cards > 0;

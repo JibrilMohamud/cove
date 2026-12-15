@@ -140,6 +140,15 @@ jobs:
           }
           assert.equal(snapshot.versions.owner.deployment, receipt.ownerDeploymentId);
           assertSafePair(observed.owner, observed.gateway);
+          // Bind the distributed workload plan to the actual live public cap.
+          snapshot.storefrontRateLimits = {};
+          for (const role of ["owner", "frontend"]) {
+            const limiter = observed[role].bindings.find((binding) => binding.name === "COVE_STOREFRONT_READ_LIMITER");
+            assert.equal(limiter?.type, "ratelimit");
+            assert.equal(limiter?.simple?.limit, 180);
+            assert.equal(limiter?.simple?.period, 60);
+            snapshot.storefrontRateLimits[role] = { limit: limiter.simple.limit, period: limiter.simple.period };
+          }
           const base = root + "scripts/" + m.owner.script;
           const ingress = await get(base + "/subdomain");
           assert.ok(ingress.enabled === false && ingress.previews_enabled === false, "Owner preview drift");
@@ -347,6 +356,15 @@ jobs:
           }
           assert.equal(snapshot.versions.owner.deployment, receipt.ownerDeploymentId);
           assertSafePair(observed.owner, observed.gateway);
+          // Bind the distributed workload plan to the actual live public cap.
+          snapshot.storefrontRateLimits = {};
+          for (const role of ["owner", "frontend"]) {
+            const limiter = observed[role].bindings.find((binding) => binding.name === "COVE_STOREFRONT_READ_LIMITER");
+            assert.equal(limiter?.type, "ratelimit");
+            assert.equal(limiter?.simple?.limit, 180);
+            assert.equal(limiter?.simple?.period, 60);
+            snapshot.storefrontRateLimits[role] = { limit: limiter.simple.limit, period: limiter.simple.period };
+          }
           const base = root + "scripts/" + m.owner.script;
           const ingress = await get(base + "/subdomain");
           assert.ok(ingress.enabled === false && ingress.previews_enabled === false, "Owner preview drift");

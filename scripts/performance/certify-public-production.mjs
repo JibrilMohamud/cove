@@ -58,7 +58,11 @@ export async function sample(launchDelayMs = 0, fetcher = fetch) {
     ttfbMs = performance.now() - start;
     status = r.status;
     const ray = safeCloudflareRay(r.headers);
-    details = { ray, colo: ray?.split("-").at(-1) || null };
+    details = {
+      ray,
+      colo: ray?.split("-").at(-1) || null,
+      providerChallenge: r.headers.get("cf-mitigated") === "challenge",
+    };
     const html = await r.text();
     const contentType = r.headers.get("content-type") || "";
     details = {
@@ -236,13 +240,12 @@ async function browserLab() {
           });
           assert.equal(response?.status(), 200);
           await page.locator(".book-card").first().waitFor({ timeout: 15000 });
-          // The production thin storefront is server-rendered HTML with a
-          // module script, not the React shell. Check actual interactivity
-          // after capturing LCP so the readiness interaction cannot skew it.
+          // Both storefront implementations publish the readiness marker.
+          // Also exercise the native module's actual control after capturing
+          // LCP so the interaction cannot skew the timing.
           const timing = response.headers()["server-timing"] || "";
           const thin = timing.split(",").some((part) => part.trim() === "cove_native_thin;dur=0");
-          if (!thin)
-            await page.locator('html[data-cove-client-ready="true"]').waitFor({ timeout: 15000 });
+          await page.locator('html[data-cove-client-ready="true"]').waitFor({ timeout: 15000 });
           await page.waitForTimeout(2500);
           const row = await page.evaluate(() => ({
             ttfbMs: performance.getEntriesByType("navigation")[0]?.responseStart,
@@ -308,7 +311,10 @@ export async function certifyPublicProduction() {
   };
   mkdirSync("artifacts/final-release", { recursive: true });
   const save = () =>
-    writeFileSync("artifacts/final-release/performance.json", JSON.stringify(report, null, 2) + "\n");
+    writeFileSync(
+      "artifacts/final-release/performance.json",
+      JSON.stringify(report, null, 2) + "\n",
+    );
   save();
   for (const count of [1, 4, 8, 16, 32]) {
     const result = assessPublicSamples(
