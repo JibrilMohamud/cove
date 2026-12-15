@@ -439,9 +439,11 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
     throw Error("recovery_homepage_primary_unavailable");
   // Explicit batch statements must not be wrapped by the automatic grouping
   // proxy, and a rights-bearing batch must never hedge or reuse a receipt.
+  const metrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
+  const started = performance.now();
   const db = ownerFirstPaintReadDb(
     primary as Parameters<typeof ownerFirstPaintReadDb>[0],
-    undefined,
+    metrics,
     undefined,
     false,
   );
@@ -461,6 +463,14 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
       allowed = batch.allowed;
       return batch.metadata;
     },
+  );
+  console.info(
+    JSON.stringify({
+      event: "recovery_durable_homepage",
+      territory,
+      ...metrics,
+      wallMs: performance.now() - started,
+    }),
   );
   if (!response.ok) return response;
   return recoveryCatalogFromRows(
@@ -661,6 +671,41 @@ async function independentPopularMetadata(
   );
 }
 
+// Only anonymous, non-search metadata can enter this isolate-local cache.
+// Every reuse checks the canonical revision, then the caller obtains fresh
+// Durable Object authorization. Never store the enriched response.
+type Generation = { source_epoch: string; source_revision: number };
+const pages = new Map<string, Generation & { body: string; expires: number }>();
+function presentationKey(request: Request) {
+  const country = recoveryTerritory(request);
+  if (
+    request.method !== "GET" ||
+    !country ||
+    !["US", "AU"].includes(country) ||
+    request.headers.has("authorization") ||
+    request.headers.has("cookie")
+  )
+    return null;
+  const url = new URL(request.url);
+  if (url.search.length > 320 || url.pathname !== "/api/fore/catalog") return null;
+  for (const [field, value] of url.searchParams) {
+    if ((field === "search" || field === "q") && value === "") continue;
+    if (
+      !["page", "limit", "sort", "language", "currency", "deferCount", "format"].includes(field) ||
+      !/^[a-z0-9_-]{1,24}$/i.test(value)
+    )
+      return null;
+  }
+  return JSON.stringify(["metadata-v1", country, url.search]);
+}
+async function currentGeneration(env: ShadowCatalogEnv, generation: Generation) {
+  const live = await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
+    .withSession("first-primary")
+    .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")
+    .first<{ epoch: string; revision: number }>();
+  return live?.epoch === generation.source_epoch && live.revision === generation.source_revision;
+}
+
 /** Feature-gated customer integration. Unavailable, stale, mismatched and
  * unsupported independent reads retain the previous replica-eligible path.
  * Callers still run the original durable owner's fresh rights authorization. */
@@ -675,24 +720,82 @@ export async function quarantineCatalogPresentationResponse(
     !preview
   ) {
     try {
-      const db = (env.CATALOG_QUERY_DB as unknown as ShadowRevisionDb).withSession("first-primary");
-      const receipt = await db
+      const started = performance.now();
+      const key = presentationKey(request);
+      const cached = key ? pages.get(key) : undefined;
+      if (cached && key) {
+        if (cached.expires > Date.now() && (await currentGeneration(env, cached))) {
+          console.info(
+            JSON.stringify({
+              event: "recovery_catalog_query_hit",
+              cache: "hit",
+              ms: performance.now() - started,
+            }),
+          );
+          return new Response(cached.body, {
+            headers: { "content-type": "application/json", "cache-control": "private, no-store" },
+          });
+        }
+        pages.delete(key);
+      }
+      // Reuse this session for summary, page and facets so D1 advances
+      // its bookmark monotonically. Never transfer it across databases.
+      const db = (
+        env.CATALOG_QUERY_DB as unknown as {
+          withSession(mode: "first-unconstrained"): CatalogDB;
+        }
+      ).withSession("first-unconstrained");
+      const summary = (await db
         .prepare(
           "SELECT source_epoch,source_revision,s.* FROM cove_query_build CROSS JOIN cove_query_summary s WHERE singleton=1 AND state='verified' AND verified_at>0",
         )
-        .first<QuerySummary & { source_epoch: string; source_revision: number }>();
+        .all<QuerySummary & Generation>()) as {
+        results: (QuerySummary & Generation)[];
+        success: boolean;
+        meta?: { served_by_primary?: boolean; rows_written?: number; changes?: number };
+      };
+      const receipt = summary.results[0];
       if (
+        summary.success === true &&
+        summary.results.length === 1 &&
+        typeof summary.meta?.served_by_primary === "boolean" &&
+        !summary.meta.rows_written &&
+        !summary.meta.changes &&
         receipt &&
         /^[a-f0-9]{32}$/.test(receipt.source_epoch) &&
         Number.isSafeInteger(receipt.source_revision)
       ) {
         const response = await quarantineCatalogResponse(request, db, preview, true, receipt);
-        const live = await (env.PRIMARY_DB as unknown as ShadowRevisionDb)
-          .withSession("first-primary")
-          .prepare("SELECT epoch,revision FROM cove_query_revision WHERE singleton=1")
-          .first<{ epoch: string; revision: number }>();
-        if (live?.epoch === receipt.source_epoch && live.revision === receipt.source_revision) {
-          console.info(JSON.stringify({ event: "recovery_catalog_query_hit" }));
+        if (await currentGeneration(env, receipt)) {
+          if (key && response.ok) {
+            const body = await response.text();
+            if (body.length <= 65536) {
+              if (pages.size >= 64) pages.delete(pages.keys().next().value!);
+              pages.set(key, {
+                body,
+                source_epoch: receipt.source_epoch,
+                source_revision: receipt.source_revision,
+                expires: Date.now() + 30000,
+              });
+            }
+            console.info(
+              JSON.stringify({
+                event: "recovery_catalog_query_hit",
+                cache: "miss",
+                summaryPrimary: summary.meta.served_by_primary,
+                ms: performance.now() - started,
+              }),
+            );
+            return new Response(body, { headers: response.headers });
+          }
+          console.info(
+            JSON.stringify({
+              event: "recovery_catalog_query_hit",
+              cache: "bypass",
+              summaryPrimary: summary.meta.served_by_primary,
+              ms: performance.now() - started,
+            }),
+          );
           return response;
         }
       }

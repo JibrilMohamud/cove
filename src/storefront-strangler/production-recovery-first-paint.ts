@@ -51,10 +51,7 @@ export async function productionRecoveryFirstPaint(
   let catalogMs = 0;
   const catalog = (async () => {
     try {
-      // This release is scoped to the measured US storefront. The AU
-      // primary page plan is significantly more expensive, so preserve
-      // the existing detached metadata path for that market.
-      if (country === "US") return await recoveryOwnerHomepage(env, country);
+      if (country === "US" || country === "AU") return await recoveryOwnerHomepage(env, country);
       const metadata = await quarantineCatalogPresentationResponse(catalogRequest, env, true);
       return await recoveryCatalog(env, catalogRequest, metadata);
     } finally {

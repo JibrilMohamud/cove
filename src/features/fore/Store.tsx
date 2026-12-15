@@ -1258,7 +1258,10 @@ export function StorePage({
       ),
     enabled: !fastAnonymousHome || (typeof window !== "undefined" && taxonomyRequested),
     staleTime: 30 * 60_000,
-    refetchInterval: (query) => (query.state.data?.countsPending ? 5_000 : false),
+    refetchInterval: (query) =>
+      query.state.data?.countsPending && !query.state.error
+        ? Math.min(60000, 5000 * 2 ** Math.min(4, query.state.dataUpdateCount - 1))
+        : false,
     gcTime: typeof window === "undefined" ? Infinity : 60 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -1355,7 +1358,9 @@ export function StorePage({
     // while one background lease refreshes labels. Retry the real catalog
     // until complete; never cache or treat an empty shell as definitive.
     refetchInterval: (query) =>
-      query.state.data?.facetsPending || query.state.data?.countPending ? 5_000 : false,
+      !query.state.error && (query.state.data?.facetsPending || query.state.data?.countPending)
+        ? Math.min(60000, 5000 * 2 ** Math.min(4, query.state.dataUpdateCount - 1))
+        : false,
     gcTime: typeof window === "undefined" ? Infinity : 60 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
