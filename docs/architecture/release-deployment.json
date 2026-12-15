@@ -1213,6 +1213,35 @@
       "verified": true
     },
     "productionCapacityCertified": false,
-    "unrestrictedCommerceReleaseCertified": false
+    "unrestrictedCommerceReleaseCertified": false,
+    "immutableOwnerMetadataProof": {
+      "schema": "cove.immutable-owner-metadata-proof.v1",
+      "providerModuleBytesVerified": true,
+      "verifiedModuleSha256": "fbc3190a92108a41f1f15f7168971dcb7ee3a1f2b734521d80c80f9396e4207d",
+      "verifiedAt": "2026-12-15T01:26:24.254Z",
+      "bindingCount": 67,
+      "bindingsSha256": "61d47368bf19890e68621fc4bd2204c4ef5995e0e6e559fbc550a57e19dc78fe",
+      "runtimeMetadataSha256": "55d18adb63c5e02f0d339d3c9cc349a4cc74346d73d83aa6fd123df3a5fcf9ab",
+      "versions": [
+        {
+          "role": "owner",
+          "id": "53b96061-a575-4322-8f51-c026da049d90",
+          "etag": "14c36e6d220018610675d1f8f58cb797555d7d86e0be59ba359c393fee01e8d9",
+          "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a"
+        },
+        {
+          "role": "companion",
+          "id": "011c1b86-e832-4579-862f-ed53dd6e07e7",
+          "etag": "14c36e6d220018610675d1f8f58cb797555d7d86e0be59ba359c393fee01e8d9",
+          "sourceSha": "d5794e71ab16a0217eb82b5bdb41282a27a7da4a"
+        },
+        {
+          "role": "previous",
+          "id": "d1b0252f-9472-41fb-af10-f3a7f35ee076",
+          "etag": "bc0df96a25558ef499174eaa5d56895ad8d7f65050ce1f891028d35f18569d0e",
+          "sourceSha": "ab5f25f384850c7cf675e45494eb95b7c2796e15"
+        }
+      ]
+    }
   }
 }
