@@ -4,7 +4,7 @@ import {test} from "node:test";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {build} from "esbuild";
-import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,seedBatch} from "./workload-native-fixture.mjs";
+import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,SEED_BATCH,seedBatch,verifySeed} from "./workload-native-fixture.mjs";
 import {PROTOCOL,PROTOCOL_HEADER,commandOptions} from "./workload-native-protocol.mjs";
 import {MAILBOX_PROTOCOL,CRON,MAILBOX_SCHEMA,COMMAND_INSERT,COMMAND_READ,decodeCommandReceipt,REBUILD_BATCH} from "./workload-native-mailbox.mjs";
 
@@ -35,9 +35,9 @@ test("exact hosted fixture and actual bundled Worker complete all acceptance pha
     for(const db of [source,target]){
       db.exec(catalog("0001_candidate.sql"));db.exec(DIMENSIONS);
       db.exec("BEGIN");
-      for(let lo=1;lo<=DOCUMENTS;lo+=2000)db.exec(seedBatch(lo,Math.min(lo+1999,DOCUMENTS)));
+      for(let lo=1;lo<=DOCUMENTS;lo+=SEED_BATCH)db.exec(seedBatch(lo,Math.min(lo+SEED_BATCH-1,DOCUMENTS)));
       db.exec("COMMIT");
-      assert.equal(one(db,"SELECT COUNT(*) n FROM catalog_search_documents").n,DOCUMENTS);
+      await verifySeed(query=>one(db,query));
     }
     source.exec("ALTER TABLE asset_versions ADD COLUMN asset_id TEXT");
     source.exec(ACTIVITY_SOURCE_SCHEMA);
