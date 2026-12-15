@@ -1,5 +1,10 @@
 name: Cove production performance acceptance
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/cove-production-performance-acceptance.yml"
+      - "scripts/performance/certify-public-production.mjs"
+      - "scripts/performance/public-production-capacity-fleet*.mjs"
   workflow_dispatch:
     inputs:
       confirm_production_performance:
@@ -14,7 +19,19 @@ concurrency:
   group: cove-production-performance-acceptance
   cancel-in-progress: false
 jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - run: node --test scripts/performance/public-production-capacity-fleet.test.mjs
   accept:
+    needs: contract
+    outputs:
+      load_ready: ${{ steps.cohorts.outputs.ready }}
     if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && inputs.confirm_production_performance
     environment: cove-production-release-audit
     runs-on: ubuntu-24.04
@@ -42,7 +59,10 @@ jobs:
             ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
             ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
             ':(exclude,top)scripts/browser-qa/sharing.spec.mjs' \
-            ':(exclude,top).github/workflows/cove-production-performance-acceptance.yml'
+            ':(exclude,top).github/workflows/cove-production-performance-acceptance.yml' \
+            ':(exclude,top)scripts/performance/certify-public-production.mjs' \
+            ':(exclude,top)scripts/performance/public-production-capacity-fleet.mjs' \
+            ':(exclude,top)scripts/performance/public-production-capacity-fleet.test.mjs'
           check_receipt() {
             local key="$1" sha="$2" path="$3" job="$4" run artifact digest
             run=$(jq -er ".productionPerformanceRelease.$key.runId" "$manifest")
@@ -183,33 +203,231 @@ jobs:
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
           SNAPSHOT_PATH: artifacts/final-release/deployment-before.json
         run: node --input-type=module < "$RUNNER_TEMP/cove-production-snapshot.mjs"
-      - name: Run existing strict production performance certification
+      - name: Collect real storefront, geographic and browser diagnostics
+        id: diagnostics
+        continue-on-error: true
+        run: node scripts/performance/certify-public-production.mjs --diagnostics
+      - name: Admit fleet only after all single-runner cohorts pass
+        id: cohorts
+        shell: bash
+        run: |
+          if jq -e '.cohorts | length == 5 and all(.[]; .passed == true)' artifacts/final-release/performance.json >/dev/null; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Preserve preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cove-production-preflight-${{ github.run_attempt }}
+          path: artifacts/final-release/
+          if-no-files-found: error
+          retention-days: 30
+  capacity:
+    needs: accept
+    if: needs.accept.outputs.load_ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    env:
+      COVE_CAPACITY_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - name: Verify actual egress and one valid storefront response
+        id: ready
+        run: node scripts/performance/public-production-capacity-fleet.mjs ready
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cove-capacity-ready-${{ github.run_attempt }}-${{ matrix.shard }}-${{ steps.ready.outputs.egress }}
+          path: artifacts/capacity/ready.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Two synchronized phases below each source's public limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/performance/public-production-capacity-fleet.mjs run
+      - name: Preserve every client result, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cove-capacity-result-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: artifacts/capacity/
+          if-no-files-found: warn
+          retention-days: 30
+  finalize:
+    needs: [accept, capacity]
+    if: always() && needs.accept.result == 'success'
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: cove-production-preflight-${{ github.run_attempt }}
+          path: artifacts/final-release/
+      - name: Retrieve all independently measured client receipts
+        if: needs.capacity.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cove-capacity-result-${{ github.run_attempt }}-*
+          path: artifacts/capacity-fleet/
+      - name: Independently aggregate every scheduled slot and enforce original gates
         id: performance
-        run: node scripts/performance/certify-public-production.mjs
+        run: node scripts/performance/public-production-capacity-fleet.mjs aggregate
+      - name: Prepare read-only immutable deployment verifier
+        if: always()
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/cove-production-snapshot.mjs" <<'NODE'
+          import assert from "node:assert/strict";
+          import { createHash } from "node:crypto";
+          import { writeFileSync } from "node:fs";
+          import { releaseDeployment as m } from "./scripts/release/release-deployment.mjs";
+          import { assertSafePair } from "./scripts/release/production-owner-cutover.mjs";
+          import { assertReviewedServingOwner } from "./scripts/release/owner-first-paint-artifacts.mjs";
+          import { readOwnerReadiness } from "./scripts/release/verify-final-production.mjs";
+          import { readActiveWorkerVersions } from "./scripts/read-active-worker-versions.mjs";
+          const receipt = m.productionPerformanceRelease;
+          const metadata = process.env.COVE_CF_WORKERS_METADATA_READ_TOKEN;
+          assert.ok(metadata?.length >= 20, "Missing read-only metadata token");
+          const root = "/accounts/" + m.accountId + "/workers/";
+          const get = async (path) => {
+            const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
+              headers: { authorization: "Bearer " + metadata },
+              redirect: "error",
+              signal: AbortSignal.timeout(30000),
+            });
+            assert.ok(r.ok, "Cloudflare deployment verification HTTP " + r.status + " at " + path);
+            const value = await r.json();
+            assert.equal(value.success, true);
+            return value.result;
+          };
+          const pinned = receipt.immutableOwnerMetadataProof;
+          assert.equal(pinned.schema, "cove.immutable-owner-metadata-proof.v1");
+          assert.equal(pinned.providerModuleBytesVerified, true);
+          assert.equal(pinned.verifiedModuleSha256, receipt.moduleSha256);
+          assert.equal(pinned.bindingCount, receipt.bindingCountPreserved);
+          const canonical = (value) =>
+            Array.isArray(value)
+              ? value.map(canonical)
+              : value && typeof value === "object"
+                ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+                : value;
+          const digest = (value) =>
+            createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
+          const snapshot = {
+            versions: {},
+            previouslyVerifiedOwnerModuleSha256: receipt.moduleSha256,
+            moduleVerificationMode: "independently-byte-verified-immutable-version-metadata",
+          };
+          const observed = {};
+          for (const role of ["owner", "gateway", "readOnly", "frontend"]) {
+            const expected = m[role];
+            const base = root + "scripts/" + expected.script;
+            const active = await readActiveWorkerVersions(get, base);
+            assert.ok(active.length === 1 && active[0].versionId === expected.version && active[0].percentage === 100, role + " allocation drift");
+            const deployment = (await get(base + "/deployments")).deployments[0];
+            assert.ok(deployment.versions.length === 1 && deployment.versions[0].version_id === expected.version && deployment.versions[0].percentage === 100, role + " deployment drift");
+            snapshot.versions[role] = { version: expected.version, deployment: deployment.id };
+            observed[role] = active[0];
+          }
+          assert.equal(snapshot.versions.owner.deployment, receipt.ownerDeploymentId);
+          assertSafePair(observed.owner, observed.gateway);
+          const base = root + "scripts/" + m.owner.script;
+          const ingress = await get(base + "/subdomain");
+          assert.ok(ingress.enabled === false && ingress.previews_enabled === false, "Owner preview drift");
+          const proof = await get(base + "/versions/" + m.owner.version);
+          const baseline = await get(base + "/versions/" + m.ownerMaintenanceRefresh.previousServingOwnerVersion);
+          assertReviewedServingOwner(observed.owner, proof, m, baseline);
+          // The metadata-only audit credential cannot download Worker source.
+          // The exact bytes of these immutable versions were independently
+          // hashed at release reconciliation. Revalidate their pinned identity,
+          // binding digest and runtime metadata rather than requesting code.
+          const expectedVersions = [
+            ["owner", m.owner.version],
+            ["companion", receipt.identicalModuleRollbackCompanion],
+            ["previous", receipt.previousServingOwnerVersion],
+          ];
+          assert.deepEqual(pinned.versions.map((v) => [v.role, v.id]), expectedVersions);
+          const ordered = (v) => [...v.resources.bindings].sort((a, b) => a.name.localeCompare(b.name));
+          snapshot.ownerMetadata = [];
+          for (const expected of pinned.versions) {
+            const version = expected.role === "owner" ? proof : await get(base + "/versions/" + expected.id);
+            assert.equal(version.id, expected.id);
+            assert.equal(version.resources.script.etag, expected.etag);
+            assert.equal(version.annotations?.["workers/commit_sha"], expected.sourceSha);
+            if (expected.role !== "previous") {
+              assert.equal(expected.etag, m.owner.firstPaintProviderIdentity.etag);
+              assert.equal(expected.sourceSha, receipt.deployedSourceSha);
+            }
+            assert.equal(version.resources.bindings.length, pinned.bindingCount);
+            assert.equal(digest(ordered(version)), pinned.bindingsSha256, expected.role + " binding drift");
+            const runtime = Object.fromEntries(Object.entries(version.resources).filter(([key]) => key !== "bindings" && key !== "script"));
+            assert.equal(digest(runtime), pinned.runtimeMetadataSha256, expected.role + " runtime metadata drift");
+            assert.ok(JSON.stringify(canonical(ordered(version))) === JSON.stringify(canonical(ordered(proof))), expected.role + " binding mismatch");
+            snapshot.ownerMetadata.push({
+              role: expected.role,
+              version: version.id,
+              etag: version.resources.script.etag,
+              sourceSha: expected.sourceSha,
+              bindingsSha256: pinned.bindingsSha256,
+              runtimeMetadataSha256: pinned.runtimeMetadataSha256,
+            });
+          }
+          const readiness = await readOwnerReadiness(m.readinessUrl);
+          assert.ok(readiness.ownerEnabled && readiness.physicalOwnerEnrolled && readiness.scheduledWork?.healthy, "Owner readiness unavailable");
+          assert.ok(readiness.classifiedProducts >= m.minimumCatalogProducts, "Catalog coverage incomplete");
+          // Observe the existing authority boundary; this test cannot authorize sales.
+          assert.equal(readiness.quarantine, m.classification.quarantine);
+          assert.equal(readiness.independentlyAuthorizedScopes, m.classification.independentlyAuthorizedScopes);
+          snapshot.classification = {
+            products: readiness.classifiedProducts,
+            quarantine: readiness.quarantine,
+            independentlyAuthorizedScopes: readiness.independentlyAuthorizedScopes,
+            commerceEnabled: readiness.commerce?.enabled,
+            liveWitnessVerified: readiness.commerce?.liveWitness?.verified,
+          };
+          writeFileSync(process.env.SNAPSHOT_PATH, JSON.stringify(snapshot, null, 2) + "\n");
+          console.log("Verified immutable identities of previously byte-verified modules, bindings, runtime metadata and readiness");
+          NODE
       - name: Verify unchanged deployment after acceptance
         id: after
-        if: always() && steps.before.outcome == 'success'
+        if: always()
         env:
           COVE_CF_WORKERS_METADATA_READ_TOKEN: ${{ secrets.COVE_CF_WORKERS_METADATA_READ_TOKEN }}
           SNAPSHOT_PATH: artifacts/final-release/deployment-after.json
         run: |
           node --input-type=module < "$RUNNER_TEMP/cove-production-snapshot.mjs"
           cmp artifacts/final-release/deployment-before.json artifacts/final-release/deployment-after.json
-      - name: Record acceptance stage outcomes even when preflight fails
+      - name: Record final outcomes
         if: always()
         env:
-          RECEIPTS_OUTCOME: ${{ steps.receipts.outcome }}
-          BEFORE_OUTCOME: ${{ steps.before.outcome }}
+          FLEET_OUTCOME: ${{ needs.capacity.result }}
           PERFORMANCE_OUTCOME: ${{ steps.performance.outcome }}
           AFTER_OUTCOME: ${{ steps.after.outcome }}
         shell: bash
         run: |
           mkdir -p artifacts/final-release
           jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
-            --arg receipts "$RECEIPTS_OUTCOME" --arg before "$BEFORE_OUTCOME" \
-            --arg performance "$PERFORMANCE_OUTCOME" --arg after "$AFTER_OUTCOME" \
-            '{sha:$sha,runId:$run,receipts:$receipts,before:$before,performance:$performance,after:$after,passed:([$receipts,$before,$performance,$after]|all(.=="success"))}' \
+            --arg fleet "$FLEET_OUTCOME" --arg performance "$PERFORMANCE_OUTCOME" \
+            --arg after "$AFTER_OUTCOME" \
+            '{sha:$sha,runId:$run,fleet:$fleet,performance:$performance,after:$after,passed:([$fleet,$performance,$after]|all(.=="success"))}' \
             > artifacts/final-release/stages.json
+          test "$FLEET_OUTCOME" = success
       - name: Preserve certification evidence
         if: always()
         uses: actions/upload-artifact@v4
