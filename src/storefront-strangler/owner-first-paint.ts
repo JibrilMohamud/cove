@@ -58,6 +58,7 @@ export function ownerFirstPaintReadDb(
   primary: NativeDb,
   metrics?: OwnerReadMetrics,
   recoveryMetadataHedgeAfterMs?: number,
+  groupInitialReads = true,
 ): CatalogDB {
   // Opt-in only for recovery metadata/localization, before fresh durable rights
   // authorization. Never hedge the normal rights-query path, limiter, or writes.
@@ -183,7 +184,7 @@ export function ownerFirstPaintReadDb(
     return results;
   };
   const base = { prepare: (sql: string) => prepared(sql), batch };
-  const grouped = withRequestFirstPaintReadBatch(base, batch);
+  const grouped = groupInitialReads ? withRequestFirstPaintReadBatch(base, batch) : base;
   return Object.freeze({
     prepare: (sql: string) => grouped.prepare(sql),
     // Cookie-based localization has a second, explicit read batch. Admit only

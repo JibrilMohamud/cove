@@ -1,13 +1,17 @@
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
 import { resolveStorefrontContext } from "../features/fore/localization.server";
 import { quarantineCatalogPresentationResponse } from "./production-quarantine-metadata";
-import { recoveryCatalog, recoveryTerritory } from "./production-existing-free-recovery";
+import {
+  recoveryCatalog,
+  recoveryOwnerHomepage,
+  recoveryTerritory,
+} from "./production-existing-free-recovery";
 import { ownerFirstPaintReadDb, type OwnerReadMetrics } from "./owner-first-paint";
 import { productionQuarantineConfigured, type QuarantineEnv } from "./production-quarantine-owner";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
 
-/** Parallel replica-eligible bibliographic presentation and current primary
- * market configuration, followed by the durable owner's fresh authorization. */
+/** Current primary market configuration runs in parallel with the durable
+ * owner's fresh, bounded metadata and authorization read. */
 export async function productionRecoveryFirstPaint(
   request: Request,
   env: QuarantineEnv,
@@ -29,9 +33,8 @@ export async function productionRecoveryFirstPaint(
     180,
   );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  // Keep market and payment configuration current. The separate catalog
-  // projection uses replica-eligible reads; the existing bounded primary
-  // hedge applies only to the localization batch, never rights authorization.
+  // Keep market and payment configuration current. The bounded primary
+  // hedge applies only to localization, never rights authorization.
   const db = ownerFirstPaintReadDb(
     primary as Parameters<typeof ownerFirstPaintReadDb>[0],
     metrics,
@@ -42,7 +45,23 @@ export async function productionRecoveryFirstPaint(
     new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url),
     { headers: request.headers, signal: request.signal },
   );
-  const [context, metadata] = await Promise.all([
+  // The durable owner now obtains the exact page and its fresh rights
+  // together; locality/market context runs in parallel with that operation.
+  const catalogStarted = performance.now();
+  let catalogMs = 0;
+  const catalog = (async () => {
+    try {
+      // This release is scoped to the measured US storefront. The AU
+      // primary page plan is significantly more expensive, so preserve
+      // the existing detached metadata path for that market.
+      if (country === "US") return await recoveryOwnerHomepage(env, country);
+      const metadata = await quarantineCatalogPresentationResponse(catalogRequest, env, true);
+      return await recoveryCatalog(env, catalogRequest, metadata);
+    } finally {
+      catalogMs = performance.now() - catalogStarted;
+    }
+  })();
+  const [context, authorized] = await Promise.all([
     resolveStorefrontContext(
       db,
       request,
@@ -55,11 +74,10 @@ export async function productionRecoveryFirstPaint(
       undefined,
       includeUiMessages,
     ),
-    quarantineCatalogPresentationResponse(catalogRequest, env, true),
+    catalog,
   ]);
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;
-  const authorized = await recoveryCatalog(env, catalogRequest, metadata);
   if (!authorized.ok) throw Error("recovery_first_paint_catalog_unavailable");
   const data = (await authorized.json()) as StorefrontBootstrap["catalog"];
   // Metadata stays browseable; delivery capabilities only come from owner rows.
@@ -101,6 +119,6 @@ export async function productionRecoveryFirstPaint(
   return {
     bootstrap,
     metrics,
-    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${(performance.now() - began - readMs).toFixed(1)}, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
+    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${catalogMs.toFixed(1)}, cove_recovery_parallel;dur=0, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
   };
 }

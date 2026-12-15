@@ -8,6 +8,7 @@ import { nativeCustomerRequest } from "../lib/native-app-api";
 import { getCanonicalBook } from "../features/fore/catalog-model.server";
 import {
   recoveryFreePath,
+  recoveryHomepagePath,
   recoveryFilePath,
   recoveryGrantPath,
   recoveryFreeRows,
@@ -51,6 +52,7 @@ import { refreshCatalogQueryTick, REFRESH_DB_ID } from "../../scripts/release/ca
 import { productionRecoveryFirstPaint } from "./production-recovery-first-paint";
 import {
   quarantineAccountResponse,
+  recoveryHomepageCatalog,
   quarantineCatalogPresentationResponse,
   quarantineUnavailable,
 } from "./production-quarantine-metadata";
@@ -449,11 +451,12 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       )
         return refuse();
       if (
-        [recoveryFreePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryAudioPath].includes(route) &&
+        [recoveryFreePath, recoveryHomepagePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryAudioPath].includes(route) &&
         new URL(request.url).origin === "https://legal-authority.internal"
       ) {
         try {
           const input = await body(request, 16000);
+          if (route === recoveryHomepagePath) return await recoveryHomepageCatalog(env, storage.sql, input);
           if (route === recoveryFreePath) {
             const rows = await recoveryFreeRows(env, storage.sql, input);
             return recoveryJson({

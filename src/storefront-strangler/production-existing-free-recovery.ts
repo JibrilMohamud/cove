@@ -13,6 +13,7 @@ import {
 import type { AuthoritySql } from "./legal-authority-core";
 import type { CatalogBook } from "../features/fore/client";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
+import type { CatalogDB } from "../features/fore/catalog-model.server";
 
 export type RecoveryEnv = ProductionPersistenceEnv;
 type ScopeInput = { territory: string; ids: string[] };
@@ -54,6 +55,7 @@ async function ownerCall(env: RecoveryEnv, path: string, value: unknown): Promis
   );
 }
 export const recoveryFreePath = "/production/existing-free-authorizations";
+export const recoveryHomepagePath = "/production/existing-free-homepage";
 export const recoveryFilePath = "/production/existing-free-epub";
 export const recoveryGrantPath = "/catalog/private-grant-free-library";
 export const recoveryFreeSql =
@@ -90,20 +92,31 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
     .prepare(recoveryFreeSql.replace("__IDS__", ids.map(() => "?").join(",")))
     .bind(...ids, input.territory, at, at, at, at, at, at, at, at)
     .all<RecoveryDbRow>();
+  return filterCurrentRecoveryRows(sql, input.territory, clock, result.results);
+}
+
+/** Fresh durable vetoes shared by the original delivery/grant path and the
+ * bounded homepage-only read. No authority result survives an epoch change. */
+function filterCurrentRecoveryRows(
+  sql: AuthoritySql,
+  territory: string,
+  clock: ReturnType<typeof baselineClock>,
+  rows: RecoveryDbRow[],
+) {
   const now = baselineClock(sql);
   if (
     now.ownerEpoch !== clock.ownerEpoch ||
     now.withdrawalSequence !== clock.withdrawalSequence ||
-    marketIsWithdrawn(sql, input.territory)
+    marketIsWithdrawn(sql, territory)
   )
     return [];
   const allowed: RecoveryRow[] = [];
-  for (const row of result.results) {
+  for (const row of rows) {
     const stored =
       /^[a-f0-9]{64}$/.test(row.assetHash || "") &&
       row.objectKey === "epubs/" + row.sourceId + ".epub";
     const onDemand =
-      input.territory === "US" &&
+      territory === "US" &&
       /^[1-9][0-9]{0,9}$/.test(row.sourceId) &&
       row.objectKey === null &&
       row.assetHash === null &&
@@ -115,7 +128,7 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
         .exec(
           "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN (?,'*') AND verdict='deny' LIMIT 1",
           row.sourceId,
-          input.territory,
+          territory,
         )
         .toArray().length
     )
@@ -151,6 +164,65 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
   }
   return allowed.filter((row, i) => allowed.findIndex((x) => x.productId === row.productId) === i);
 }
+/** Execute the exact existing metadata page and its rights predicate in one
+ * read-only primary batch. The second statement derives the same first 24
+ * IDs from the same page plan, not a stale cache or a caller-supplied list.
+ * This helper is only reached from the authenticated durable homepage route.
+ */
+export async function recoveryHomepageBatch<T extends { source_external_id: string }>(
+  db: CatalogDB,
+  sql: AuthoritySql,
+  territory: string,
+  pageSql: string,
+  pageArgs: unknown[],
+) {
+  if (
+    !["US", "AU"].includes(territory) ||
+    !pageSql.startsWith("SELECT COALESCE(p.public_id,p.id) public_id,") ||
+    !pageSql.endsWith(" LIMIT ? OFFSET ?") ||
+    pageArgs.at(-2) !== 25 ||
+    pageArgs.at(-1) !== 0
+  )
+    throw Error("recovery_homepage_scope_invalid");
+  const page = db.prepare(pageSql).bind(...pageArgs);
+  if (marketIsWithdrawn(sql, territory))
+    return { metadata: await page.all<T>(), allowed: [] as RecoveryRow[] };
+  const clock = baselineClock(sql);
+  const at = new Date().toISOString();
+  const candidateSql = "SELECT 'prd_gutenberg_'||source_external_id FROM (" + pageSql + ")";
+  const authority = db
+    .prepare(recoveryFreeSql.replace("__IDS__", candidateSql))
+    .bind(...pageArgs.slice(0, -2), 24, 0, territory, at, at, at, at, at, at, at, at);
+  const results = (await db.batch([page, authority])) as [
+    { results: T[]; meta?: { rows_written?: number } },
+    { results: RecoveryDbRow[]; meta?: { rows_written?: number } },
+  ];
+  if (
+    results.length !== 2 ||
+    !Array.isArray(results[0].results) ||
+    results[0].results.length > 25 ||
+    !Array.isArray(results[1].results) ||
+    results.some((receipt) => (receipt.meta?.rows_written ?? 0) !== 0)
+  )
+    throw Error("recovery_homepage_batch_invalid");
+  const ids = new Set(
+    results[0].results
+      .slice(0, 24)
+      .map((row) => "prd_gutenberg_" + row.source_external_id)
+      .filter((id) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id)),
+  );
+  if (results[1].results.some((row) => !ids.has(row.productId)))
+    throw Error("recovery_homepage_batch_scope_mismatch");
+  return {
+    metadata: results[0],
+    allowed: filterCurrentRecoveryRows(sql, territory, clock, results[1].results),
+  };
+}
+
+export function recoveryOwnerHomepage(env: RecoveryEnv, territory: string) {
+  return ownerCall(env, recoveryHomepagePath, { territory });
+}
+
 export async function recoveryOwnerRows(env: RecoveryEnv, territory: string | null, ids: string[]) {
   if (!territory || !ids.length) return [];
   const response = await ownerCall(env, recoveryFreePath, { territory, ids });
@@ -224,6 +296,17 @@ export async function recoveryCatalog(env: RecoveryEnv, request: Request, respon
     .map((b) => "prd_gutenberg_" + b.sourceExternalId)
     .filter((id) => /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id));
   const allowed = await recoveryOwnerRows(env, recoveryTerritory(request), ids);
+  return recoveryCatalogFromRows(data, allowed);
+}
+
+export function recoveryCatalogFromRows(
+  data: StorefrontBootstrap["catalog"],
+  allowed: RecoveryPresentationRow[],
+) {
+  if (!data.results.length) {
+    delete data.warning;
+    return recoveryJson(data);
+  }
   const byId = new Map(allowed.map((r) => [r.productId, r]));
   data.results = data.results.map((b) => {
     const r = byId.get("prd_gutenberg_" + b.sourceExternalId);

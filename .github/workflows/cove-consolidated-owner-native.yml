@@ -8,6 +8,7 @@ on:
       - "src/storefront-strangler/owner-first-paint*.ts"
       - "src/storefront-strangler/render.ts"
       - "scripts/check-owner-first-paint.mjs"
+      - "scripts/test-homepage-durable-authority.mjs"
       - "scripts/release/build-production-consolidation.mjs"
       - "package.json"
       - "package-lock.json"
@@ -44,6 +45,8 @@ jobs:
       - run: npm run typecheck
       - name: Verify primary read receipts and cookie-based storefront localization
         run: node scripts/check-owner-first-paint.mjs
+      - name: Prove single primary homepage batch and live denial semantics on SQLite
+        run: node --no-warnings scripts/test-homepage-durable-authority.mjs
       - name: Prove native authenticated reader, account, catalog, operational rows and all seven schedules
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs'

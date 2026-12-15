@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { geographicRequest, sample } from "./certify-public-production.mjs";
 import {
   aggregateFleet,
+  failedDiagnostics,
   FLEET_SIZE,
   PER_PHASE,
   planFleet,
@@ -100,4 +101,20 @@ test("exactly two synchronized 2,000-request cohorts pass without relaxing laten
   shards[0].phases[0][0].launchedAtMs += 100;
   shards[0].phases[0][0].launchDelayMs = 100;
   assert.equal(aggregateFleet(shards, run)[0].passed, false);
+});
+
+test("diagnostic failure preserves latency evidence when no fleet was admitted", () => {
+  const report = {
+    cohorts: [
+      { offered: 1, passed: true },
+      { offered: 4, passed: false, p75Ms: 723 },
+    ],
+    geography: { passed: false, cohorts: [{ city: "Chicago", passed: false, p75Ms: 952 }] },
+    browser: { passed: true },
+  };
+  assert.deepEqual(failedDiagnostics(report), [
+    "concurrency 4 p75=723ms",
+    "incomplete concurrency cohorts",
+    "Chicago p75=952ms",
+  ]);
 });

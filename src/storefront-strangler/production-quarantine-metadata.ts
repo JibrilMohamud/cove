@@ -12,9 +12,15 @@ import {
   recoveryTerritory,
   recoveryOwnerRows,
   recoveryAvailableBook,
+  recoveryHomepageBatch,
+  recoveryCatalogFromRows,
   type RecoveryEnv,
   type RecoveryPresentationRow,
 } from "./production-existing-free-recovery";
+import type { AuthoritySql } from "./legal-authority-core";
+import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
+import { ownerFirstPaintReadDb } from "./owner-first-paint";
+
 export function quarantineUnavailable() {
   return Response.json(
     { error: "This service is temporarily unavailable while Cove verifies distribution rights." },
@@ -197,6 +203,7 @@ export async function quarantineCatalogResponse(
   preview = false,
   includeFacets = false,
   summary?: QuerySummary,
+  readPage?: (sql: string, args: unknown[]) => Promise<{ results: CatalogRow[] }>,
 ) {
   const p = new URL(request.url).searchParams;
   const reply = (body: unknown, status = 200) =>
@@ -324,16 +331,19 @@ export async function quarantineCatalogResponse(
       : input.sort === "price_asc" || input.sort === "price_desc"
         ? "d.title COLLATE NOCASE,d.product_id"
         : d1Sort(input, false) + ",d.product_id";
-  const result = await db
-    .prepare(
-      "SELECT COALESCE(p.public_id,p.id) public_id,e.public_id edition_public_id,e.title,e.language,e.id edition_id,p.source_external_id,(SELECT av.source_url FROM digital_assets da JOIN asset_versions av ON av.id=da.current_version_id WHERE da.edition_id=e.id AND da.kind='cover' LIMIT 1) cover_url,(SELECT json_group_array(c.name) FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=e.id AND ec.role='author') authors_json" +
-        from +
-        " ORDER BY " +
-        order +
-        " LIMIT ? OFFSET ?",
-    )
-    .bind(...args, limit + 1, (page - 1) * limit)
-    .all<CatalogRow>();
+  const pageSql =
+    "SELECT COALESCE(p.public_id,p.id) public_id,e.public_id edition_public_id,e.title,e.language,e.id edition_id,p.source_external_id,(SELECT av.source_url FROM digital_assets da JOIN asset_versions av ON av.id=da.current_version_id WHERE da.edition_id=e.id AND da.kind='cover' LIMIT 1) cover_url,(SELECT json_group_array(c.name) FROM edition_contributors ec JOIN contributors c ON c.id=ec.contributor_id WHERE ec.edition_id=e.id AND ec.role='author') authors_json" +
+    from +
+    " ORDER BY " +
+    order +
+    " LIMIT ? OFFSET ?";
+  const pageArgs = [...args, limit + 1, (page - 1) * limit];
+  const result = readPage
+    ? await readPage(pageSql, pageArgs)
+    : await db
+        .prepare(pageSql)
+        .bind(...pageArgs)
+        .all<CatalogRow>();
   const hasNext = result.results.length > limit;
   const defer = preview || p.get("deferCount") === "1";
   // Return a lower bound only on explicit preview requests. A pending full page
@@ -407,6 +417,56 @@ export async function quarantineCatalogResponse(
       "Catalog metadata only. Reading, downloads and purchases are unavailable while distribution rights are verified.",
     search: { queryId: null, backend: "metadata-only", processingTimeMs: 0, pageSize: limit },
   });
+}
+
+/** Private durable-owner homepage query. Reuse the canonical page planner
+ * and the unchanged rights predicate in a verified, non-hedged primary batch.
+ * Other catalog routes retain their independent replica/query serving paths.
+ */
+export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+  const input = raw as { territory?: unknown };
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Object.keys(input).join(",") !== "territory" ||
+    typeof input.territory !== "string" ||
+    !["US", "AU"].includes(input.territory)
+  )
+    throw Error("recovery_homepage_scope_invalid");
+  const territory = input.territory;
+  const primary = env.PRIMARY_DB;
+  if (!primary || typeof (primary as { withSession?: unknown }).withSession !== "function")
+    throw Error("recovery_homepage_primary_unavailable");
+  // Explicit batch statements must not be wrapped by the automatic grouping
+  // proxy, and a rights-bearing batch must never hedge or reuse a receipt.
+  const db = ownerFirstPaintReadDb(
+    primary as Parameters<typeof ownerFirstPaintReadDb>[0],
+    undefined,
+    undefined,
+    false,
+  );
+  const request = new Request(
+    "https://owner.internal/api/fore/catalog?search=&sort=popular&page=1&limit=24",
+    { headers: { "x-cove-client-country": territory } },
+  );
+  let allowed: RecoveryPresentationRow[] = [];
+  const response = await quarantineCatalogResponse(
+    request,
+    db,
+    true,
+    false,
+    undefined,
+    async (pageSql, args) => {
+      const batch = await recoveryHomepageBatch<CatalogRow>(db, sql, territory, pageSql, args);
+      allowed = batch.allowed;
+      return batch.metadata;
+    },
+  );
+  if (!response.ok) return response;
+  return recoveryCatalogFromRows(
+    (await response.json()) as StorefrontBootstrap["catalog"],
+    allowed,
+  );
 }
 
 // Independent presentation is intentionally enrolled only for the exact
