@@ -101,7 +101,11 @@ test("guest navigation stays private and fits the device", async ({ page }, test
     expect((await account.json()).user).toBeNull();
     return documentResponse;
   }
-  const documentResponse = await navigateGuest("/community?tab=received");
+  // The legacy document redirects itself before its bootstrap can settle.
+  // Do not capture that departing document's response body: Chromium discards
+  // it on navigation. The destination AccountGuard's welcome heading below
+  // requires a completed, error-free anonymous account load.
+  const documentResponse = await page.goto("/community?tab=received");
   expect(documentResponse?.headers()["content-security-policy"]).not.toContain(
     "upgrade-insecure-requests",
   );
