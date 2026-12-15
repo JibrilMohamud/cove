@@ -961,12 +961,18 @@ export async function createAuth(request: Request, env: CoveEnv) {
     if (path === "/auth/logout") {
       // Revoke Cove's enrolled session before clearing the provider cookie.
       // A copied, unexpired token cannot re-enter the local identity path.
-      const u = await user();
-      if (u) {
-        const fp = await sessionFingerprint();
-        if (!fp) throw new ApiError(503, AUTH_UNAVAILABLE);
-        const gate = await authGate(env.DB, u.id, fp, u.email);
-        if (gate) await revokeLocalSessions(gate.app_id, fp);
+      const claims = await verifiedSessionClaims(client.auth, env.SUPABASE_URL!);
+      if (claims) {
+        const gate = await authGate(env.DB, claims.sub, claims.fingerprint, claims.email);
+        if (gate) await revokeLocalSessions(gate.app_id, claims.fingerprint);
+      } else {
+        const u = await user();
+        if (u) {
+          const fp = await sessionFingerprint();
+          if (!fp) throw new ApiError(503, AUTH_UNAVAILABLE);
+          const gate = await authGate(env.DB, u.id, fp, u.email);
+          if (gate) await revokeLocalSessions(gate.app_id, fp);
+        }
       }
       const result = await client.auth.signOut({ scope: "local" });
       requireProviderAvailable(result.error);

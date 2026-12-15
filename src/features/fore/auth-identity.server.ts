@@ -68,7 +68,7 @@ export function localIdentityRoute(request: Request) {
 type ClaimsClient = {
   getSession(): Promise<{ data: { session: { access_token: string } | null }; error: unknown }>;
   getClaims(jwt: string): Promise<{
-    data: { claims: unknown; header: unknown } | null;
+    data: unknown;
     error: unknown;
   }>;
 };
@@ -83,10 +83,18 @@ export async function verifiedSessionClaims(auth: ClaimsClient, providerUrl: str
     const session = await auth.getSession();
     const token = session.data.session?.access_token;
     if (session.error || !token || token.length > 32768) return null;
+    // An unsigned header can only select the verification method. Never
+    // let legacy symmetric tokens trigger a second provider call via getClaims.
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const untrusted = JSON.parse(atob(parts[0].replace(/-/g, "+").replace(/_/g, "/")));
+    if (!["ES256", "RS256"].includes(untrusted.alg) || typeof untrusted.kid !== "string")
+      return null;
     const result = await auth.getClaims(token);
     if (result.error || !result.data) return null;
-    const header = result.data.header as { alg?: unknown; kid?: unknown };
-    const c = result.data.claims as {
+    const verified = result.data as { header: unknown; claims: unknown };
+    const header = verified.header as { alg?: unknown; kid?: unknown };
+    const c = verified.claims as {
       iss?: unknown;
       aud?: unknown;
       exp?: unknown;
@@ -139,9 +147,7 @@ export async function verifiedSessionClaims(auth: ClaimsClient, providerUrl: str
       aal: c.aal,
       provider: c.app_metadata.provider,
       name:
-        typeof c.user_metadata?.full_name === "string"
-          ? c.user_metadata.full_name.slice(0, 80)
-          : "",
+        typeof c.user_metadata?.full_name === "string" ? c.user_metadata.full_name.slice(0, 80) : "",
       fingerprint: [...hash].map((x) => x.toString(16).padStart(2, "0")).join(""),
     };
   } catch {
