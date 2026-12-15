@@ -1,22 +1,28 @@
 import { Agent, request } from 'node:https'
 import { writeFileSync } from 'node:fs'
-const target='cove-boundary-test.cove-jibrilmohamud.workers.dev'
-const arms=['direct','edge','smart','west','east']
+import { setTimeout as pause } from 'node:timers/promises'
+const arms=['local','california','auto','virginia']
 const rows=[]
-function save(data){rows.push(data);writeFileSync('paths.json',JSON.stringify(rows));console.log(JSON.stringify(data))}
-{
- const url='https://api.globalping.io/v1/measurements'
- for(let round=0;round<2;round++){
- const a=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'http',target,locations:process.env.GEO==='yes'?[{country:'US',city:'Chicago',limit:10},{country:'US',city:'Ashburn',limit:5}]:[...[36352,63949,63473].map(asn=>({country:'US',city:'Chicago',asn,limit:1})),...['Milwaukee','Chicago','Detroit','Madison'].map(city=>({country:'US',city,limit:3}))],measurementOptions:{protocol:'HTTPS',ipVersion:process.env.GEO==='yes'?6:4,request:{method:'GET',path:'/direct'}}})})
- if(!a.ok)throw Error(a.status+' '+await a.text())
- const {id}=await a.json()
- for(let i=0;i<30;i++){
- await new Promise(r=>setTimeout(r,1500))
- const b=await (await fetch(url+'/'+id)).json()
- if(b.status!=='finished')continue
- for(let {probe,result:r} of b.results)save({id,round,asn:probe.asn,city:probe.city,status:r.statusCode,timings:r.timings,data:r.rawBody?.startsWith('{')?JSON.parse(r.rawBody):null})
- break
- }
- }
+async function sample(arm,phase,agent,k){
+let start=performance.now()
+return new Promise((done,fail)=>{
+let q=request('https://cove-boundary-'+arm+'.cove-jibrilmohamud.workers.dev/direct',{agent,signal:AbortSignal.timeout(10000)},r=>{
+let ttfb=performance.now()-start,body=''
+r.on('data',c=>body+=c)
+r.on('end',()=>done({arm,phase,k,ttfb,reused:q.reusedSocket,ray:r.headers['cf-ray'],placement:r.headers['cf-placement'],status:r.statusCode,data:body.startsWith('{')?JSON.parse(body):null}))
+});q.on('error',fail);q.end()
+}).catch(e=>({arm,phase,k,error:e.name}))
 }
-if(rows.some(x=>x.status!==200||!x.data?.trace||x.data.cards!==24))throw Error('missing full path receipt')
+if(process.env.GEO==="yes")arms.reverse()
+for(let arm of arms){
+const pool=new Agent({keepAlive:true,maxSockets:16,maxCachedSessions:0})
+for(let phase of ["fresh","repeat"]){
+const batch=await Promise.all(Array.from({length:16},(_,k)=>sample(arm,phase,pool,k)))
+rows.push(...batch)
+writeFileSync('paths.json',JSON.stringify(rows))
+console.log(arm,phase,batch.map(x=>Math.round(x.ttfb)))
+if(batch.some(x=>x.status!==200||!x.data?.trace||x.data.cards!==24))throw Error('missing full path receipt')
+}
+pool.destroy()
+await pause(2000)
+}
