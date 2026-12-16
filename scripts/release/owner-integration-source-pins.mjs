@@ -27,6 +27,55 @@ const integrated=Object.freeze({
 // (SQL, market and locale negotiation, staff checks, mutation routing) must
 // still match the immutable original source pin.
 export function reverseColdHtmlLocalizationDelta(source) {
+ // PR1072: independently compare the seven anonymous read-only localization hunks
+ // with b3b2f372; reverse precisely those hunks before the older cold-HTML delta.
+ // Preference/staff mutation and legal routing bytes remain covered by the original pin.
+ const contentionDelta=[
+  [
+    " * Keep empty locales distinct from a missing market so fallback behavior stays\n * identical to the former independent market/locale reads.\n */\nexport type AnonymousContextRead = (sql: string, args: unknown[]) => Promise<{ results: any[] }>;\n\nasync function marketWithSupportedLocales(\n  db: StorefrontDB,\n  country: string,\n  includeMarkets = false,\n  anonymousLocales?: string[],\n  includeHomePageRows = false,\n  anonymousRead?: AnonymousContextRead,\n) {\n  // Add an independent presentation-only market list to the same D1 response\n  // for anonymous homepage bootstrap. All markets are fresh for THIS request.\n",
+    " * Keep empty locales distinct from a missing market so fallback behavior stays\n * identical to the former independent market/locale reads.\n */\nasync function marketWithSupportedLocales(\n  db: StorefrontDB,\n  country: string,\n  includeMarkets = false,\n  anonymousLocales?: string[],\n) {\n  // Add an independent presentation-only market list to the same D1 response\n  // for anonymous homepage bootstrap. All markets are fresh for THIS request.\n"
+  ],
+  [
+    "              WHERE ml2.country_code=sm.country_code AND ml2.active=1) locales\n          FROM storefront_markets sm\n          WHERE sm.market_status='active' ORDER BY sm.display_name\n        )) available_markets_json\n        ${includeHomePageRows ? `,\n        (SELECT json_group_array(json_object(\n          'path', p.path,\n          'page_type', p.page_type,\n",
+    "              WHERE ml2.country_code=sm.country_code AND ml2.active=1) locales\n          FROM storefront_markets sm\n          WHERE sm.market_status='active' ORDER BY sm.display_name\n        )) available_markets_json,\n        (SELECT json_group_array(json_object(\n          'path', p.path,\n          'page_type', p.page_type,\n"
+  ],
+  [
+    "            AND (starts_at IS NULL OR starts_at<=datetime('now'))\n            AND (ends_at IS NULL OR ends_at>datetime('now'))\n          ORDER BY rowid LIMIT 65\n        ) p) homepage_presentation_json` : \"\"}`\n    : \"\";\n  // Cookie-free homepage requests have no currency override or account\n  // preference. Negotiate their locale and read its translations/payment\n",
+    "            AND (starts_at IS NULL OR starts_at<=datetime('now'))\n            AND (ends_at IS NULL OR ends_at>datetime('now'))\n          ORDER BY rowid LIMIT 65\n        ) p) homepage_presentation_json`\n    : \"\";\n  // Cookie-free homepage requests have no currency override or account\n  // preference. Negotiate their locale and read its translations/payment\n"
+  ],
+  [
+    "        WHERE locale=o.locale AND status='active' ORDER BY version DESC LIMIT 1)\n      JOIN ui_translation_messages t ON t.bundle_id=b.id ORDER BY o.precedence DESC\n    )) translation_messages_json` : \"\";\n  const statement = `${anonymousPrelude}\n          SELECT m.*,l.locale active_locale,l.language_code active_language_code,\n          l.direction active_direction,${anonymousLocales ? \"l\" : \"ml\"}.priority active_priority\n          ${marketProjection}${anonymousProjection}\n",
+    "        WHERE locale=o.locale AND status='active' ORDER BY version DESC LIMIT 1)\n      JOIN ui_translation_messages t ON t.bundle_id=b.id ORDER BY o.precedence DESC\n    )) translation_messages_json` : \"\";\n  const rows = (\n    await db\n      .prepare(\n        `${anonymousPrelude}\n          SELECT m.*,l.locale active_locale,l.language_code active_language_code,\n          l.direction active_direction,${anonymousLocales ? \"l\" : \"ml\"}.priority active_priority\n          ${marketProjection}${anonymousProjection}\n"
+  ],
+  [
+    "          LEFT JOIN storefront_locales l\n            ON l.locale=ml.locale AND l.status='active'\n          WHERE m.country_code=? AND m.market_status='active'\n          ORDER BY ml.priority,l.locale`}`;\n  const args = anonymousLocales ? [country, JSON.stringify(anonymousLocales)] : [country];\n  const rows = (await (anonymousLocales && anonymousRead\n    ? anonymousRead(statement, args)\n    : db.prepare(statement).bind(...args).all<any>())).results;\n  const availableMarkets: Awaited<ReturnType<typeof storefrontMarkets>> | undefined =\n    includeMarkets && rows[0]\n      ? (JSON.parse(String(rows[0].available_markets_json || \"[]\")) as any[]).map((row) => ({\n",
+    "          LEFT JOIN storefront_locales l\n            ON l.locale=ml.locale AND l.status='active'\n          WHERE m.country_code=? AND m.market_status='active'\n          ORDER BY ml.priority,l.locale`}`,\n      )\n      .bind(...(anonymousLocales ? [country, JSON.stringify(anonymousLocales)] : [country]))\n      .all<any>()\n  ).results;\n  const availableMarkets: Awaited<ReturnType<typeof storefrontMarkets>> | undefined =\n    includeMarkets && rows[0]\n      ? (JSON.parse(String(rows[0].available_markets_json || \"[]\")) as any[]).map((row) => ({\n"
+  ],
+  [
+    "      : undefined;\n  // A 65th row signals overflow; the consumer must use its live D1 page\n  // lookup rather than omit a territory/language entry.\n  const homepageRows = includeHomePageRows && rows[0]\n    ? (JSON.parse(String(rows[0].homepage_presentation_json || \"[]\")) as Record<string, unknown>[])\n    : null;\n  return {\n",
+    "      : undefined;\n  // A 65th row signals overflow; the consumer must use its live D1 page\n  // lookup rather than omit a territory/language entry.\n  const homepageRows = includeMarkets && rows[0]\n    ? (JSON.parse(String(rows[0].homepage_presentation_json || \"[]\")) as Record<string, unknown>[])\n    : null;\n  return {\n"
+  ],
+  [
+    "  onHomePageRows?: (rows: Record<string, unknown>[] | null) => void,\n  onFailureStage?: (stage: \"preference\" | \"market\" | \"locale\" | \"currency\" | \"details\") => void,\n  includeUiMessages = true,\n  anonymousRead?: AnonymousContextRead,\n): Promise<StorefrontContext> {\n  // Only fixed identifiers leave the resolver; preserve original exceptions,\n  // SQL, authorization, locale selection, and payment/rights semantics.\n",
+    "  onHomePageRows?: (rows: Record<string, unknown>[] | null) => void,\n  onFailureStage?: (stage: \"preference\" | \"market\" | \"locale\" | \"currency\" | \"details\") => void,\n  includeUiMessages = true,\n): Promise<StorefrontContext> {\n  // Only fixed identifiers leave the resolver; preserve original exceptions,\n  // SQL, authorization, locale selection, and payment/rights semantics.\n"
+  ],
+  [
+    "    effectiveCountry,\n    includeMarkets,\n    anonymousLocales,\n    !!onHomePageRows,\n    anonymousRead,\n  ));\n  if (!selectedMarket) {\n    effectiveCountry = network.country;\n",
+    "    effectiveCountry,\n    includeMarkets,\n    anonymousLocales,\n  ));\n  if (!selectedMarket) {\n    effectiveCountry = network.country;\n"
+  ],
+  [
+    "      effectiveCountry,\n      includeMarkets,\n      anonymousLocales,\n      !!onHomePageRows,\n      anonymousRead,\n    )));\n  }\n  if (!selectedMarket) {\n",
+    "      effectiveCountry,\n      includeMarkets,\n      anonymousLocales,\n    )));\n  }\n  if (!selectedMarket) {\n"
+  ],
+  [
+    "      \"US\",\n      includeMarkets,\n      anonymousLocales,\n      !!onHomePageRows,\n      anonymousRead,\n    )));\n  }\n  if (!selectedMarket) {\n",
+    "      \"US\",\n      includeMarkets,\n      anonymousLocales,\n    )));\n  }\n  if (!selectedMarket) {\n"
+  ]
+];
+ for(const [introduced,original] of contentionDelta){
+   assert.equal(source.split(introduced).length,2,"Exact primary-contention localization delta required");
+   source=source.replace(introduced,()=>original);
+ }
  const delta=[
    ['import { ApiError, now } from "./service";\n','import { ApiError, now } from "./service";\nimport { selectedUiCatalog } from "./ui-catalog.server";\n'],
    ["  includeUiMessages = true,\n",""],
