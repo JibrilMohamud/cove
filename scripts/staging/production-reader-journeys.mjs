@@ -388,7 +388,11 @@ export async function customerCheck(browser, credentials, record, identityEviden
         }
       }
     }
-    if (identityEvidence) await checkRelease(a.context);
+    if (identityEvidence) {
+      const anonymous = await browser.newContext({ serviceWorkers: "block" });
+      contexts.push(anonymous);
+      await checkRelease(anonymous);
+    }
     record("sign-out");
     if (identityEvidence) record("pre-logout token replay denied");
   } finally {

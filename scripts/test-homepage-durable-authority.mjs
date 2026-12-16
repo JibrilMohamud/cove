@@ -254,6 +254,11 @@ test("revision-bound metadata hit checks live rights; suppression and ordering d
     f.db.exec(
       "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_3'",
     );
+    // The same primary veto applies to direct detail, grant and EPUB delivery.
+    assert.deepEqual(
+      await recoveryFreeRows(env, f.sql, { territory: "US", ids: ["prd_gutenberg_3"] }),
+      [],
+    );
     const changed = await read();
     assert.ok(changed.results.every((x) => x.sourceExternalId !== "3"));
     assert.equal(changed.results.length, 24);

@@ -44,7 +44,8 @@ const candidate=readFileSync(SOURCE,"utf8");
 // PR993: bounded EPUB transport, private exact-book collection and existing-source owner grant admission.
 // Full file remains pinned; no new authorizing SQL, and fixture verifies stale version and rights denial.
 // PR1048 commits library progress and completion together. No grant SQL or precontext edits.
-const INTEGRATED_API_SHA256="e4023da43d0606a74c37c3467d8fe46c25591a95f030fc55f112637160313b02";
+// PR1080 passes a bounded page to the author read. No change to identity, precontext or protected SQL.
+const INTEGRATED_API_SHA256="8b5c3b7103d38318a70b3c04d27e96d01a35e54e0bd181cbb6a1161c68b19fe1";
 if(createHash("sha256").update(candidate).digest("hex")===INTEGRATED_API_SHA256){
   assert.ok(candidate.includes(HELPER),"Integrated API lost bounded diagnostic helper");
   for(const [added] of PATCHES)

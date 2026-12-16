@@ -387,16 +387,16 @@
       "reason": "Legal notification delivery queue changes notification status only; dispute and publication transitions remain separate owner-required writes."
     },
     {
-      "siteId": "6dd01ab088db5fd5a212f1ae2de107df9a9dc4e8ab0b12f2cf22cda9f7aee71e",
+      "siteId": "1e804919446835dc32f17c06d6bb5e63554eef62a24580501800341306419d43",
       "file": "src/features/fore/retail-intelligence.server.ts",
-      "line": 2083,
+      "line": 2089,
       "functionName": "refreshRetailRankings",
       "table": "catalog_search_documents",
       "operation": "UPDATE",
       "sqlSha256": "2e700841c68e5e6ba658e33363aa8e36d7eb4beb37c108385f1a1689f0c58161",
       "disposition": "non-authorizing-write",
       "productionOwnerGuarded": false,
-      "reason": "Rechecked the public SEO and author bibliography read split. The publishing-worker rankings caller and refreshRetailRankings body are unchanged. This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
+      "reason": "Rechecked paged author reads and generation-bound shelf reuse. Writer bodies and SQL are byte-identical. Rechecked the public SEO and author bibliography read split. The publishing-worker rankings caller and refreshRetailRankings body are unchanged. This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization."
     },
     {
       "siteId": "6d953e2457e60573804d5c021320c7868c45bd2c99855de1e7fd5e35895bf56a",
@@ -584,48 +584,48 @@
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 511,
+      "line": 518,
       "table": "asset_versions",
       "operation": "UPDATE",
       "domain": "source_catalog",
       "functionName": "reconcileStoredUsEpub",
       "sqlSha256": "f87ba2df7187ac13551e1be5b772f48541ffedcf5b106bb85e1ca0df5d50d58f",
       "literal": true,
-      "siteId": "8269349af62333177945ba4abeeda22ce3743e792d919334d3ed5c06dd82aa9d",
+      "siteId": "edb2e179b166aa0fe94f54006e1e4f54de4ec7b3d531244a43f607da13bfe4a5",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-us-epub-reconciliation",
-      "reason": "Owner-only compare-and-swap of the existing US public-domain EPUB v1 hash and size. Full archive validation, exact earlier recorded source digest, current product/edition/asset and evidence binding, and before/after withdrawal checks. No grant or new writer."
+      "reason": "The fresh read now requires an available, unsuppressed document. Writer bodies and SQL are byte-identical. Owner-only compare-and-swap of the existing US public-domain EPUB v1 hash and size. Full archive validation, exact earlier recorded source digest, current product/edition/asset and evidence binding, and before/after withdrawal checks. No grant or new writer."
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 518,
+      "line": 525,
       "table": "gutenberg_source_cache",
       "operation": "UPDATE",
       "domain": "source_catalog",
       "functionName": "reconcileStoredUsEpub",
       "sqlSha256": "8219940117a8c477a731cdd1ccb300a236df5745187bd23ff3256fe64ce2d386",
       "literal": true,
-      "siteId": "59c5226d085f6821be51fd2b6230b6a5cabdc26674c8ed388f3f02ad76add648",
+      "siteId": "11191eb23f784a6efdd5a76883f449912eb9f2467d6458206169cc2483bf4f51",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-us-epub-reconciliation",
-      "reason": "Same owner-owned atomic batch, marking only the exact validated ingestion complete after the asset hash matches. No rights status, offer, territory or entitlement mutation. This is source review, not a deployment certification."
+      "reason": "Rechecked paged author reads and generation-bound shelf reuse. Writer bodies and SQL are byte-identical. Same owner-owned atomic batch, marking only the exact validated ingestion complete after the asset hash matches. No rights status, offer, territory or entitlement mutation. This is source review, not a deployment certification."
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 617,
+      "line": 624,
       "table": "entitlements",
       "operation": "INSERT INTO",
       "domain": "customer_permission",
       "functionName": "recoveryGrant",
       "sqlSha256": "63dfe9469995696dc34a02b519cc8d9dd2c5527aca810ec74ae69ddbd1e4f167",
       "literal": true,
-      "siteId": "02458b023a2195fdcb267b9d78540a235db2f7397bd5bc23eb8d540da01c1ef1",
+      "siteId": "3d956542eb77408b646305271e99f92a1ac81704ff1ffbd8da7c40e6f05c8654",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-free-library",
-      "reason": "Recovered unchanged free-library INSERT from serving owner version 43d5f2dd. Internal authenticated DO-only command after persisted quarantine readiness, current source-backed territorial evidence and two-sided withdrawal checks. Explicit prior revocations remain vetoes. No new physical writer; source review alone is not deployment evidence."
+      "reason": "Rechecked paged author reads and generation-bound shelf reuse. Writer bodies and SQL are byte-identical. Recovered unchanged free-library INSERT from serving owner version 43d5f2dd. Internal authenticated DO-only command after persisted quarantine readiness, current source-backed territorial evidence and two-sided withdrawal checks. Explicit prior revocations remain vetoes. No new physical writer; source review alone is not deployment evidence."
     },
     {
       "file": "src/storefront-strangler/publication-materialization-command.ts",
