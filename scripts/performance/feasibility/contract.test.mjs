@@ -164,9 +164,14 @@ test("complete campaign report, then reject a missing geographic response", asyn
     }
     const geo = ["ORD", "LAX", "IAD", "DFW"].flatMap((colo) =>
       Array.from({ length: 14 }, (_, round) => ({
-        requested: colo, round, ip: 4, reuse: null,
+        requested: colo,
+        round,
+        ip: 4,
+        reuse: null,
         probes: arms.map((_, j) => ({
-          ...row(arms[(round + j) % 4]), client: colo, colo,
+          ...row(arms[(round + j) % 4]),
+          client: colo,
+          colo,
           source: j === 0 ? null : colo + round + "-0",
           id: colo + round + "-" + j,
         })),
@@ -245,8 +250,10 @@ test("preflight keeps sanitized failures and verifies both suppression transitio
   );
 });
 async function simulate(route, failedSlot) {
-  const clients = new Map(), saved = {};
-  let n = 0, slots = 0;
+  const clients = new Map(),
+    saved = {};
+  let n = 0,
+    slots = 0;
   const headers = {};
   for (const a of arms) headers[a] = Object.fromEntries((await get(a, { QA: QA() })).headers);
   const send = async (locations, path, ip) => {
@@ -262,21 +269,28 @@ async function simulate(route, failedSlot) {
     const arm = path.split("/").pop();
     return {
       id,
-      results: [{
-        probe: { city: source.city, country: "US", network: "qa", asn: source.asn },
-        result: {
-          headers: { ...headers[arm], "cf-ray": n.toString(16).padStart(16, "0") + "-" + colo },
-          statusCode: ++slots === failedSlot ? 503 : 200,
-          status: "finished",
-          timings: { total: 160, firstByte: 80, download: 10 },
+      results: [
+        {
+          probe: { city: source.city, country: "US", network: "qa", asn: source.asn },
+          result: {
+            headers: { ...headers[arm], "cf-ray": n.toString(16).padStart(16, "0") + "-" + colo },
+            statusCode: ++slots === failedSlot ? 503 : 200,
+            status: "finished",
+            timings: { total: 160, firstByte: 80, download: 10 },
+          },
         },
-      }],
+      ],
     };
   };
-  const run = geography({ ...proof, key: "test" }, (k, v) => (saved[k] = structuredClone(v)), send, {
-    inventory: [{ country: "US", city: "Milwaukee" }],
-    wait: async () => {},
-  });
+  const run = geography(
+    { ...proof, key: "test" },
+    (k, v) => (saved[k] = structuredClone(v)),
+    send,
+    {
+      inventory: [{ country: "US", city: "Milwaukee" }],
+      wait: async () => {},
+    },
+  );
   // Attach a rejection handler before yielding the promise to the caller.
   run.catch(() => {});
   return { saved, run };
@@ -295,10 +309,14 @@ test("bounded missing Chicago ingress retains three complete regions", async () 
   }
 });
 test("recover run 6 route drift after two successful complete rotations", async () => {
-  const { saved, run } = await simulate((city, ip, calls, asn) =>
-    cities[city] ||
-    (city === "Chicago" && asn === 36352 && calls <= 8 ? "ORD" :
-      city === "Milwaukee" && ip === 6 ? "ORD" : "CMH"),
+  const { saved, run } = await simulate(
+    (city, ip, calls, asn) =>
+      cities[city] ||
+      (city === "Chicago" && asn === 36352 && calls <= 8
+        ? "ORD"
+        : city === "Milwaukee" && ip === 6
+          ? "ORD"
+          : "CMH"),
   );
   await run;
   const e = geographicEvidence(saved.geo, proof);
@@ -311,10 +329,14 @@ test("recover run 6 route drift after two successful complete rotations", async 
   assert.ok(e.reserved <= geographicBudget);
 });
 test("route drift within a rotation cannot create a paired cohort", async () => {
-  const { saved, run } = await simulate((city, ip, calls, asn) =>
-    cities[city] ||
-    (city === "Chicago" && asn === 36352 && calls <= 2 ? "ORD" :
-      city === "Milwaukee" && ip === 6 ? "ORD" : "CMH"),
+  const { saved, run } = await simulate(
+    (city, ip, calls, asn) =>
+      cities[city] ||
+      (city === "Chicago" && asn === 36352 && calls <= 2
+        ? "ORD"
+        : city === "Milwaukee" && ip === 6
+          ? "ORD"
+          : "CMH"),
   );
   await run;
   const e = geographicEvidence(saved.geo, proof);
@@ -335,11 +357,21 @@ test("reject provenance, duplicate ID and arm mutations", async () => {
   await run;
   assert.equal(geographicEvidence(saved.geo, proof).valid, true);
   for (const mutate of [
-    (g) => { g[0].probes[1].source = "other"; },
-    (g) => { g[0].probes[1].id = g[0].probes[0].id; },
-    (g) => { g[0].probes[1].arm = g[0].probes[0].arm; },
-    (g) => { g.find((r) => r.round === 1).reuse = "unrelated"; },
-    (g) => { g[0].probes[1].primary = !g[0].probes[1].primary; },
+    (g) => {
+      g[0].probes[1].source = "other";
+    },
+    (g) => {
+      g[0].probes[1].id = g[0].probes[0].id;
+    },
+    (g) => {
+      g[0].probes[1].arm = g[0].probes[0].arm;
+    },
+    (g) => {
+      g.find((r) => r.round === 1).reuse = "unrelated";
+    },
+    (g) => {
+      g[0].probes[1].primary = !g[0].probes[1].primary;
+    },
   ]) {
     const g = structuredClone(saved.geo);
     mutate(g);
