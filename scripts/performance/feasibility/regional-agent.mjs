@@ -22,7 +22,9 @@ function sample(proof, arm, family) {
       (res) => {
         const ttfb = performance.now() - start;
         const headers = Object.fromEntries(
-          Object.entries(res.headers).filter(([key]) => selectedHeaders.includes(key)),
+          Object.entries(res.headers)
+            .filter(([key]) => selectedHeaders.includes(key))
+            .map(([key, value]) => [key, key === "set-cookie" ? "present" : value]),
         );
         const base = { arm, ttfb, status: res.statusCode, headers };
         const hash = createHash("sha256");
@@ -33,6 +35,7 @@ function sample(proof, arm, family) {
           else hash.update(chunk);
         });
         res.on("error", () => resolve({ ...base, error: "body" }));
+        res.on("aborted", () => resolve({ ...base, error: "body-aborted" }));
         res.on("end", () =>
           resolve({ ...base, bytes, digest: hash.digest("hex"), complete: res.complete }),
         );
