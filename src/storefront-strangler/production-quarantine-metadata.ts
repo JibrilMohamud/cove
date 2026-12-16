@@ -817,8 +817,9 @@ export async function quarantineCatalogPresentationResponse(
     env.COVE_CATALOG_QUERY_DB_ID === "bbcc3141-9d92-4799-b30d-9b99d6e5529d" &&
     !preview
   ) {
+    let stage = "cache";
+    const started = performance.now();
     try {
-      const started = performance.now();
       const key = presentationKey(request);
       const cached = key ? pages.get(key) : undefined;
       if (cached && key) {
@@ -836,6 +837,7 @@ export async function quarantineCatalogPresentationResponse(
         }
         pages.delete(key);
       }
+      stage = "summary";
       // Reuse this session for summary, page and facets so D1 advances
       // its bookmark monotonically. Never transfer it across databases.
       const db = (
@@ -863,7 +865,9 @@ export async function quarantineCatalogPresentationResponse(
         /^[a-f0-9]{32}$/.test(receipt.source_epoch) &&
         Number.isSafeInteger(receipt.source_revision)
       ) {
+        stage = "page";
         const response = await quarantineCatalogResponse(request, db, preview, true, receipt);
+        stage = "generation";
         if (await currentGeneration(env, receipt)) {
           if (key && response.ok) {
             const body = await response.text();
@@ -897,19 +901,24 @@ export async function quarantineCatalogPresentationResponse(
           return response;
         }
       }
-    } catch {
-      console.warn(JSON.stringify({ event: "recovery_catalog_query_error" }));
+    } catch (error) {
+      reportCatalogFailure(stage, error, started);
     }
     // Stale snapshots may include suppressed titles. Re-read on the primary.
     // Emit an explicit fallback event even when a revision differs normally;
     // an isolated-query hit is not evidence that every request is isolated.
     console.warn(JSON.stringify({ event: "recovery_catalog_query_fallback" }));
-    return quarantineCatalogResponse(
-      request,
-      (env.PRIMARY_DB as unknown as ShadowRevisionDb).withSession("first-primary"),
-      preview,
-      true,
-    );
+    try {
+      return await quarantineCatalogResponse(
+        request,
+        (env.PRIMARY_DB as unknown as ShadowRevisionDb).withSession("first-primary"),
+        preview,
+        true,
+      );
+    } catch (error) {
+      reportCatalogFailure("primary_fallback", error, started);
+      throw error;
+    }
   }
   if (env.COVE_CATALOG_SHADOW_SERVING_ENABLED === "1") {
     try {
@@ -923,4 +932,26 @@ export async function quarantineCatalogPresentationResponse(
     }
   }
   return quarantineCatalogReplicaResponse(request, env.PRIMARY_DB, preview);
+}
+
+function reportCatalogFailure(stage: string, error: unknown, started: number) {
+  // Never serialize D1 messages, SQL, search terms or account identifiers.
+  const message = error instanceof Error ? error.message : "";
+  const category = /overload|too many resources/i.test(message)
+    ? "capacity"
+    : /timeout|timed out/i.test(message)
+      ? "timeout"
+      : /no such (table|column|index)/i.test(message)
+        ? "schema"
+        : /D1_ERROR/i.test(message)
+          ? "database"
+          : "other";
+  console.warn(
+    JSON.stringify({
+      event: "recovery_catalog_query_error",
+      stage,
+      category,
+      ms: performance.now() - started,
+    }),
+  );
 }
