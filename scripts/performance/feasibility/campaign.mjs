@@ -40,14 +40,19 @@ if (mode === "load") {
   const { all, paired, regions } = evidence;
   report.regions = regions;
   report.geographicRequests = evidence.reserved;
-  report.missingProbes = Object.values(regions)
-    .reduce((sum, r) => sum + Math.max(0, regionalSamples - r.timed), 0);
+  report.missingProbes = Object.values(regions).reduce(
+    (sum, r) => sum + Math.max(0, regionalSamples - r.timed),
+    0,
+  );
   // Wrong-ingress or partial rotations are never used for paired inference,
   // but their latencies remain part of the acceptance evidence.
   for (const arm of arms)
     for (const colo of new Set(all.filter((r) => r.arm === arm).map((r) => r.colo)))
-      check("observed-" + arm + "-" + colo,
-        all.filter((r) => r.arm === arm && r.colo === colo), 1);
+      check(
+        "observed-" + arm + "-" + colo,
+        all.filter((r) => r.arm === arm && r.colo === colo),
+        1,
+      );
   const comparison = runners.flatMap((r) => r.comparison);
   for (const arm of arms) {
     for (const warm of [false, true])
