@@ -1,3 +1,4 @@
+import { catalogStatus } from "./catalog-status";
 import { tasteControlsSchema, type TasteControls } from "./discovery-engine";
 import { useUiText } from "./ui-text";
 import { formatMinorCurrency } from "./currency";
@@ -1438,6 +1439,7 @@ export function StorePage({
     ? (fastPreview ?? result.data)
     : (result.data ?? fastPreview);
   const books = catalogDisplay?.results || [];
+  const catalogLabel = catalogStatus(catalogDisplay, result.isError);
   const home = ["/", "/store"].includes(landingPath) && !filtered && page === 1;
   // Discovery lives after the catalog. Observe its real viewport boundary
   // rather than launching database-heavy reads on a fixed post-hydration
@@ -1753,9 +1755,7 @@ export function StorePage({
         <a href="/deals">Deals</a>
       </div>
       <div className="catalog-summary" aria-live="polite">
-        {catalogDisplay?.countPending || catalogDisplay?.preview
-          ? "Explore the collection"
-          : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
+        {catalogLabel}
       </div>
       <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>
         <DialogContent className="bookstore-filter-dialog">
@@ -1790,12 +1790,7 @@ export function StorePage({
               </div>
               <div className="filter-row">
                 <span className="catalog-count">
-                  {result.isFetching && !result.data
-                    ? "Finding books…"
-                    : (catalogDisplay?.preview || catalogDisplay?.countPending) &&
-                        catalogDisplay.results.length > 0
-                      ? "Books available to read"
-                      : `${catalogDisplay?.count?.toLocaleString() || 0} books`}
+                  {catalogStatus(catalogDisplay, result.isError, true)}
                   {catalogDisplay?.ingestion?.status === "running" && (
                     <small> · Catalog updating</small>
                   )}
