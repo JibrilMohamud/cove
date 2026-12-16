@@ -1,5 +1,5 @@
 import { hostname, preflight } from "./endpoint.mjs";
-import { geography } from "./geography.mjs";
+import { geography, geographicEvidence, geographicBudget } from "./geography.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, worker, hash } from "./build.mjs";
@@ -162,47 +162,46 @@ test("complete campaign report, then reject a missing geographic response", asyn
         ),
       });
     }
-    save(
-      "routes",
-      ["ORD", "LAX", "IAD", "DFW"].flatMap((colo) => {
-        const r = { id: colo, client: colo, requested: colo, colo, ip: 4, ok: true, version: "v" };
-        return [r, { ...r, id: colo + "check", confirming: colo, selected: true }];
-      }),
-    );
-    const geo = Array.from({ length: 14 }, (_, round) =>
-      arms.map((arm) => ({
+    const geo = ["ORD", "LAX", "IAD", "DFW"].flatMap((colo) =>
+      Array.from({ length: 14 }, (_, round) => ({
+        requested: colo,
         round,
-        arm,
-        id: arm + round,
-        anchor: "a" + round,
-        probes: ["ORD", "LAX", "IAD", "DFW"].map((colo) => ({
-          ...row(arm),
+        ip: 4,
+        reuse: null,
+        probes: arms.map((_, j) => ({
+          ...row(arms[(round + j) % 4]),
           client: colo,
           colo,
-          requested: colo,
-          source: colo,
-          ip: 4,
-          id: arm + round + colo,
+          source: j === 0 ? null : colo + round + "-0",
+          id: colo + round + "-" + j,
         })),
       })),
-    ).flat();
+    );
     save("geo", geo);
     const result = run();
     assert.equal(result.status, 0, result.stderr);
-    // Matching client labels alone are insufficient for the ORD gate.
-    for (let i = 0; i < 3; i++) geo[i * 4].probes[0].colo = "CMH";
+    // A real route mismatch cannot count as a matched regional rotation.
+    const original = structuredClone(geo);
+    for (let i = 0; i < 3; i++) {
+      geo[i].probes[3].colo = "CMH";
+    }
     save("geo", geo);
     assert.equal(run().status, 1);
     const unpaired = JSON.parse(readFileSync(cwd + "/results/report.json"));
     assert.equal(unpaired.regions.ORD.matchedRounds, 11);
     assert.equal(unpaired.regions.LAX.matchedRounds, 14);
-    for (let i = 0; i < 3; i++) geo[i * 4].probes[0].colo = "ORD";
-    geo[0].probes[0].id = geo[1].probes[0].id;
-    save("geo", geo);
+    const duplicate = structuredClone(original);
+    duplicate[0].probes[3].id = duplicate[1].probes[3].id;
+    save("geo", duplicate);
     assert.equal(run().status, 1);
-    geo[0].probes[0].id = "new";
-    geo[0].probes.pop();
-    save("geo", geo);
+    const missing = structuredClone(original);
+    missing[0].probes.pop();
+    save("geo", missing);
+    assert.equal(run().status, 1);
+    const slowDrift = structuredClone(original);
+    slowDrift[0].probes[3].colo = "CMH";
+    slowDrift[0].probes[3].ttfb = 1500;
+    save("geo", slowDrift);
     assert.equal(run().status, 1);
     assert.equal(JSON.parse(readFileSync(cwd + "/results/report.json")).pass, false);
   } finally {
@@ -258,23 +257,24 @@ async function simulate(route, failedSlot) {
   const headers = {};
   for (const a of arms) headers[a] = Object.fromEntries((await get(a, { QA: QA() })).headers);
   const send = async (locations, path, ip) => {
-    const discovery = Array.isArray(locations);
-    const source = discovery ? { city: locations[0].city, ip } : clients.get(locations);
+    const fresh = Array.isArray(locations);
+    const source = fresh
+      ? { city: locations[0].city, asn: locations[0].asn || 1, ip, calls: 0 }
+      : clients.get(locations);
+    assert.ok(source);
     assert.equal(ip, source.ip);
     const id = "measurement" + ++n;
-    if (discovery) clients.set(id, source);
-    const timed = !discovery && source.checked;
-    if (!discovery) source.checked = true;
-    const colo = route(source.city, ip, timed);
+    clients.set(id, source);
+    const colo = route(source.city, ip, ++source.calls, source.asn);
     const arm = path.split("/").pop();
     return {
       id,
       results: [
         {
-          probe: { city: source.city, country: "US", network: "qa", asn: 1 },
+          probe: { city: source.city, country: "US", network: "qa", asn: source.asn },
           result: {
-            headers: { ...headers[arm], "cf-ray": String(n).padStart(16, "0") + "-" + colo },
-            statusCode: timed && ++slots === failedSlot ? 503 : 200,
+            headers: { ...headers[arm], "cf-ray": n.toString(16).padStart(16, "0") + "-" + colo },
+            statusCode: ++slots === failedSlot ? 503 : 200,
             status: "finished",
             timings: { total: 160, firstByte: 80, download: 10 },
           },
@@ -282,43 +282,99 @@ async function simulate(route, failedSlot) {
       ],
     };
   };
-  const run = geography({ ...proof, key: "test" }, (k, v) => (saved[k] = v), send, {
-    inventory: [{ country: "US", city: "Milwaukee" }],
-    wait: async () => {},
-  });
+  const run = geography(
+    { ...proof, key: "test" },
+    (k, v) => (saved[k] = structuredClone(v)),
+    send,
+    {
+      inventory: [{ country: "US", city: "Milwaukee" }],
+      wait: async () => {},
+    },
+  );
+  // Attach a rejection handler before yielding the promise to the caller.
+  run.catch(() => {});
   return { saved, run };
 }
 const cities = { "Los Angeles": "LAX", Dallas: "DFW", Ashburn: "IAD" };
-test("retain three completed regions when Chicago keeps reaching CMH or ATL", async () => {
+test("bounded missing Chicago ingress retains three complete regions", async () => {
   const { saved, run } = await simulate((city, ip) => cities[city] || (ip === 4 ? "CMH" : "ATL"));
-  await assert.rejects(run, /No confirmed ingress for ORD/);
-  assert.equal(saved.routes.length, 24);
-  assert.equal(saved.geo.length, 56);
-  assert.ok(
-    saved.geo.every(
-      (e) => e.probes.length === 3 && e.probes.every((p) => p.requested === p.colo && p.ok),
-    ),
-  );
+  await assert.rejects(run, /Incomplete or failed geographic/);
+  const e = geographicEvidence(saved.geo, proof);
+  assert.equal(e.valid, false);
+  assert.ok(e.reserved <= geographicBudget);
+  assert.equal(e.regions.ORD.matchedRounds, 0);
+  for (const colo of ["LAX", "DFW", "IAD"]) {
+    assert.equal(e.regions[colo].matchedRounds, 14);
+    assert.equal(e.regions[colo].timed, 56);
+  }
 });
-test("use a confirmed nearby IPv6 probe without relabeling any ingress", async () => {
+test("recover run 6 route drift after two successful complete rotations", async () => {
   const { saved, run } = await simulate(
-    (city, ip) => cities[city] || (city === "Milwaukee" && ip === 6 ? "ORD" : "CMH"),
+    (city, ip, calls, asn) =>
+      cities[city] ||
+      (city === "Chicago" && asn === 36352 && calls <= 8
+        ? "ORD"
+        : city === "Milwaukee" && ip === 6
+          ? "ORD"
+          : "CMH"),
   );
   await run;
-  const samples = saved.geo.flatMap((e) => e.probes);
-  assert.equal(samples.length, 224);
-  assert.ok(samples.every((p) => p.ok && p.requested === p.colo && p.ttfb === 150));
-  assert.equal(samples.filter((p) => p.ip === 6 && p.colo === "ORD").length, 56);
+  const e = geographicEvidence(saved.geo, proof);
+  assert.equal(e.valid, true);
+  assert.ok(e.regions.ORD.drift >= 3);
+  assert.ok(e.regions.ORD.matchedRounds >= 12);
+  assert.ok(e.regions.ORD.timed >= 56);
+  assert.ok(e.all.some((r) => r.colo === "CMH"));
+  assert.ok(e.paired.every((r) => r.colo === r.requested));
+  assert.ok(e.reserved <= geographicBudget);
 });
-test("reject an unstable route before timing and preserve timed errors without replacement", async () => {
-  let seen = 0;
+test("route drift within a rotation cannot create a paired cohort", async () => {
   const { saved, run } = await simulate(
-    (city) => cities[city] || (++seen === 2 ? "CMH" : "ORD"),
-    20,
+    (city, ip, calls, asn) =>
+      cities[city] ||
+      (city === "Chicago" && asn === 36352 && calls <= 2
+        ? "ORD"
+        : city === "Milwaukee" && ip === 6
+          ? "ORD"
+          : "CMH"),
   );
-  await assert.rejects(run, /failed geographic/);
-  assert.ok(saved.routes.some((x) => x.confirming && x.colo === "CMH" && !x.selected));
-  const samples = saved.geo.flatMap((e) => e.probes);
-  assert.equal(samples.length, 224);
-  assert.equal(samples.filter((p) => !p.ok).length, 1);
+  await run;
+  const e = geographicEvidence(saved.geo, proof);
+  assert.equal(e.valid, true);
+  assert.equal(saved.geo.find((r) => r.requested === "ORD").probes.length, 3);
+  assert.ok(e.all.some((r) => r.colo === "CMH"));
+  assert.ok(e.paired.every((r) => r.colo === r.requested));
+});
+test("retain timed HTTP failure and reject campaign instead of replacing it", async () => {
+  const { saved, run } = await simulate((city) => cities[city] || "ORD", 20);
+  await assert.rejects(run, /Incomplete or failed geographic/);
+  const e = geographicEvidence(saved.geo, proof);
+  assert.equal(e.valid, false);
+  assert.equal(e.all.filter((r) => !r.ok).length, 1);
+});
+test("reject provenance, duplicate ID and arm mutations", async () => {
+  const { saved, run } = await simulate((city) => cities[city] || "ORD");
+  await run;
+  assert.equal(geographicEvidence(saved.geo, proof).valid, true);
+  for (const mutate of [
+    (g) => {
+      g[0].probes[1].source = "other";
+    },
+    (g) => {
+      g[0].probes[1].id = g[0].probes[0].id;
+    },
+    (g) => {
+      g[0].probes[1].arm = g[0].probes[0].arm;
+    },
+    (g) => {
+      g.find((r) => r.round === 1).reuse = "unrelated";
+    },
+    (g) => {
+      g[0].probes[1].primary = !g[0].probes[1].primary;
+    },
+  ]) {
+    const g = structuredClone(saved.geo);
+    mutate(g);
+    assert.equal(geographicEvidence(g, proof).valid, false);
+  }
 });
