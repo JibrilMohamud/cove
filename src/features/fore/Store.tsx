@@ -1790,7 +1790,7 @@ export function StorePage({
               </div>
               <div className="filter-row">
                 <span className="catalog-count">
-                  {catalogLabel}
+                  {catalogStatus(catalogDisplay, result.isError, true)}
                   {catalogDisplay?.ingestion?.status === "running" && (
                     <small> · Catalog updating</small>
                   )}

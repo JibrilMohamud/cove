@@ -9,6 +9,10 @@ const { catalogStatus } = await import(
 );
 test("catalog failures and pending metadata never assert zero results", () => {
   assert.equal(catalogStatus(undefined, true), "Catalog unavailable");
+  assert.equal(
+    catalogStatus({ preview: true, results: [{}] }, true, true),
+    "Books available to read",
+  );
   assert.equal(catalogStatus(undefined, false), "Finding books…");
   assert.equal(catalogStatus({ count: 0, countPending: true }, false), "Explore the collection");
   assert.equal(catalogStatus({ count: 0 }, false), "0 books");
