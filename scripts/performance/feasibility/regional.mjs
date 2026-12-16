@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { mkdtemp, readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { arms, receipt, summary } from "./measure.mjs";
 import { colos } from "../query-placement.mjs";
 
@@ -24,7 +25,11 @@ export function fleet(config) {
     assert.ok(Number.isInteger(x.port) && x.port >= 1 && x.port <= 65535);
     assert.ok([4, 6].includes(x.family));
     assert.match(x.hostKey, /^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$/);
-    assert.match(x.privateKey, /^-----BEGIN OPENSSH PRIVATE KEY-----[\s\S]+-----END OPENSSH PRIVATE KEY-----\s*$/);
+    assert.ok(
+      typeof x.privateKey === "string" &&
+        /^-----BEGIN OPENSSH PRIVATE KEY-----[\s\S]+-----END OPENSSH PRIVATE KEY-----\s*$/.test(x.privateKey),
+      "Invalid regional SSH credential format",
+    );
   }
   assert.equal(new Set(sorted.map((x) => x.host)).size, 4, "Hosts must be distinct");
   assert.equal(new Set(sorted.map((x) => x.hostKey)).size, 4, "Host keys must be distinct");
@@ -187,7 +192,12 @@ async function admit(config) {
 }
 
 async function main() {
-  const config = fleet(JSON.parse(process.env.REGIONAL_CONFIG || "null"));
+  let config;
+  try {
+    config = fleet(JSON.parse(process.env.REGIONAL_CONFIG || "null"));
+  } catch {
+    throw Error("Regional host configuration missing or invalid; no credential details logged");
+  }
   const mode = process.argv[2];
   if (mode === "admit") return admit(config);
   assert.ok(["qualify", "campaign"].includes(mode));
@@ -204,12 +214,17 @@ async function main() {
   await mkdir("results", { recursive: true });
   const save = () => writeFile("results/regional.json", JSON.stringify(evidence));
   await save();
-  evidence.agents = await Promise.all(config.sorted.map(async (agent) => ({
-    colo: agent.colo,
-    identity: config.identities.find((x) => x.colo === agent.colo).identity,
-    ...(await invoke(agent, proof, mode, source)),
-  })));
-  await save();
+  let pending = Promise.resolve();
+  await Promise.all(config.sorted.map(async (agent) => {
+    const result = await invoke(agent, proof, mode, source);
+    evidence.agents.push({
+      colo: agent.colo,
+      identity: config.identities.find((x) => x.colo === agent.colo).identity,
+      ...result,
+    });
+    pending = pending.then(save);
+    await pending;
+  }));
   const result = reviewRegional(evidence, proof, mode, config.identities);
   console.log(JSON.stringify({ ...result, all: undefined }, null, 2));
   assert.equal(result.outcome, "PASS");
@@ -221,6 +236,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
 }
