@@ -13,6 +13,7 @@ await build({
   external: ["cloudflare:*", "node:*"],
 });
 const result = await build({
+  define: { __COVE_SHELF_SOURCE__: JSON.stringify(process.env.GITHUB_SHA || "local") },
   stdin: {
     resolveDir: process.cwd(),
     loader: "ts",

@@ -39,6 +39,13 @@ binding = "COVE_FRONTEND_OWNER"
 service = "cove-legal-authority-production"
 entrypoint = "CoveFrontendEntrypoint"
 
+# No owner secret or database credential. The existing singleton performs
+# live primary checks and local vetoes in the same invocation.
+[[durable_objects.bindings]]
+name = "COVE_SHELF_AUTHORITY"
+class_name = "CoveLegalAuthority"
+script_name = "cove-legal-authority-production"
+
 [vars]
 COVE_NATIVE_FRONTEND = "1"
 COVE_NATIVE_THIN_FIRST_PAINT = "1"

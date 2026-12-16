@@ -116,6 +116,18 @@ export async function productionRecoveryFirstPaint(
     throw Error("recovery_first_paint_market_receipt_invalid");
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;
+  const bootstrap = homepageBootstrap(context, data);
+  return {
+    bootstrap,
+    metrics,
+    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${catalogMs.toFixed(1)}, ${combined ? "cove_recovery_combined" : "cove_recovery_parallel"};dur=0, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
+  };
+}
+
+export function homepageBootstrap(
+  context: StorefrontContext,
+  data: StorefrontBootstrap["catalog"],
+) {
   // Metadata stays browseable; delivery capabilities only come from owner rows.
   // Empty territories receive a complete storefront, never a generic 451 page.
   const results = data.results.filter(
@@ -152,9 +164,5 @@ export async function productionRecoveryFirstPaint(
     }).toString(),
     at: Date.now(),
   } as StorefrontBootstrap;
-  return {
-    bootstrap,
-    metrics,
-    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${catalogMs.toFixed(1)}, ${combined ? "cove_recovery_combined" : "cove_recovery_parallel"};dur=0, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
-  };
+  return bootstrap;
 }

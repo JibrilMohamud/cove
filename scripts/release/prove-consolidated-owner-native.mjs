@@ -173,6 +173,8 @@ try {
           ...(quarantine
             ? {
                 COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1",
+                COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "1",
+                COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT: "fetch-v2",
                 COVE_CATALOG_SHADOW_SERVING_ENABLED: "0",
                 CATALOG_SHADOW_PROBE_TOKEN: "a".repeat(64),
                 COVE_LEGACY_AUDIO_ENABLED: "1",
@@ -226,6 +228,12 @@ try {
       ...(production ? { LITERARY_CONTENT_DB: literary } : {}),
       ...(isolatedAudio ? { LEGACY_AUDIO_DB: isolatedAudio } : {}),
       ...(isolatedReader ? { READER_STATE_DB: isolatedReader } : {}),
+    },
+    ratelimits: {
+      COVE_STOREFRONT_READ_LIMITER: {
+        namespace_id: "991731904",
+        simple: { limit: 180, period: 60 },
+      },
     },
     durableObjects: { LEGAL_AUTHORITY: { className: "CoveLegalAuthority", useSQLite: true } },
     ...(quarantine
@@ -281,6 +289,17 @@ try {
       owner,
       ...(quarantine
         ? [
+            {
+              name: "shelf-client",
+              modules: true,
+              compatibilityDate: "2026-10-17",
+              durableObjects: {
+                SHELF: { className: "CoveLegalAuthority", scriptName: "owner", useSQLite: true },
+              },
+              script: `export default { async fetch(request,env) {
+                return env.SHELF.getByName(new URL(request.url).pathname.slice(1)).storefrontV1(await request.text())
+              }}`,
+            },
             {
               name: "catalog-shadow-reader-fixture",
               modules: true,
@@ -497,6 +516,27 @@ try {
       ).baselineAllowed,
       false,
     );
+    const shelfClient = await mf.getWorker("shelf-client");
+    const readShelf = (name, digest = null) =>
+      shelfClient.fetch("https://fixture.invalid/" + name, {
+        method: "POST",
+        body: JSON.stringify({
+          country: "US",
+          language: "en-US",
+          ip: "192.0.2.1",
+          nonce: "a".repeat(32),
+          digest,
+        }),
+      });
+    const firstShelf = await readShelf("cove-staged-legal-global-v1");
+    assert.equal(firstShelf.status, 200);
+    assert.equal(firstShelf.headers.get("x-cove-shelf-protocol"), "direct-v1");
+    const envelope = await firstShelf.json();
+    assert.equal(envelope.country, "US");
+    assert.equal(JSON.parse(envelope.body).page.path, "/");
+    const sameShelf = await readShelf("cove-staged-legal-global-v1", envelope.digest);
+    assert.equal((await sameShelf.json()).same, true);
+    assert.equal((await readShelf("wrong-object")).ok, false);
     console.log(
       "PASS: actual production all-deny baseline capture, exact page recovery, atomic publication and unknown-scope denial",
       JSON.stringify({ products: capture.productCount, scopes: capture.scopeCount }),

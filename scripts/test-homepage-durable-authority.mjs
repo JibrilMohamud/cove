@@ -7,6 +7,9 @@ import { readFileSync } from "node:fs";
 const built = await build({
   stdin: {
     contents: `
+      export {indexBaselineAllows} from "./src/storefront-strangler/current-legal-owner-baseline";
+      export { PreparedHomepage } from "./src/storefront-strangler/prepared-homepage.ts";
+      export { maybeEdgeFirstPaint } from "./src/lib/edge-first-paint.ts";
       export { recoveryHomepageCatalog, quarantineCatalogResponse } from "./src/storefront-strangler/production-quarantine-metadata.ts";
       export { resolveStorefrontContext } from "./src/features/fore/localization.server.ts";
       export { recoveryFreeRows, recoveryCatalogFromRows } from "./src/storefront-strangler/production-existing-free-recovery.ts";
@@ -19,6 +22,9 @@ const built = await build({
   write: false,
 });
 const {
+  indexBaselineAllows,
+  PreparedHomepage,
+  maybeEdgeFirstPaint,
   recoveryHomepageCatalog,
   resolveStorefrontContext,
   quarantineCatalogResponse,
@@ -248,6 +254,11 @@ test("revision-bound metadata hit checks live rights; suppression and ordering d
     f.db.exec(
       "UPDATE catalog_search_documents SET suppressed=1 WHERE product_id='prd_gutenberg_3'",
     );
+    // The same primary veto applies to direct detail, grant and EPUB delivery.
+    assert.deepEqual(
+      await recoveryFreeRows(env, f.sql, { territory: "US", ids: ["prd_gutenberg_3"] }),
+      [],
+    );
     const changed = await read();
     assert.ok(changed.results.every((x) => x.sourceExternalId !== "3"));
     assert.equal(changed.results.length, 24);
@@ -368,5 +379,117 @@ test("combined primary batch: exact US/AU context, warm revision hit, withdrawal
     await assert.rejects(get("US", "en-US"), /revision_unverified/);
   } finally {
     f.db.close();
+  }
+});
+
+test("edge to existing durable authority: one warm statement, versioned refresh and no stale grants", async () => {
+  const f = fixture();
+  try {
+    localizationFixture(f);
+    const env = {
+      PRIMARY_DB: f.primary,
+      CATALOG_QUERY_DB: {},
+      COVE_CATALOG_QUERY_DB_ID: "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+      COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED: "1",
+    };
+    const model = new PreparedHomepage();
+    let calls = 0;
+    const edge = {
+      COVE_EDGE_FIRST_PAINT: "1",
+      COVE_NATIVE_THIN_FIRST_PAINT: "1",
+      COVE_OWNER_FIRST_PAINT_RPC: "1",
+      COVE_OWNER_FIRST_PAINT_TRANSPORT: "fetch",
+      COVE_STOREFRONT_READ_LIMITER: { limit: async () => ({ success: true }) },
+      COVE_SHELF_AUTHORITY: {
+        getByName(name) {
+          assert.equal(name, "cove-staged-legal-global-v1");
+          return {
+            storefrontV1(raw) {
+              calls++;
+              return model.read(env, f.sql, raw);
+            },
+          };
+        },
+      },
+    };
+    const req = () =>
+      maybeEdgeFirstPaint(
+        new Request("https://www.covereads.com/", {
+          headers: {
+            "x-cove-client-country": "US",
+            "cf-connecting-ip": "192.0.2.33",
+            "accept-language": "en-US",
+          },
+        }),
+        edge,
+      );
+    const first = await req();
+    assert.equal(first.status, 200);
+    const html = await first.text();
+    const before = f.counts();
+    const hit = await req();
+    assert.match(hit.headers.get("server-timing"), /cove_edge_presentation_hit/);
+    assert.equal(await hit.text(), html);
+    assert.deepEqual(f.counts(), { batches: before.batches, reads: before.reads + 1 });
+    assert.equal(calls, 2);
+    f.db.exec("UPDATE rights_grants SET decision='deny' WHERE id='grant_1'");
+    const denied = await req();
+    assert.equal(denied.status, 200);
+    assert.match(denied.headers.get("server-timing"), /presentation_miss/);
+    assert.notEqual(await denied.text(), html);
+    f.db.exec(
+      "UPDATE ui_translation_messages SET message_value='Latest books' WHERE bundle_id='en'",
+    );
+    const localized = await req();
+    assert.match(localized.headers.get("server-timing"), /presentation_miss/);
+    f.setInvalidReceipt(true);
+    assert.equal((await req()).status, 503);
+    f.setInvalidReceipt(false);
+    let legacy = 0;
+    edge.COVE_FIRST_PAINT_OWNER = {
+      fetch: async (request) => {
+        legacy++;
+        return model.read(env, f.sql, await request.text());
+      },
+    };
+    const fails = (error) => () => ({
+      storefrontV1: async () => {
+        throw error;
+      },
+    });
+    edge.COVE_SHELF_AUTHORITY.getByName = fails(
+      new TypeError('The RPC receiver does not implement the method "storefrontV1".'),
+    );
+    assert.equal((await req()).status, 200);
+    assert.equal(legacy, 1);
+    edge.COVE_SHELF_AUTHORITY.getByName = fails(new TypeError("timeout"));
+    assert.equal((await req()).status, 503);
+    assert.equal(legacy, 1);
+    edge.COVE_SHELF_AUTHORITY.getByName = () => ({
+      storefrontV1: async () => new Response(null, { status: 404 }),
+    });
+    assert.equal((await req()).status, 503);
+  } finally {
+    f.db.close();
+  }
+});
+
+test("quarantine readiness searches the partial allow index", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const ddl = readFileSync(
+      "src/storefront-strangler/current-legal-owner-baseline.ts",
+      "utf8",
+    ).match(/"CREATE TABLE IF NOT EXISTS cove_baseline_decisions[^"]+"/)[0];
+    db.exec(JSON.parse(ddl));
+    indexBaselineAllows(db);
+    const plan = db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM cove_baseline_decisions d WHERE d.generation=? AND d.verdict='allow'",
+      )
+      .all(1);
+    assert.match(plan[0].detail, /SEARCH .*cove_baseline_allows/);
+  } finally {
+    db.close();
   }
 });

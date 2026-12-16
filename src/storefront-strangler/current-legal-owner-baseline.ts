@@ -111,6 +111,13 @@ async function validSignature(payload: unknown, signature: string, key: CryptoKe
     return false;
   return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, bytes, encoded(payload));
 }
+// Keep the sealed-generation veto proportional to positive decisions.
+// Quarantine has none. Never cache a positive or a negative result.
+export function indexBaselineAllows(sql: AuthoritySql) {
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS cove_baseline_allows ON cove_baseline_decisions(generation,valid_until_ms) WHERE verdict='allow'",
+  );
+}
 export function createCurrentLegalBaselineSchema(sql: AuthoritySql) {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_clock(singleton INTEGER PRIMARY KEY CHECK(singleton=1),owner_epoch INTEGER NOT NULL,withdrawal_sequence INTEGER NOT NULL)",
@@ -128,6 +135,7 @@ export function createCurrentLegalBaselineSchema(sql: AuthoritySql) {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_decisions(generation INTEGER NOT NULL,product_id TEXT NOT NULL,territory TEXT NOT NULL,format TEXT NOT NULL,channel TEXT NOT NULL,verdict TEXT NOT NULL CHECK(verdict IN ('allow','deny','quarantine')),artifact_sha TEXT,policy_sha TEXT,basis_sha TEXT,valid_until_ms INTEGER NOT NULL,PRIMARY KEY(generation,product_id,territory,format,channel)) WITHOUT ROWID",
   );
+  indexBaselineAllows(sql);
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),generation INTEGER NOT NULL)",
   );

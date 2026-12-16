@@ -4,6 +4,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 
+async function checkRelease(context) {
+  const expected = process.env.REVIEWED_SHA;
+  assert.match(expected || "", /^[a-f0-9]{40}$/);
+  const response = await context.request.get(origin + "/", { maxRedirects: 0 });
+  assert.equal(response.status(), 200);
+  const headers = response.headers();
+  assert.equal(headers["x-cove-shelf-source"], expected);
+  assert.equal(headers["x-cove-frontend-source"], expected);
+  assert.match(headers["server-timing"], /cove_direct_shelf_v1/);
+}
 const origin = "https://www.covereads.com";
 const root = origin + "/api/fore";
 // Inspect only the algorithm and presence of a key ID, never persist a
@@ -85,6 +95,7 @@ export async function customerCheck(browser, credentials, record, identityEviden
       if (response.status() >= 400) return;
       return response.json();
     }
+    if (identityEvidence) await checkRelease(context);
     await call("/account/collection?kind=library", undefined, "GET", [401]);
     const auth = await call("/auth/login", credentials[role]);
     assert(auth.signedIn && !auth.mfaRequired);
@@ -165,6 +176,20 @@ export async function customerCheck(browser, credentials, record, identityEviden
     const bookId = book.id,
       productId = book.productId,
       label = randomUUID();
+    const wishes = async (client) =>
+      (await client.call("/wishlist")).items.some((item) => item.book.productId === productId);
+    const outsiderWish = await wishes(b);
+    if (!(await wishes(a))) {
+      try {
+        await a.call("/wishlist/item", { productId, saved: true });
+        assert(await wishes(a));
+        assert.equal(await wishes(b), outsiderWish);
+      } finally {
+        await a.call("/wishlist/item", { productId, saved: false });
+      }
+      assert(!(await wishes(a)));
+      record("wishlist add, isolation and removal");
+    }
     const collection = "/account/collection?kind=library&bookId=" + encodeURIComponent(bookId);
     assert(!(await a.call(collection)).items.length && !(await b.call(collection)).items.length);
     // Obtain a real navigable CFI from the deployed reader, not a synthetic package-only CFI.
@@ -254,11 +279,34 @@ export async function customerCheck(browser, credentials, record, identityEviden
     }
     assert(found);
     record("second device readback, synchronization and outsider denial");
+    const annotation = "/annotations/" + note.id;
+    const updated = await second.call(
+      annotation,
+      { expectedVersion: 1, note: label + " edited", color: "blue" },
+      "PATCH",
+    );
+    assert(updated.saved && updated.version === 2);
+    assert(
+      (await a.call("/account")).annotations.some(
+        (x) => x.id === note.id && x.note === label + " edited",
+      ),
+    );
+    await b.call(annotation, { expectedVersion: 2 }, "DELETE", [404]);
+    assert((await a.call(annotation, { expectedVersion: 2 }, "DELETE")).deleted);
+    assert((await a.call("/bookmarks/" + mark.id, { expectedVersion: 1 }, "DELETE")).deleted);
+    const after = await second.call("/account");
+    assert(
+      !after.annotations.some((x) => x.id === note.id) &&
+        !after.bookmarks.some((x) => x.id === mark.id),
+    );
+    record("cross-device note edit, outsider delete denial and annotation and bookmark deletion");
     const download = await second.page.request.get(
       root + "/books/" + encodeURIComponent(bookId) + "/download/epub",
       { maxRedirects: 0 },
     );
-    assert(download.ok() && (await download.body()).subarray(0, 4).toString("hex") === "504b0304");
+    assert(download.ok());
+    const { validateStoredEpub } = await import("../../src/features/fore/stored-epub.server.ts");
+    await validateStoredEpub(await download.body());
     const page = second.page;
     record("authorized EPUB download");
     await openReadablePage(page, bookId);
@@ -292,6 +340,16 @@ export async function customerCheck(browser, credentials, record, identityEviden
       await audio.play();
       const time = await progress;
       audio.pause();
+      if (!audio.paused || time < 1) return 0;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("media seek timed out")), 10000);
+        audio.onseeked = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        audio.currentTime = 0.25;
+      });
+      if (!audio.paused || Math.abs(audio.currentTime - 0.25) > 0.2) return 0;
       return time;
     }, media);
     assert(seconds >= 1);
@@ -329,6 +387,11 @@ export async function customerCheck(browser, credentials, record, identityEviden
           await replay.close();
         }
       }
+    }
+    if (identityEvidence) {
+      const anonymous = await browser.newContext({ serviceWorkers: "block" });
+      contexts.push(anonymous);
+      await checkRelease(anonymous);
     }
     record("sign-out");
     if (identityEvidence) record("pre-logout token replay denied");

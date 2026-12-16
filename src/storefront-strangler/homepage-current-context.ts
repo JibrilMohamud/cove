@@ -48,6 +48,8 @@ export async function prepareHomepageContext(
 ) {
   let pending: Pending | undefined;
   let latest: Raw | undefined;
+  let capturedRevision: Revision | undefined;
+  let fallback = false;
   let signalReady: () => void = () => {};
   const ready = new Promise<void>((resolve) => {
     signalReady = resolve;
@@ -63,11 +65,13 @@ export async function prepareHomepageContext(
     undefined,
     includeUiMessages,
     (sql, args) => {
-      if (captured)
+      if (captured) {
+        fallback = true;
         return db
           .prepare(sql)
           .bind(...args)
           .all();
+      }
       captured = true;
       return new Promise<Raw>((resolve, reject) => {
         pending = { sql, args, resolve, reject };
@@ -160,6 +164,7 @@ export async function prepareHomepageContext(
       );
       // If a catalog generation miss requires a second primary batch,
       // validate context again in that final transaction before releasing it.
+      capturedRevision = resolved.results.length === 1 ? revision : undefined;
       latest = resolved;
       return results.slice(0, statements.length);
     } catch (error) {
@@ -172,6 +177,7 @@ export async function prepareHomepageContext(
     db: { prepare: (sql: string) => db.prepare(sql), batch: run } as CatalogDB,
     // A fully withdrawn market may bypass the catalog batch. The resolver
     // still reads current presentation without ever receiving an old allow.
+    revision: () => (fallback ? undefined : capturedRevision),
     async finish() {
       if (pending && !latest) await run([]);
       if (pending && latest) {

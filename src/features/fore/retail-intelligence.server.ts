@@ -529,7 +529,10 @@ export async function authorProfile(
   userId: string | null,
   territory = "US",
   presentationOnly = false,
+  page?: number,
 ) {
+  if (page !== undefined && (!Number.isSafeInteger(page) || page < 1 || page > 10000))
+    throw new ApiError(400, "Invalid bibliography page.");
   const contributorId = await resolveEntityId(db, "author", ref),
     author = await db
       .prepare(
@@ -557,9 +560,9 @@ export async function authorProfile(
       ? { results: [] }
       : db
           .prepare(
-            `SELECT p.id product_id,e.release_date,e.preorder_date,e.release_status FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE ec.contributor_id=? AND ec.role='author' AND p.storefront_status='active' AND p.source_name<>'upload' ORDER BY COALESCE(e.release_date,e.publication_date,p.created_at) DESC LIMIT 200`,
+            `SELECT p.id product_id,e.release_date,e.preorder_date,e.release_status FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE ec.contributor_id=? AND ec.role='author' AND p.storefront_status='active' AND p.source_name<>'upload' AND (p.source_name<>'gutenberg' OR EXISTS (SELECT 1 FROM catalog_search_documents d WHERE d.product_id=p.id AND d.suppressed=0 AND d.availability='available')) ORDER BY COALESCE(e.release_date,e.publication_date,p.created_at) DESC,p.id ${page === undefined ? "LIMIT 200" : "LIMIT 61 OFFSET ?"}`,
           )
-          .bind(contributorId)
+          .bind(contributorId, ...(page === undefined ? [] : [(page - 1) * 60]))
           .all<any>(),
     userId
       ? db
@@ -582,6 +585,8 @@ export async function authorProfile(
           .bind(contributorId)
           .first<any>(),
   ]);
+  const nextPage = page !== undefined && productRows.results.length > 60 ? page + 1 : null;
+  if (nextPage) productRows.results = productRows.results.slice(0, 60);
   const productIds = productRows.results.map((r: any) => String(r.product_id)),
     books = await authorBooks(db, productIds),
     byId = new Map(books.map((b: any) => [String(b.productId), b]));
@@ -647,6 +652,7 @@ export async function authorProfile(
     },
     bibliography,
     upcoming,
+    nextPage,
     territory,
   };
 }

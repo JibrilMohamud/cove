@@ -1,3 +1,4 @@
+import { shelfSource } from "./shelf-version";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
 import { sanitizedStorefrontBackendTiming } from "../features/fore/storefront-hedged-fetch";
 import { renderErrorPage } from "./error-page";
@@ -13,6 +14,9 @@ import {
 type Port = { fetch?: (request: Request) => Promise<Response> };
 type Env = {
   COVE_EDGE_FIRST_PAINT?: string;
+  COVE_SHELF_AUTHORITY?: {
+    getByName(name: string): { storefrontV1(raw: string): Promise<Response> };
+  };
   COVE_OWNER_FIRST_PAINT_RPC?: string;
   COVE_OWNER_FIRST_PAINT_TRANSPORT?: string;
   COVE_NATIVE_THIN_FIRST_PAINT?: string;
@@ -79,7 +83,8 @@ export async function maybeEdgeFirstPaint(request: Request, env: Env): Promise<R
     !/^[A-Za-z0-9,;=*. _-]*$/.test(language) ||
     env.COVE_OWNER_FIRST_PAINT_RPC !== "1" ||
     env.COVE_OWNER_FIRST_PAINT_TRANSPORT !== "fetch" ||
-    typeof env.COVE_FIRST_PAINT_OWNER?.fetch !== "function" ||
+    (!(["US", "AU"].includes(country) && env.COVE_SHELF_AUTHORITY) &&
+      typeof env.COVE_FIRST_PAINT_OWNER?.fetch !== "function") ||
     typeof env.COVE_STOREFRONT_READ_LIMITER?.limit !== "function"
   )
     return error(503);
@@ -95,25 +100,46 @@ export async function maybeEdgeFirstPaint(request: Request, env: Env): Promise<R
     });
     if (verdict?.success !== true) return error(verdict?.success === false ? 429 : 503);
     const serviceStarted = performance.now();
-    const response = await env.COVE_FIRST_PAINT_OWNER.fetch(
-      new Request(presentationPath, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ nonce, country, ip, language, digest: cached?.digest ?? null }),
-        signal: request.signal,
-      }),
-    );
+    const intent = JSON.stringify({ nonce, country, ip, language, digest: cached?.digest ?? null });
+    let direct = (country === "US" || country === "AU") && env.COVE_SHELF_AUTHORITY;
+    let response: Response | undefined;
+    if (direct) {
+      try {
+        response = await direct.getByName("cove-staged-legal-global-v1").storefrontV1(intent);
+        if (!(response instanceof Response)) return error(503);
+      } catch (e) {
+        // A pre-v1 receiver never executed a handler. No other error can
+        // switch authority or reuse local HTML during an owner rollback.
+        if (!(
+          e instanceof TypeError &&
+          e.message === 'The RPC receiver does not implement the method "storefrontV1".'
+        ))
+          throw e;
+        direct = false;
+      }
+    }
+    if (!direct)
+      response = await env.COVE_FIRST_PAINT_OWNER!.fetch!(
+        new Request(presentationPath, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: intent,
+          signal: request.signal,
+        }),
+      );
+    if (!response) return error(503);
     const headersMs = performance.now() - serviceStarted;
     // Rolling rollback compatibility only: the previous private entrypoint
     // returns a bodyless 404 for unknown paths. Never use cached bytes and
     // never retry on a denial, timeout, invalid receipt or provider error.
-    if (response.status === 404 && response.body === null) return null;
+    if (!direct && response.status === 404 && response.body === null) return null;
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return error(response.status === 429 ? 429 : 503);
     }
     if (
       response.status !== 200 ||
+      (direct && response.headers.get("x-cove-shelf-protocol") !== "direct-v1") ||
       response.headers.get("cache-control") !== "no-store" ||
       !response.headers.get("content-type")?.startsWith("application/json")
     ) {
@@ -168,10 +194,17 @@ export async function maybeEdgeFirstPaint(request: Request, env: Env): Promise<R
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "x-cove-performance-trace": nonce,
+        ...(direct
+          ? {
+              "x-cove-shelf-source": response.headers.get("x-cove-shelf-source") || "unknown",
+              "x-cove-frontend-source": shelfSource,
+            }
+          : {}),
         "server-timing": [
           ...sanitizedStorefrontBackendTiming(response.headers.get("server-timing")),
           `cove_service_headers;dur=${headersMs.toFixed(1)}`,
           `cove_edge_presentation_${receipt.same ? "hit" : "miss"};dur=0`,
+          ...(direct ? ["cove_direct_shelf_v1;dur=0"] : []),
           "cove_edge_current_receipt;dur=0",
           "cove_ssr_local_rights;dur=0",
           "cove_native_thin;dur=0",

@@ -430,7 +430,18 @@ const homepageMetadata = new WeakMap<object, HomepageMetadataCache<CatalogRow>>(
  * and the unchanged rights predicate in a verified, non-hedged primary batch.
  * Other catalog routes retain their independent replica/query serving paths.
  */
-export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
+export type ShelfSource = {
+  catalog: { epoch: string; revision: number };
+  locale: { epoch: string; revision: number };
+  ids: string[];
+  allowed: RecoveryPresentationRow[];
+};
+export async function recoveryHomepageCatalog(
+  env: RecoveryEnv,
+  sql: AuthoritySql,
+  raw: unknown,
+  capture?: (source: ShelfSource) => void,
+) {
   const input = raw as {
     territory?: unknown;
     language?: unknown;
@@ -478,6 +489,7 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
     { headers: { "x-cove-client-country": territory } },
   );
   let allowed: RecoveryPresentationRow[] = [];
+  let generation: Pick<ShelfSource, "catalog" | "ids"> | undefined;
   let cache: HomepageMetadataCache<CatalogRow> | undefined;
   if (
     env.CATALOG_QUERY_DB &&
@@ -522,6 +534,8 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
           cache,
           withContext ? (input.trace as string) : undefined,
         );
+        if ("revision" in batch && batch.revision && batch.ids)
+          generation = { catalog: batch.revision, ids: batch.ids };
         allowed = batch.allowed;
         return batch.metadata;
       },
@@ -550,6 +564,9 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
       initialClock.withdrawalSequence !== finalClock.withdrawalSequence
     )
       throw Error("recovery_homepage_authority_changed");
+    const locale = contextReader?.revision();
+    if (capture && generation && locale && metrics.calls <= 2)
+      capture({ ...generation, locale, allowed });
     return Response.json(
       { context, catalog: catalogBody, metrics },
       { headers: { "cache-control": "private, no-store" } },

@@ -3253,7 +3253,14 @@ async function handleCoveRequest(
     if (request.method === "GET" && path.startsWith("/authors/") && path.split("/").length === 3) {
       const ref = decodeURIComponent(path.slice("/authors/".length));
       return json(
-        await authorProfile(database(env), ref, identity(request)?.id || null, storefrontTerritory),
+        await authorProfile(
+          database(env),
+          ref,
+          identity(request)?.id || null,
+          storefrontTerritory,
+          false,
+          Number(url.searchParams.get("page") ?? 1),
+        ),
       );
     }
     if (request.method === "GET" && path.startsWith("/charts/")) {

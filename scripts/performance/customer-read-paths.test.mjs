@@ -35,6 +35,12 @@ test("large bibliography keeps all 200 products in rank order without exceeding 
           return {
             first: async () => ({ id: "author", name: "Test" }),
             all: async () => {
+              if (sql.includes("LIMIT 61 OFFSET ?"))
+                return {
+                  results: ids
+                    .slice(values[1], values[1] + 61)
+                    .map((product_id) => ({ product_id })),
+                };
               if (sql.includes("LIMIT 200"))
                 return { results: ids.map((product_id) => ({ product_id })) };
               if (sql.includes("WHERE p.id IN")) {
@@ -67,6 +73,15 @@ test("large bibliography keeps all 200 products in rank order without exceeding 
     result.bibliography.map((b) => b.productId),
     ids,
   );
+  ids.push("prd_200", "prd_201", "prd_202", "prd_203", "prd_204");
+  const seen = [];
+  for (let page = 1; page <= 4; page++) {
+    const part = await authorProfile(db, "author", null, "US", false, page);
+    assert.equal(part.nextPage, page < 4 ? page + 1 : null);
+    seen.push(...part.bibliography.map((b) => b.productId));
+  }
+  assert.deepEqual(seen, ids);
+  await assert.rejects(authorProfile(db, "author", null, "US", false, 0), /Invalid bibliography/);
 });
 test("audio coverage is scoped to edition and checksums even when track identifiers collide", async () => {
   const tracks_json = JSON.stringify([{ id: "01", duration: 10, sha256: "a".repeat(64) }]);

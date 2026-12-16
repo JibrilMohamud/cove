@@ -125,6 +125,8 @@ const readerRecoveryApiDelta=[
 // Exact PR1048 library transaction and unused import delta. Restore and
 // verify the previous bytes before evaluating the historical writer proofs.
 const readerTransactionDelta = [
+  // PR1080. Reverse exactly the anonymous or authenticated author pagination argument.
+  ["        await authorProfile(\n          database(env),\n          ref,\n          identity(request)?.id || null,\n          storefrontTerritory,\n          false,\n          Number(url.searchParams.get(\"page\") ?? 1),\n        ),", "        await authorProfile(database(env), ref, identity(request)?.id || null, storefrontTerritory),"],
   [
     "import { handleSocial, ensureReadingJourney, processAuthorSocialFanoutJobs } from \"./social.server\";\n",
     "import {\n  handleSocial,\n  recordReadingProgress,\n  ensureReadingJourney,\n  processAuthorSocialFanoutJobs,\n} from \"./social.server\";\n"
