@@ -93,18 +93,26 @@ export const regionalPairs = 12;
 const rejected = (r) => r.error === "rejected" && !r.id && !r.ray && !r.ok;
 const matched = (entry) =>
   entry.probes.length === arms.length &&
-  entry.probes.every((r) => r.ok && r.colo === entry.requested && r.client === entry.probes[0].client);
+  entry.probes.every(
+    (r) => r.ok && r.colo === entry.requested && r.client === entry.probes[0].client,
+  );
 
 // The report independently rebuilds every cohort from the append-only ledger.
 // Incomplete rotations cannot be combined across probes, ingress or rounds.
 export function geographicEvidence(entries, proof) {
-  const all = [], paired = [], regions = {};
+  const all = [],
+    paired = [],
+    regions = {};
   const ids = new Set();
-  let valid = Array.isArray(entries), reserved = 0;
+  let valid = Array.isArray(entries),
+    reserved = 0;
   for (const colo of colos) {
     const history = entries.filter((entry) => entry.requested === colo);
     let previous;
-    let attempts = 0, failures = 0, drift = 0, unallocated = 0;
+    let attempts = 0,
+      failures = 0,
+      drift = 0,
+      unallocated = 0;
     const samples = [];
     let rounds = 0;
     for (const entry of history) {
@@ -115,53 +123,75 @@ export function geographicEvidence(entries, proof) {
         entry.probes.length < 1 ||
         entry.probes.length > 4 ||
         (entry.reuse != null &&
-          (!previous || !matched(previous) || entry.reuse !== previous.probes[0].id ||
+          (!previous ||
+            !matched(previous) ||
+            entry.reuse !== previous.probes[0].id ||
             entry.ip !== previous.ip))
-      ) valid = false;
+      )
+        valid = false;
       for (const [j, r] of entry.probes.entries()) {
         reserved++;
-        if (r.arm !== arms[(entry.round + j) % 4] ||
-          r.source !== (j === 0 ? entry.reuse ?? null : first.id)) valid = false;
+        if (
+          r.arm !== arms[(entry.round + j) % 4] ||
+          r.source !== (j === 0 ? (entry.reuse ?? null) : first.id)
+        )
+          valid = false;
         if (j === 0 && entry.probes.length === 1 && rejected(r)) {
           unallocated++;
           continue;
         }
         all.push(r);
         samples.push(r);
-        if (!r.ok || !r.id || ids.has(r.id) || r.version !== proof.version ||
-          typeof r.client !== "string" || !r.client ||
-          (r.primary !== ["authority", "full"].includes(r.arm))) {
+        if (
+          !r.ok ||
+          !r.id ||
+          ids.has(r.id) ||
+          r.version !== proof.version ||
+          typeof r.client !== "string" ||
+          !r.client ||
+          r.primary !== ["authority", "full"].includes(r.arm)
+        ) {
           failures++;
           valid = false;
         }
         if (r.id) ids.add(r.id);
-        const stable = r.ok && r.colo === colo && r.client === first.client &&
+        const stable =
+          r.ok &&
+          r.colo === colo &&
+          r.client === first.client &&
           (j !== 0 || entry.reuse == null || r.client === previous?.probes[0].client);
         if (!stable) {
           drift++;
           if (j !== entry.probes.length - 1) valid = false;
         }
       }
-      if (matched(entry) &&
-        (entry.reuse == null || first.client === previous?.probes[0].client)) {
+      if (matched(entry) && (entry.reuse == null || first.client === previous?.probes[0].client)) {
         rounds++;
         paired.push(...entry.probes.map((r) => ({ ...r, requested: colo })));
-      } else if (entry.probes.length < 4 &&
+      } else if (
+        entry.probes.length < 4 &&
         !rejected(first) &&
         entry.probes.every((r) => r.ok && r.colo === colo && r.client === first.client) &&
-        (entry.reuse == null || first.client === previous?.probes[0].client)) {
+        (entry.reuse == null || first.client === previous?.probes[0].client)
+      ) {
         // A clean partial rotation is not a complete measurement.
         valid = false;
       }
       previous = entry;
     }
-    regions[colo] = { attempts, timed: samples.length, failures, drift, unallocated,
+    regions[colo] = {
+      attempts,
+      timed: samples.length,
+      failures,
+      drift,
+      unallocated,
       observed: [...new Set(samples.map((r) => r.colo || r.error || "unknown"))],
-      matchedRounds: rounds };
+      matchedRounds: rounds,
+    };
     if (samples.length < regionalSamples || rounds < regionalPairs) valid = false;
   }
-  if (entries.some((entry) => !colos.includes(entry.requested)) ||
-    reserved > geographicBudget) valid = false;
+  if (entries.some((entry) => !colos.includes(entry.requested)) || reserved > geographicBudget)
+    valid = false;
   return { valid, reserved, all, paired, regions };
 }
 
@@ -174,7 +204,8 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
         ? { ...opts, body: JSON.stringify({ ...JSON.parse(opts.body), target: proof.host }) }
         : opts,
     );
-  let stopped = false, used = 0;
+  let stopped = false,
+    used = 0;
   async function query(locations, arm, ip) {
     if (stopped) return { error: "stopped", ok: false };
     try {
@@ -195,8 +226,14 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
   async function rotate(state) {
     const { colo, anchor } = state;
     const { ip, location } = anchor || candidate(colo, state.candidate++, probes);
-    const entry = { requested: colo, round: state.round++, ip, reuse: anchor?.id ?? null,
-      location: anchor ? undefined : location, probes: [] };
+    const entry = {
+      requested: colo,
+      round: state.round++,
+      ip,
+      reuse: anchor?.id ?? null,
+      location: anchor ? undefined : location,
+      probes: [],
+    };
     rows.push(entry);
     let first;
     state.anchor = undefined;
@@ -204,7 +241,7 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
       const arm = arms[(entry.round + j) % 4];
       const source = j === 0 ? entry.reuse : first.id;
       used++;
-      const row = { ...await query(source ?? [location], arm, ip), arm, source };
+      const row = { ...(await query(source ?? [location], arm, ip)), arm, source };
       entry.probes.push(row);
       save("geo", rows);
       if (j === 0) first = row;
@@ -214,8 +251,12 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
         state.failed = true;
         break;
       }
-      if (row.colo !== colo || row.client !== first.client ||
-        (j === 0 && anchor && row.client !== anchor.client)) break;
+      if (
+        row.colo !== colo ||
+        row.client !== first.client ||
+        (j === 0 && anchor && row.client !== anchor.client)
+      )
+        break;
     }
     if (matched(entry) && (!anchor || first.client === anchor.client)) {
       state.pairs++;
@@ -230,12 +271,15 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
   // A drift costs only the requests actually issued, not the remaining arms.
   // Rotate independently, so a rare ingress cannot consume the whole budget.
   while (!stopped && states.some(incomplete) && geographicBudget - used >= 4) {
-    const batch = states.filter(incomplete)
+    const batch = states
+      .filter(incomplete)
       .sort((a, b) => a.pairs - b.pairs || a.timed - b.timed)
       .slice(0, Math.floor((geographicBudget - used) / 4));
     await Promise.all(batch.map(rotate));
   }
   const evidence = geographicEvidence(rows, proof);
-  if (!evidence.valid) throw Error("Incomplete or failed geographic observations: " +
-    JSON.stringify(evidence.regions));
+  if (!evidence.valid)
+    throw Error(
+      "Incomplete or failed geographic observations: " + JSON.stringify(evidence.regions),
+    );
 }
