@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { arms } from "./measure.mjs";
 import { reviewRegional, fleet } from "./regional.mjs";
 import { campaignReport } from "./regional-report.mjs";
@@ -22,6 +23,7 @@ function fixture(mode = "qualify") {
     sha: proof.sha,
     version: proof.version,
     identities,
+    fleet: createHash("sha256").update(JSON.stringify(identities)).digest("hex"),
     agents: identities.map(({ colo, identity }) => ({
       colo,
       identity,
