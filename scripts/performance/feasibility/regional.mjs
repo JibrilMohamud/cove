@@ -27,7 +27,7 @@ export function fleet(config) {
     assert.match(x.hostKey, /^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$/);
     assert.ok(
       typeof x.privateKey === "string" &&
-        /^-----BEGIN OPENSSH PRIVATE KEY-----[\s\S]+-----END OPENSSH PRIVATE KEY-----\s*$/.test(x.privateKey),
+        x.privateKey.length >= 40 && x.privateKey.length <= 16384 && !x.privateKey.includes("\0"),
       "Invalid regional SSH credential format",
     );
   }
@@ -127,6 +127,8 @@ async function invoke(agent, proof, mode, source) {
   try {
     const key = join(dir, "key"), known = join(dir, "known_hosts");
     await writeFile(key, agent.privateKey.trimEnd() + "\n", { mode: 0o600 });
+    // Ask OpenSSH to parse the credential rather than embedding key delimiters.
+    await exec("ssh-keygen", ["-y", "-P", "", "-f", key], { timeout: 5000 });
     const host = agent.port === 22 ? agent.host : "[" + agent.host + "]:" + agent.port;
     await writeFile(known, host + " " + agent.hostKey + "\n", { mode: 0o600 });
     const payload = {
