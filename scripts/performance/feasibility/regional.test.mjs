@@ -131,3 +131,55 @@ test("fleet rejects repeated endpoints and repeated host keys", () => {
   assert.throws(() => fleet(config.map((x) => ({ ...x, host: config[0].host }))));
   assert.throws(() => fleet(config.map((x) => ({ ...x, hostKey: config[0].hostKey }))));
 });
+
+test("complete sustained evidence passes; missed dispatch is inconclusive, HTTP failure is not", () => {
+  const start = 1000000;
+  let ray = 5000;
+  const row = (arm) => ({
+    arm,
+    status: 200,
+    ok: true,
+    version: proof.version,
+    ttfb: 100,
+    ray: (++ray).toString(16).padStart(16, "0") + "-IAD",
+    primary: arm === "authority" || arm === "full",
+  });
+  const runners = Array.from({ length: 4 }, (_, runner) => ({
+    runner,
+    comparison: arms.flatMap((arm) =>
+      Array.from({ length: 12 }, (_, i) => ({
+        ...row(arm),
+        warm: i % 2 === 1,
+        responseOk: true,
+      })),
+    ),
+    phases: [0, 1].map((phase) =>
+      Array.from({ length: 500 }, (_, i) => {
+        const slot = i * 4 + runner;
+        return {
+          ...row("full"),
+          phase,
+          shard: runner,
+          slot,
+          at: start + phase * 30000 + slot * 10,
+          lag: 0,
+          scheduledTtfb: 100,
+        };
+      }),
+    ),
+  }));
+  const args = {
+    proof,
+    regional: fixture("campaign"),
+    schedule: { start, sha: proof.sha, version: proof.version },
+    runners,
+    mode: "campaign",
+    sha: proof.sha,
+  };
+  assert.equal(campaignReport(args).outcome, "PASS");
+  const first = runners[0].phases[0][0];
+  runners[0].phases[0][0] = { phase: 0, slot: 0, shard: 0, ok: false, error: "missed" };
+  assert.equal(campaignReport(args).outcome, "INCONCLUSIVE");
+  runners[0].phases[0][0] = { ...first, status: 503, ok: false };
+  assert.equal(campaignReport(args).outcome, "FAIL");
+});
