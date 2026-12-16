@@ -128,6 +128,24 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
         { name: activity.runtimeFlag, type: "plain_text", text: "1" },
       );
     }
+    if (isolated && manifest.directShelfEnrollment) {
+      const shelf = manifest.directShelfEnrollment;
+      assert.equal(shelf.ownerVersion, manifest.owner.version);
+      assert.equal(shelf.frontendVersion, manifest.frontend.version);
+      assert.equal(shelf.authorityNamespace, manifest.legalNamespace);
+      assert.equal(shelf.sourceSha, proof.sourceSha);
+      assert.equal(shelf.sourceSha, manifest.frontend.sourceSha);
+      assert.equal(shelf.localizationRevisionFlag, "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED");
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === shelf.localizationRevisionFlag),
+        {
+          name: shelf.localizationRevisionFlag,
+          type: "plain_text",
+          text: "1",
+        },
+      );
+      extra.push(shelf.localizationRevisionFlag);
+    }
     assert.equal(active.bindings.length, (isolated ? 65 : 61) + extra.length);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(

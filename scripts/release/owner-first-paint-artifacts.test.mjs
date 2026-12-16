@@ -240,6 +240,13 @@ test("repository manifest satisfies the same identity contract as the live verif
   if (releaseDeployment.readerActivityEnrollment) {
     bindings.push({ name: "COVE_READER_ACTIVITY_ENABLED", type: "plain_text", text: "1" });
   }
+  if (releaseDeployment.directShelfEnrollment) {
+    bindings.push({
+      name: "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED",
+      type: "plain_text",
+      text: "1",
+    });
+  }
   const active = { versionId: id, percentage: 100, bindings };
   const version = {
     id,
@@ -255,6 +262,15 @@ test("repository manifest satisfies the same identity contract as the live verif
     },
   };
   assertReviewedServingOwner(active, version, releaseDeployment, previous);
+  if (releaseDeployment.directShelfEnrollment) {
+    const altered = structuredClone(active);
+    altered.bindings.find((b) => b.name === "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED").text =
+      "0";
+    assert.throws(() => assertReviewedServingOwner(altered, version, releaseDeployment, previous));
+    const mismatch = structuredClone(releaseDeployment);
+    mismatch.directShelfEnrollment.frontendVersion = "wrong";
+    assert.throws(() => assertReviewedServingOwner(active, version, mismatch, previous));
+  }
   if (releaseDeployment.catalogRefreshEnrollment) {
     for (const mutate of [
       (a, m) => {
