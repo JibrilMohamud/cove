@@ -1,3 +1,5 @@
+import { resolve4, resolve6 } from "node:dns/promises";
+import { isIP } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { arms, receipt } from "./measure.mjs";
 import { colos, measure } from "../query-placement.mjs";
@@ -11,6 +13,7 @@ export function observation({ probe, result: r }, arm, proof) {
     client: [probe.country, probe.city, probe.asn, probe.network].join("/"),
     status: r.statusCode,
     provider: r.status,
+    address: r.resolvedAddress,
     timings: t,
     truncated: r.truncated,
     ttfb,
@@ -64,6 +67,8 @@ export function candidate(colo, i, inventory) {
     slot = i % 4;
   const location = { country: "US", city, limit: 1 };
   if (slot === 0) location.asn = prior[colo][k % 3];
+  // Start with the stable families from run #6. Keep both families in rotation.
+  if (colo === "LAX" && slot < 2) return { location, ip: slot ? 4 : 6 };
   if (slot === 2 || slot === 3) location.city = alternatives[k % alternatives.length];
   return { location, ip: slot === 1 || slot === 3 ? 6 : 4 };
 }
@@ -129,6 +134,7 @@ export function geographicEvidence(entries, proof) {
             entry.ip !== previous.ip))
       )
         valid = false;
+      let pin = entry.reuse == null ? null : previous?.probes[0]?.pin;
       for (const [j, r] of entry.probes.entries()) {
         reserved++;
         if (
@@ -139,6 +145,27 @@ export function geographicEvidence(entries, proof) {
         if (j === 0 && entry.probes.length === 1 && rejected(r)) {
           unallocated++;
           continue;
+        }
+        if (j === 0 && entry.reuse == null && r.pin) {
+          pin = r.pin;
+          if (
+            pin.dns !== r.timings?.dns ||
+            !Number.isFinite(pin.dns) ||
+            pin.dns < 0 ||
+            isIP(pin.address) !== entry.ip
+          )
+            valid = false;
+        }
+        if (pin || r.pin) {
+          const charge = j === 0 && entry.reuse == null ? 0 : pin?.dns;
+          if (
+            !pin ||
+            r.pin?.address !== pin.address ||
+            r.pin?.dns !== pin.dns ||
+            r.address !== pin.address ||
+            r.ttfb !== r.timings?.total - r.timings?.download + charge
+          )
+            valid = false;
         }
         all.push(r);
         samples.push(r);
@@ -195,24 +222,57 @@ export function geographicEvidence(entries, proof) {
   return { valid, reserved, all, paired, regions };
 }
 
-export async function geography(proof, save, send = measure, { wait = sleep, inventory } = {}) {
+// Only pin destinations independently returned by DNS for this run's QA host.
+// Keep the original virtual host and TLS SNI. Never trust a probe-supplied target.
+async function addresses(host) {
+  if (!host) return [];
+  return (
+    await Promise.all([resolve4(host).catch(() => []), resolve6(host).catch(() => [])])
+  ).flat();
+}
+
+export async function geography(
+  proof,
+  save,
+  send = measure,
+  { wait = sleep, inventory, answers } = {},
+) {
   const rows = [];
-  const fetcher = (url, opts) =>
-    fetch(
-      url,
-      opts.body
-        ? { ...opts, body: JSON.stringify({ ...JSON.parse(opts.body), target: proof.host }) }
-        : opts,
-    );
+  const allowed = new Set(answers ?? (await addresses(proof.host)));
+  const request = (pin) => (url, opts) => {
+    if (!opts.body) return fetch(url, opts);
+    const body = JSON.parse(opts.body);
+    body.target = pin?.address ?? proof.host;
+    if (pin) {
+      body.measurementOptions.request.host = proof.host;
+      delete body.measurementOptions.ipVersion;
+    }
+    return fetch(url, { ...opts, body: JSON.stringify(body) });
+  };
   let stopped = false,
     used = 0;
-  async function query(locations, arm, ip) {
+  async function query(locations, arm, ip, pin) {
     if (stopped) return { error: "stopped", ok: false };
     try {
-      const m = await send(locations, "/" + proof.key + "/" + arm, ip, { fetcher });
+      const m = await send(locations, "/" + proof.key + "/" + arm, ip, { fetcher: request(pin) });
       if (!m) return { error: "rejected", ok: false };
       if (m.results.length !== 1) return { id: m.id, error: "unexpected-probe-count", ok: false };
-      return { id: m.id, ...observation(m.results[0], arm, proof) };
+      const row = { id: m.id, ...observation(m.results[0], arm, proof) };
+      if (pin) {
+        row.pin = pin;
+        row.ttfb += pin.dns;
+        if (row.address !== pin.address) row.ok = false;
+      } else if (
+        Array.isArray(locations) &&
+        row.ok &&
+        allowed.has(row.address) &&
+        isIP(row.address) === ip &&
+        Number.isFinite(row.timings.dns) &&
+        row.timings.dns >= 0
+      ) {
+        row.pin = { address: row.address, dns: row.timings.dns };
+      }
+      return row;
     } catch (error) {
       if (/quota|429/i.test(error.message)) stopped = true;
       return { ok: false, error: stopped ? "quota" : "provider-failure" };
@@ -241,7 +301,11 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
       const arm = arms[(entry.round + j) % 4];
       const source = j === 0 ? entry.reuse : first.id;
       used++;
-      const row = { ...(await query(source ?? [location], arm, ip)), arm, source };
+      const row = {
+        ...(await query(source ?? [location], arm, ip, j ? first.pin : anchor?.pin)),
+        arm,
+        source,
+      };
       entry.probes.push(row);
       save("geo", rows);
       if (j === 0) first = row;
@@ -260,7 +324,7 @@ export async function geography(proof, save, send = measure, { wait = sleep, inv
     }
     if (matched(entry) && (!anchor || first.client === anchor.client)) {
       state.pairs++;
-      state.anchor = { id: first.id, ip, client: first.client };
+      state.anchor = { id: first.id, ip, client: first.client, pin: first.pin };
     } else if (!state.failed) {
       // Avoid repeatedly selecting a known drifting network without a pause.
       await wait(250);

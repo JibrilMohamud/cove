@@ -1,6 +1,6 @@
 import { geography, geographicEvidence, regionalSamples } from "./geography.mjs";
 import { hostname } from "./endpoint.mjs";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { arms, compare, capacity, phasePass, summary, waitUntil } from "./measure.mjs";
 import { colos, requiredPairs } from "../query-placement.mjs";
@@ -8,8 +8,24 @@ const e = process.env;
 const [mode, index] = process.argv.slice(2);
 mkdirSync("results", { recursive: true });
 const save = (name, data) => writeFileSync("results/" + name + ".json", JSON.stringify(data));
-const read = (name) => JSON.parse(readFileSync("results/" + name + ".json", "utf8"));
+const read = (name) => {
+  const path = "results/" + name + ".json";
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
+};
 const proof = mode === "report" ? read("setup") : JSON.parse(e.PROOF);
+if (mode === "report" && (!proof || proof.sha !== e.GITHUB_SHA)) {
+  const audit = read("preflight");
+  const violation = audit?.probes?.find((x) => !x.ok && x.deliveryGap === false);
+  save("report", {
+    sha: e.GITHUB_SHA,
+    pass: false,
+    productionCertified: false,
+    outcome: violation ? "FAIL" : "INCONCLUSIVE",
+    stage: "setup",
+    violation,
+  });
+  throw Error("Missing or mismatched setup evidence");
+}
 assert.equal(proof.sha, e.GITHUB_SHA);
 if (mode !== "report") {
   assert.equal(proof.host, hostname(e.GITHUB_RUN_ID, e.GITHUB_RUN_ATTEMPT, proof.subdomain));
@@ -30,10 +46,12 @@ if (mode === "load") {
 } else {
   assert.equal(mode, "report");
   const runners = [0, 1, 2, 3].map((i) => read("runner" + i));
-  const geo = read("geo");
+  const geo = read("geo") ?? [];
   const report = { productionCertified: false, sha: proof.sha, version: proof.version, checks: {} };
+  let violation = proof.suppressionVerified !== true;
   const check = (k, rows, min) => {
     const s = summary(rows);
+    if (rows.length && rows.every((r) => r.ok) && !s.pass) violation = true;
     report.checks[k] = { ...s, pass: s.pass && rows.length >= min };
   };
   const evidence = geographicEvidence(geo, proof);
@@ -53,7 +71,7 @@ if (mode === "load") {
         all.filter((r) => r.arm === arm && r.colo === colo),
         1,
       );
-  const comparison = runners.flatMap((r) => r.comparison);
+  const comparison = runners.flatMap((r) => r?.comparison ?? []);
   for (const arm of arms) {
     for (const warm of [false, true])
       check(
@@ -70,8 +88,9 @@ if (mode === "load") {
   }
   const timed = [...all, ...comparison];
   for (const phase of [0, 1]) {
-    const rows = runners.flatMap((r) => r.phases[phase]);
+    const rows = runners.flatMap((r) => r?.phases?.[phase] ?? []);
     timed.push(...rows);
+    if (rows.length && rows.every((r) => r.ok) && !summary(rows, true).pass) violation = true;
     report.checks["phase" + phase] = {
       ...summary(rows, true),
       pass: phasePass(rows, phase, proof.start),
@@ -80,7 +99,10 @@ if (mode === "load") {
   report.geoSamples = all.length;
   report.matchedSamples = paired.length;
   report.pass =
-    proof.suppressionVerified &&
+    runners.every(
+      (r, i) => r && r.runner === i && r.comparison?.length === 48 && r.phases?.length === 2,
+    ) &&
+    proof.suppressionVerified === true &&
     evidence.valid &&
     timed.every(
       (x) =>
@@ -92,6 +114,13 @@ if (mode === "load") {
     ) &&
     new Set(timed.map((r) => r.ray)).size === timed.length &&
     Object.values(report.checks).every((c) => c.pass);
+  if (
+    timed.some(
+      (r) => (r.status && !r.ok && !r.responseOk) || r.ttfb >= 1500 || r.scheduledTtfb >= 1500,
+    )
+  )
+    violation = true;
+  report.outcome = report.pass ? "PASS" : violation ? "FAIL" : "INCONCLUSIVE";
   save("report", report);
   console.log(JSON.stringify(report, null, 2));
   assert.equal(report.pass, true);

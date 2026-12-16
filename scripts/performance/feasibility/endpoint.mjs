@@ -11,16 +11,37 @@ export function hostname(run, attempt, subdomain) {
   assert.match(subdomain, /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
   return "cove-shelf-qa-" + run + "-a" + attempt + "." + subdomain + ".workers.dev";
 }
-export async function preflight({ get, proof, update, record, wait = sleep }) {
-  async function probe(arm, allowed) {
-    const row = { arm, allowed, ok: false };
+export async function preflight({ get, proof, update, record, wait = sleep, gapBudget = 30 }) {
+  let gaps = 0;
+  const errorCode = (err) => {
+    const code = err.cause?.code ?? err.name;
+    return /^[A-Za-z0-9_]{1,60}$/.test(code) ? code : "transport";
+  };
+  async function probe(arm, allowed, stage) {
+    const row = { arm, allowed, stage, ok: false, deliveryGap: false };
+    let r;
     try {
-      const r = await get(arm);
+      r = await get(arm);
+    } catch (err) {
+      row.error = errorCode(err);
+      row.deliveryGap = true;
+      record(row);
+      return row;
+    }
+    try {
       row.status = r.status;
       const bytes = Buffer.from(await r.arrayBuffer());
       row.bytes = bytes.length;
       const ray = r.headers.get("cf-ray");
       if (/^[a-f0-9]{16}-[A-Z]{3}$/.test(ray)) row.ray = ray;
+      // The synthetic Worker rejects with an empty body. A provider-shaped
+      // nonempty 404 without either Worker receipt is not an authority result.
+      row.deliveryGap =
+        r.status === 404 &&
+        bytes.length > 0 &&
+        !!row.ray &&
+        !r.headers.has("x-cove-proof") &&
+        !r.headers.has("x-cove-suppressed");
       if (!allowed) {
         row.ok =
           r.status === 503 &&
@@ -34,28 +55,33 @@ export async function preflight({ get, proof, update, record, wait = sleep }) {
         row.body =
           bytes.length === proof.bytes &&
           createHash("sha256").update(bytes).digest("hex") === proof.digest;
-        row.ok = row.status === 200 && row.receipt && row.body;
+        row.ok = r.status === 200 && row.receipt && row.body;
       }
     } catch (err) {
-      const code = err.cause?.code ?? err.name;
-      row.error = /^[A-Za-z0-9_]{1,60}$/.test(code) ? code : "transport";
+      row.error = errorCode(err);
     }
     record(row);
-    return row.ok;
+    return row;
   }
-  // Only readiness is retried. Timed samples and suppression transitions are single-shot.
-  for (let i = 0; ; i++) {
-    if (await probe("static", true)) break;
-    if (i === 29) throw Error("temporary endpoint unavailable; inspect preflight.json");
-    await wait(3000);
+
+  // Read-only preflight can repeat delivery attempts, never an observed
+  // incorrect response. The shared budget covers every arm and transition.
+  // Timed measurements and each mutation remain single-shot.
+  async function requireProbe(arm, allowed, stage) {
+    for (;;) {
+      const row = await probe(arm, allowed, stage);
+      if (row.ok) return;
+      if (!row.deliveryGap)
+        throw Error("authority preflight failed: " + arm + " allowed=" + allowed);
+      if (++gaps >= gapBudget)
+        throw Error("QA delivery readiness exhausted; inspect preflight.json");
+      await wait(3000);
+    }
   }
-  assert.ok(await probe("prepared", true), "prepared HTML mismatch");
+  await requireProbe("static", true, "readiness");
+  await requireProbe("prepared", true, "readiness");
   for (const allowed of [true, false, true]) {
     await update(Number(allowed));
-    for (const arm of arms.slice(2))
-      assert.ok(
-        await probe(arm, allowed),
-        "authority preflight failed: " + arm + " allowed=" + allowed,
-      );
+    for (const arm of arms.slice(2)) await requireProbe(arm, allowed, "authority");
   }
 }

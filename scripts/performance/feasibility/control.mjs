@@ -82,6 +82,7 @@ if (process.argv[2] === "cleanup") {
   );
   await sql("INSERT INTO shelf VALUES ('US',?,1)", [proof.generation]);
   const key = randomBytes(24).toString("hex");
+  const expiresAt = Date.now() + 25 * 60000;
   const config = {
     name,
     account_id: account,
@@ -92,7 +93,7 @@ if (process.argv[2] === "cleanup") {
     routes: [],
     observability: { enabled: false },
     version_metadata: { binding: "VERSION" },
-    vars: { KEY: key, DIGEST: proof.digest, EXPIRES: String(Date.now() + 25 * 60000) },
+    vars: { KEY: key, DIGEST: proof.digest, EXPIRES: String(expiresAt) },
     d1_databases: [{ binding: "QA", database_id: db.uuid, database_name: name }],
   };
   writeFileSync(dir + "/wrangler.json", JSON.stringify(config), { mode: 0o600 });
@@ -159,6 +160,7 @@ if (process.argv[2] === "cleanup") {
       if (!row.ok) console.warn("QA preflight", JSON.stringify(row));
     },
   });
+  proof.expiresAt = expiresAt;
   proof.sha = e.GITHUB_SHA;
   proof.start = Date.now() + 150000;
 
