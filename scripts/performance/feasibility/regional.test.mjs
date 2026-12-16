@@ -123,7 +123,7 @@ test("fleet rejects repeated endpoints and repeated host keys", () => {
     user: "probe",
     family: 4,
     hostKey: "ssh-ed25519 AAA" + i,
-    privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder\n-----END OPENSSH PRIVATE KEY-----",
+    privateKey: "fixture-only-not-an-ssh-credential".repeat(2),
   }));
   const good = fleet(config);
   assert.equal(good.identities.length, 4);
