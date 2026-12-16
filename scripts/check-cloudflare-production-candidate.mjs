@@ -34,6 +34,13 @@ for (const name of [
   'name = "COVE_STOREFRONT_READ_LIMITER"',
 ])
   assert.ok(production.includes(name), "Missing native binding " + name);
+// Only the existing legal singleton's external namespace is allowed here.
+assert.deepEqual(
+  production.match(/^\s*\[\[durable_objects[^\n]+\n(?:[^\n]+\n)*/gm)?.map((s) => s.trim()),
+  [
+    '[[durable_objects.bindings]]\nname = "COVE_SHELF_AUTHORITY"\nclass_name = "CoveLegalAuthority"\nscript_name = "cove-legal-authority-production"',
+  ],
+);
 assert.doesNotMatch(production, /^\[\[(?:d1_databases|r2_buckets|durable_objects)\]\]/m);
 assert.doesNotMatch(production, /^FORE_BACKEND_(?:TOKEN|URL)\s*=/m);
 assert.match(production, /^entrypoint = "CoveFrontendEntrypoint"$/m);

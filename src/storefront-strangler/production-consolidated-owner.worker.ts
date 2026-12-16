@@ -1,3 +1,6 @@
+import { indexBaselineAllows } from "./current-legal-owner-baseline";
+import { PreparedHomepage } from "./prepared-homepage";
+import type { OwnerFirstPaintEnv } from "./owner-first-paint";
 import { authorProfile } from "../features/fore/retail-intelligence.server";
 import { readerProjection, drainReaderProjection } from "./reader-projection.mjs";
 import type { CatalogBook } from "../features/fore/client";
@@ -290,6 +293,40 @@ function scheduleInput(raw: unknown) {
   return { cron: x.cron, slot: Number(x.slot) };
 }
 export class CoveLegalAuthority extends ExistingLegalAuthority {
+  #indexed = false;
+  #shelf = new PreparedHomepage();
+  // Direct external DO binding. Only this named object and the public, versioned
+  // read operation participate. Other operations still require private owner auth.
+  async storefrontV1(raw: string): Promise<Response> {
+    const env = this.env as Env & OwnerFirstPaintEnv;
+    const sql = this.ctx.storage.sql as AuthoritySql;
+    const id = (this.ctx as unknown as {id:{toString():string}}).id;
+    const namespace = env.LEGAL_AUTHORITY as unknown as {idFromName(name:string):{toString():string}};
+    try {
+      if (id.toString() !== namespace.idFromName(PRODUCTION_OWNER_OBJECT).toString() ||
+          env.COVE_PRODUCTION_STOREFRONT_READ_ENABLED !== "1" ||
+          env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v2" ||
+          env.FORE_ENVIRONMENT !== "production" ||
+          !productionQuarantineConfigured(env) ||
+          typeof env.COVE_STOREFRONT_READ_LIMITER?.limit !== "function" ||
+          typeof raw !== "string" || raw.length>4096) return refuse();
+      const ip = JSON.parse(raw)?.ip;
+      if (typeof ip!=="string" || !/^[a-f0-9:.]{3,64}$/i.test(ip)) return refuse(400);
+      await enforceFirstPaintRateLimit({...env,DB:env.PRIMARY_DB!},"search:catalog:ip:"+ip,180);
+      if(!this.#indexed){
+        indexBaselineAllows(sql);
+        this.#indexed=true;
+      }
+      if(!productionQuarantineReady(env,sql))return refuse();
+      const result=await this.#shelf.read(env,sql,raw);
+      if(!productionQuarantineReady(env,sql))return refuse();
+      return result;
+    } catch(error) {
+      const failure=bootstrapFailureKind(error);
+      console.warn(JSON.stringify({event:"direct_homepage_failure",failure}));
+      return refuse(failure==="rate-limited"?429:503);
+    }
+  }
   private releaseLiveCache?: { until: number; result: Promise<unknown> };
   async releaseReadiness() {
     const env = this.env as Env,
@@ -1000,7 +1037,12 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       if (bookMatch) {
         const territory = recoveryTerritory(request);
         if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
-        const id = await recoveryProduct(env, bookMatch[1]);
+        // The following owner check already joins products by its primary key.
+        // Only public aliases need an additional lookup.
+        const ref=bookMatch[1];
+        const id = /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(ref)
+          ? ref : /^(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(ref)
+          ? "prd_gutenberg_"+ref : await recoveryProduct(env, ref);
         if (!id) return recoveryJson({ error: "Edition unavailable." }, 451);
         if (bookMatch[2] === "cover")
           return await ownerCall(env, recoveryCoverPath, { territory, productId: id });
@@ -1110,6 +1152,18 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), discoveryReads),
       this.ctx,
     );
+    if (discoveryReads && productionQuarantineConfigured(env) && response.ok &&
+      new URL(request.url).pathname.startsWith("/api/fore/authors/")) {
+      const data = await response.json() as {bibliography:CatalogBook[];upcoming:CatalogBook[]};
+      const books = [...data.bibliography,...data.upcoming];
+      const ids = books.map(b=>b.productId).filter((id):id is string=>!!id && /^prd_gutenberg_(?:[1-9][0-9]{0,9}|pgau_[a-z0-9_]{1,90})$/.test(id));
+      const rows = await recoveryOwnerRows(env,recoveryTerritory(request),ids);
+      const visible = (items:CatalogBook[])=>items.flatMap(b=>{
+        const row=rows.find(r=>r.productId===b.productId && r.editionId===b.editionId);
+        return row?[recoveryAvailableBook(b,row)]:[];
+      });
+      return recoveryJson({...data,bibliography:visible(data.bibliography),upcoming:visible(data.upcoming)});
+    }
     if (
       productionQuarantineConfigured(env) &&
       request.method === "GET" &&

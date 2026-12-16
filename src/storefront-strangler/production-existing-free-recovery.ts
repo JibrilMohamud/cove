@@ -19,7 +19,7 @@ export type RecoveryEnv = ProductionPersistenceEnv;
 type ScopeInput = { territory: string; ids: string[] };
 type RecoveryFileInput = { territory: string; productId: string; download: boolean };
 type RecoveryGrantInput = { territory: string; productId: string; userId: string };
-type RecoveryDbRow = {
+export type RecoveryDbRow = {
   productId: string;
   publicId: string | null;
   sourceId: string;
@@ -97,7 +97,7 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
 
 /** Fresh durable vetoes shared by the original delivery/grant path and the
  * bounded homepage-only read. No authority result survives an epoch change. */
-function filterCurrentRecoveryRows(
+export function filterCurrentRecoveryRows(
   sql: AuthoritySql,
   territory: string,
   clock: ReturnType<typeof baselineClock>,
@@ -312,6 +312,8 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
         }),
       );
       return {
+        revision,
+        ids,
         metadata: { results: cached.rows },
         allowed: filterCurrentRecoveryRows(sql, territory, clock, allowed, true),
       };
@@ -355,7 +357,12 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
       revision: revision?.revision,
     }),
   );
-  return { metadata, allowed: filterCurrentRecoveryRows(sql, territory, clock, rights, true) };
+  return {
+    revision,
+    ids,
+    metadata,
+    allowed: filterCurrentRecoveryRows(sql, territory, clock, rights, true),
+  };
 }
 
 export function recoveryOwnerHomepage(

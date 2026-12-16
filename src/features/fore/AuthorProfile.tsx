@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import {
   BadgeCheck,
   Bell,
@@ -45,6 +45,7 @@ type AuthorProfileResponse = {
       email: boolean;
     } | null;
   };
+  nextPage: number | null;
   bibliography: CatalogBook[];
   upcoming: CatalogBook[];
   territory: string;
@@ -71,16 +72,19 @@ function AuthorBooks({ title, books }: { title: string; books: CatalogBook[] }) 
 
 export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
   const { data: account, signIn } = useAccount();
-  const profile = useQuery<AuthorProfileResponse>({
+  const profile = useInfiniteQuery({
     queryKey: ["commercial-author", authorRef, account.user?.id],
-    queryFn: () => api(`/authors/${encodeURIComponent(authorRef)}`),
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api<AuthorProfileResponse>(`/authors/${encodeURIComponent(authorRef)}?page=${pageParam}`),
+    getNextPageParam: (last) => last.nextPage ?? undefined,
     retry: 1,
   });
   const [busy, setBusy] = useState(false);
   const [socialBody, setSocialBody] = useState("");
   const [editingPost, setEditingPost] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
-  const author = profile.data?.author;
+  const author = profile.data?.pages[0]?.author;
   const social = useQuery<any>({
     queryKey: ["author-social", authorRef, account.user?.id],
     queryFn: () => api(`/social/authors/${encodeURIComponent(authorRef)}/posts`),
@@ -418,8 +422,24 @@ export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
           </div>
         </section>
       )}
-      <AuthorBooks title="Upcoming releases" books={profile.data?.upcoming || []} />
-      <AuthorBooks title="Bibliography" books={profile.data?.bibliography || []} />
+      <AuthorBooks
+        title="Upcoming releases"
+        books={profile.data?.pages.flatMap((page) => page.upcoming) || []}
+      />
+      <AuthorBooks
+        title="Bibliography"
+        books={profile.data?.pages.flatMap((page) => page.bibliography) || []}
+      />
+      {profile.hasNextPage && (
+        <button
+          type="button"
+          className="button secondary"
+          disabled={profile.isFetchingNextPage}
+          onClick={() => void profile.fetchNextPage()}
+        >
+          {profile.isFetchingNextPage ? "Loading…" : "Load more books"}
+        </button>
+      )}
     </main>
   );
 }

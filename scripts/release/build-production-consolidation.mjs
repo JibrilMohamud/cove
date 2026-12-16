@@ -8,6 +8,7 @@ for (const [entry, out] of [
   ["production-biosync-ingress.worker.ts", "biosync-ingress.mjs"],
 ]) {
   await build({
+    define: { __COVE_SHELF_SOURCE__: JSON.stringify(process.env.GITHUB_SHA || "local") },
     entryPoints: ["src/storefront-strangler/" + entry],
     outfile: ".output/production-consolidation/" + out,
     bundle: true,
