@@ -102,6 +102,7 @@ function filterCurrentRecoveryRows(
   territory: string,
   clock: ReturnType<typeof baselineClock>,
   rows: RecoveryDbRow[],
+  compact = false,
 ) {
   const now = baselineClock(sql);
   if (
@@ -110,8 +111,31 @@ function filterCurrentRecoveryRows(
     marketIsWithdrawn(sql, territory)
   )
     return [];
+  // One synchronous DO read instead of four separate local SQL calls per
+  // candidate. These are the identical deny-first predicates; no positive
+  // authority is retained and no async boundary separates clock and veto.
+  const denied =
+    compact && rows.length
+      ? new Set(
+          sql
+            .exec(
+              "SELECT CAST(j.key AS INTEGER) idx FROM json_each(?) j WHERE " +
+                "EXISTS(SELECT 1 FROM cove_legal_fences WHERE source_id=json_extract(j.value,'$.sourceId') AND territory IN (?,'*') AND verdict='deny') OR " +
+                "EXISTS(SELECT 1 FROM cove_publication_commands WHERE product_id=json_extract(j.value,'$.productId') AND state='pending') OR " +
+                "EXISTS(SELECT 1 FROM cove_commercial_subject_denials WHERE subject_kind='grant' AND subject_id=json_extract(j.value,'$.grantId')) OR " +
+                "EXISTS(SELECT 1 FROM cove_commercial_authority WHERE product_id=json_extract(j.value,'$.productId') AND verdict='deny')",
+              JSON.stringify(
+                rows.map(({ sourceId, productId, grantId }) => ({ sourceId, productId, grantId })),
+              ),
+              territory,
+            )
+            .toArray()
+            .map((row) => Number(row.idx)),
+        )
+      : null;
   const allowed: RecoveryRow[] = [];
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    if (denied?.has(index)) continue;
     const stored =
       /^[a-f0-9]{64}$/.test(row.assetHash || "") &&
       row.objectKey === "epubs/" + row.sourceId + ".epub";
@@ -124,6 +148,7 @@ function filterCurrentRecoveryRows(
     if (!stored && !onDemand) continue;
 
     if (
+      !denied &&
       sql
         .exec(
           "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN (?,'*') AND verdict='deny' LIMIT 1",
@@ -134,6 +159,7 @@ function filterCurrentRecoveryRows(
     )
       continue;
     if (
+      !denied &&
       sql
         .exec(
           "SELECT 1 FROM cove_publication_commands WHERE product_id=? AND state='pending' LIMIT 1",
@@ -143,6 +169,7 @@ function filterCurrentRecoveryRows(
     )
       continue;
     if (
+      !denied &&
       sql
         .exec(
           "SELECT 1 FROM cove_commercial_subject_denials WHERE subject_kind='grant' AND subject_id=? LIMIT 1",
@@ -152,6 +179,7 @@ function filterCurrentRecoveryRows(
     )
       continue;
     if (
+      !denied &&
       sql
         .exec(
           "SELECT 1 FROM cove_commercial_authority WHERE product_id=? AND verdict='deny' LIMIT 1",
@@ -221,6 +249,7 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
   pageSql: string,
   pageArgs: unknown[],
   cache?: HomepageMetadataCache<T>,
+  trace?: string,
 ) {
   if (
     !["US", "AU"].includes(territory) ||
@@ -273,9 +302,18 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
       const allowed = rows[1].results as RecoveryDbRow[];
       if (allowed.some((row) => !ids.includes(row.productId)))
         throw Error("recovery_homepage_batch_scope_mismatch");
+      console.info(
+        JSON.stringify({
+          event: "cove_homepage_metadata_v1",
+          trace,
+          cache: "hit",
+          epoch: revision.epoch,
+          revision: revision.revision,
+        }),
+      );
       return {
         metadata: { results: cached.rows },
-        allowed: filterCurrentRecoveryRows(sql, territory, clock, allowed),
+        allowed: filterCurrentRecoveryRows(sql, territory, clock, allowed, true),
       };
     }
     // Never return stale metadata or authority. Retire only the entry this
@@ -308,11 +346,24 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     new TextEncoder().encode(JSON.stringify(metadata.results)).length <= 131072
   )
     cache.set(territory, { scope, revision, rows: metadata.results });
-  return { metadata, allowed: filterCurrentRecoveryRows(sql, territory, clock, rights) };
+  console.info(
+    JSON.stringify({
+      event: "cove_homepage_metadata_v1",
+      trace,
+      cache: cache ? "miss" : "disabled",
+      epoch: revision?.epoch,
+      revision: revision?.revision,
+    }),
+  );
+  return { metadata, allowed: filterCurrentRecoveryRows(sql, territory, clock, rights, true) };
 }
 
-export function recoveryOwnerHomepage(env: RecoveryEnv, territory: string) {
-  return ownerCall(env, recoveryHomepagePath, { territory });
+export function recoveryOwnerHomepage(
+  env: RecoveryEnv,
+  territory: string,
+  context?: { language: string; includeUiMessages: boolean; trace: string },
+) {
+  return ownerCall(env, recoveryHomepagePath, { territory, ...context });
 }
 
 export async function recoveryOwnerRows(env: RecoveryEnv, territory: string | null, ids: string[]) {

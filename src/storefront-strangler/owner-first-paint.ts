@@ -1,6 +1,8 @@
 import { withRequestFirstPaintReadBatch } from "../features/fore/storefront-request-read-batch";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import type { CoveEnv } from "../features/fore/api.server";
+import { logD1Receipt } from "./d1-resource-receipt";
+import { bootstrapFailureKind } from "./failure";
 import { serveLeanAnonymousBootstrap } from "../features/fore/storefront-anonymous-bootstrap.server";
 
 export const OWNER_FIRST_PAINT_PRIMARY = "4bd657ac-8789-403e-a28c-93aba8d0a989";
@@ -52,17 +54,19 @@ export type OwnerReadMetrics = {
   statements: number;
   bindingMs: number;
   sqlMs: number;
-  hedgeAttempts?: number;
+  rowsRead?: number;
+  rowsWritten?: number;
 };
 export function ownerFirstPaintReadDb(
   primary: NativeDb,
   metrics?: OwnerReadMetrics,
-  recoveryMetadataHedgeAfterMs?: number,
   groupInitialReads = true,
+  workload: "first-paint" | "localization" | "homepage-authority" = "first-paint",
+  correlation?: string,
 ): CatalogDB {
-  // Opt-in only for recovery metadata/localization, before fresh durable rights
-  // authorization. Never hedge the normal rights-query path, limiter, or writes.
-  let hedgeUsed = false;
+  // One physical primary attempt per binding call. Never hedge/retry the
+  // same serial database, especially while it is shedding work.
+  const trace = /^[a-f0-9]{32}$/.test(correlation || "") ? correlation : undefined;
   const descriptions = new WeakMap<object, { sql: string; values: unknown[] }>();
   const verify = (result: unknown) => {
     const receipt = result as {
@@ -71,6 +75,9 @@ export function ownerFirstPaintReadDb(
       meta?: {
         served_by_primary?: boolean;
         changes?: number;
+        rows_read?: number;
+        rows_written?: number;
+        served_by_region?: string;
         duration?: number;
         timings?: { sql_duration_ms?: number };
       };
@@ -79,23 +86,52 @@ export function ownerFirstPaintReadDb(
       receipt?.success !== true ||
       !Array.isArray(receipt.results) ||
       receipt.meta?.served_by_primary !== true ||
-      (receipt.meta.changes !== undefined && receipt.meta.changes !== 0)
+      (receipt.meta.changes !== undefined && receipt.meta.changes !== 0) ||
+      (receipt.meta.rows_written !== undefined && receipt.meta.rows_written !== 0)
     )
       throw Error("owner_first_paint_primary_unverified");
     const sqlMs = receipt.meta.timings?.sql_duration_ms ?? receipt.meta.duration;
     if (metrics && typeof sqlMs === "number" && Number.isFinite(sqlMs) && sqlMs >= 0)
       metrics.sqlMs += sqlMs;
+    if (metrics) {
+      if (typeof receipt.meta.rows_read === "number")
+        metrics.rowsRead = (metrics.rowsRead || 0) + receipt.meta.rows_read;
+      if (typeof receipt.meta.rows_written === "number")
+        metrics.rowsWritten = (metrics.rowsWritten || 0) + receipt.meta.rows_written;
+    }
   };
-  const measure = async <T>(statements: number, run: () => Promise<T>) => {
+  const measure = async <T>(queries: string[], run: () => Promise<T>) => {
     const began = performance.now();
     if (metrics) {
       metrics.calls++;
-      metrics.statements += statements;
+      metrics.statements += queries.length;
     }
+    let outcome = "ok";
+    let receipts: unknown[] = [];
     try {
-      return await run();
+      const result = await run();
+      receipts = Array.isArray(result) ? result : [result];
+      if (receipts.length !== queries.length) throw Error("owner_first_paint_batch_incomplete");
+      receipts.forEach(verify);
+      return result;
+    } catch (error) {
+      outcome = bootstrapFailureKind(error);
+      if (error instanceof Error && error.message === "owner_first_paint_primary_unverified")
+        outcome = "primary-unverified";
+      if (error instanceof Error && error.message === "owner_first_paint_batch_incomplete")
+        outcome = "batch-incomplete";
+      throw error;
     } finally {
-      if (metrics) metrics.bindingMs += performance.now() - began;
+      const bindingMs = performance.now() - began;
+      if (metrics) metrics.bindingMs += bindingMs;
+      await logD1Receipt(
+        { binding: "PRIMARY_DB", workload, trace },
+        queries,
+        receipts,
+        bindingMs,
+        outcome,
+        queries.length === 1 ? "read" : "batch",
+      );
     }
   };
   const prepared = (sql: string, values: unknown[] = []) => {
@@ -111,14 +147,13 @@ export function ownerFirstPaintReadDb(
     )
       throw Error("owner_first_paint_source_write_denied");
     const all = async <T>() => {
-      const result = await measure(1, () =>
+      const result = await measure([sql], () =>
         primary
           .withSession("first-primary")
           .prepare(sql)
           .bind(...values)
           .all<T>(),
       );
-      verify(result);
       return result;
     };
     // Internal methods stay configurable for the request-owned batch proxy.
@@ -148,39 +183,11 @@ export function ownerFirstPaintReadDb(
       const session = primary.withSession("first-primary");
       return session.batch(queries.map(({ sql, values }) => session.prepare(sql).bind(...values)));
     };
-    const results = await measure(queries.length, async () => {
-      const initial = execute();
-      if (recoveryMetadataHedgeAfterMs === undefined || hedgeUsed) return initial;
-      const delayed = Symbol("delayed_primary_read");
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const first = await Promise.race([
-          initial,
-          new Promise<typeof delayed>((resolve) => {
-            timer = setTimeout(() => resolve(delayed), recoveryMetadataHedgeAfterMs);
-          }),
-        ]);
-        if (first !== delayed) return first;
-        // A single speculative read per request, only while the first remains
-        // pending. An error or invalid receipt is never retried or overridden.
-        // Native D1 has no abort API: both attempts are read-only and only the
-        // first settlement is consumed; the race observes late rejections.
-        if (hedgeUsed) return initial;
-        hedgeUsed = true;
-        if (metrics) {
-          metrics.calls++;
-          metrics.statements += queries.length;
-          metrics.hedgeAttempts = 1;
-        }
-        return await Promise.race([initial, execute()]);
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
-    });
-    if (!Array.isArray(results) || results.length !== queries.length)
-      throw Error("owner_first_paint_batch_incomplete");
-    // Validate the complete receipt set before resolving either queued read.
-    results.forEach(verify);
+    const results = await measure(
+      queries.map(({ sql }) => sql),
+      execute,
+    );
+    if (!Array.isArray(results)) throw Error("owner_first_paint_batch_incomplete");
     return results;
   };
   const base = { prepare: (sql: string) => prepared(sql), batch };
@@ -219,7 +226,7 @@ export async function readOwnerFirstPaint(
       .COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED === "1"
   ) {
     const { productionRecoveryFirstPaint } = await import("./production-recovery-first-paint");
-    const result = await productionRecoveryFirstPaint(request, env, includeUiMessages);
+    const result = await productionRecoveryFirstPaint(request, env, includeUiMessages, input.nonce);
     return {
       schema: OWNER_FIRST_PAINT_SCHEMA,
       nonce: input.nonce,
@@ -237,7 +244,7 @@ export async function readOwnerFirstPaint(
   const result = await serveLeanAnonymousBootstrap(
     request,
     {
-      DB: ownerFirstPaintReadDb(env.PRIMARY_DB, metrics),
+      DB: ownerFirstPaintReadDb(env.PRIMARY_DB, metrics, true, "first-paint", input.nonce),
       FORE_ENVIRONMENT: "production",
       FORE_DEFAULT_TERRITORY: "US",
       COVE_STOREFRONT_READ_LIMITER: env.COVE_STOREFRONT_READ_LIMITER,

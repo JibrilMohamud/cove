@@ -74,6 +74,8 @@ import legacyLegal, {
   CoveLegalAuthority as ExistingLegalAuthority,
 } from "./legal-authority.worker";
 import backend, { type BackendEnv } from "../persistence-backend.worker";
+import { observedD1 } from "./d1-resource-receipt";
+import { bootstrapFailureKind } from "./failure";
 import { nativeFencedBusinessDb } from "./consolidated-owner-qa.worker";
 import {
   activeLegacyAudioDb,
@@ -202,7 +204,7 @@ const body = async (request: Request, max: number) => {
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 };
-function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEnv {
+function nativeBusinessEnv(env: Env, owner: Port, batchReads = false, workload = "customer-business"): BackendEnv {
   if (!productionOwnerConfigured(env)) throw Error("production_persistence_not_enrolled");
   // Remove raw primary, separate literary storage and owner-only secrets.
   // Backend receives only the native business facade and closed command port.
@@ -227,7 +229,8 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false): BackendEn
   const scoped = (db: Parameters<typeof nativeFencedBusinessDb>[0], audio = false) => {
     // The legal fence proxies native statements. Apply the frozen activation
     // facade AFTER that fence to preserve JavaScript proxy invariants.
-    const native = nativeFencedBusinessDb(db);
+    const binding = db === env.PRIMARY_DB ? "PRIMARY_DB" : db === env.READER_STATE_DB ? "READER_STATE_DB" : "LEGACY_AUDIO_DB";
+    const native = observedD1(nativeFencedBusinessDb(db),{binding,workload});
     const fenced = audio ? activeLegacyAudioDb(native) : native;
     return batchReads ? recoveryReadBatch(fenced) : fenced;
   };
@@ -477,6 +480,11 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);
         } catch (error) {
+          if(route===recoveryHomepagePath){
+            const failure=bootstrapFailureKind(error);
+            console.warn(JSON.stringify({event:"recovery_homepage_failure",failure}));
+            return recoveryJson({error:"Public-domain service temporarily unavailable.",failure},503);
+          }
           console.warn(
             "Existing public domain recovery failed",
             error instanceof Error ? error.message : "unknown",
@@ -649,7 +657,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           }
           scheduleBackendOwnedWork(
             { cron: x.cron },
-            nativeBusinessEnv(env, scheduledPort),
+            nativeBusinessEnv(env, scheduledPort, false, "scheduled:"+x.cron),
             {
               waitUntil(promise) {
                 const task = Promise.resolve(promise);
@@ -1187,7 +1195,7 @@ export default {
       !env.PRIMARY_DB
     )
       throw Error("ops_http_audit_owner_not_enrolled");
-    await consumeBufferedHttpAudits(nativeFencedBusinessDb(env.PRIMARY_DB), batch);
+    await consumeBufferedHttpAudits(observedD1(nativeFencedBusinessDb(env.PRIMARY_DB),{binding:"PRIMARY_DB",workload:"http-audit-queue"}), batch);
   },
   async scheduled(
     controller: { cron: string; scheduledTime: number },

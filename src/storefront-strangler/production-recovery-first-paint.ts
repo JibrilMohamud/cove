@@ -1,5 +1,8 @@
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
-import { resolveStorefrontContext } from "../features/fore/localization.server";
+import {
+  resolveStorefrontContext,
+  type StorefrontContext,
+} from "../features/fore/localization.server";
 import { quarantineCatalogPresentationResponse } from "./production-quarantine-metadata";
 import {
   recoveryCatalog,
@@ -10,12 +13,12 @@ import { ownerFirstPaintReadDb, type OwnerReadMetrics } from "./owner-first-pain
 import { productionQuarantineConfigured, type QuarantineEnv } from "./production-quarantine-owner";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
 
-/** Current primary market configuration runs in parallel with the durable
- * owner's fresh, bounded metadata and authorization read. */
+/** Current market configuration and rights share a primary batch in US/AU. */
 export async function productionRecoveryFirstPaint(
   request: Request,
   env: QuarantineEnv,
   includeUiMessages = true,
+  correlation?: string,
 ) {
   if (!productionQuarantineConfigured(env)) throw Error("recovery_first_paint_not_enrolled");
   const country = recoveryTerritory(request);
@@ -33,50 +36,86 @@ export async function productionRecoveryFirstPaint(
     180,
   );
   const metrics: OwnerReadMetrics = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
-  // Keep market and payment configuration current. The bounded primary
-  // hedge applies only to localization, never rights authorization.
+  // Keep current market/payment configuration. Do not amplify a slow primary.
   const db = ownerFirstPaintReadDb(
     primary as Parameters<typeof ownerFirstPaintReadDb>[0],
     metrics,
-    450,
+    true,
+    "localization",
+    correlation,
   );
-  let homepageRows: Record<string, unknown>[] | null = null;
   const catalogRequest = new Request(
     new URL("/api/fore/catalog?search=&sort=popular&page=1&limit=24", request.url),
     { headers: request.headers, signal: request.signal },
   );
-  // The durable owner now obtains the exact page and its fresh rights
-  // together; locality/market context runs in parallel with that operation.
+  // US/AU use one private authority operation. The same primary transaction
+  // obtains current localization generation, metadata and rights. Other
+  // territories retain the previous exact read path; no fallback on overload.
   const catalogStarted = performance.now();
-  let catalogMs = 0;
-  const catalog = (async () => {
-    try {
-      if (country === "US" || country === "AU") return await recoveryOwnerHomepage(env, country);
-      const metadata = await quarantineCatalogPresentationResponse(catalogRequest, env, true);
-      return await recoveryCatalog(env, catalogRequest, metadata);
-    } finally {
-      catalogMs = performance.now() - catalogStarted;
-    }
-  })();
-  const [context, authorized] = await Promise.all([
-    resolveStorefrontContext(
-      db,
-      request,
-      null,
-      "US",
-      true,
-      (rows) => {
-        homepageRows = rows;
-      },
-      undefined,
+  let context: StorefrontContext;
+  let data: StorefrontBootstrap["catalog"];
+  const combined =
+    (country === "US" || country === "AU") && /^[a-f0-9]{32}$/.test(correlation || "");
+  if (combined) {
+    const authorized = await recoveryOwnerHomepage(env, country, {
+      language: request.headers.get("accept-language") || "",
       includeUiMessages,
-    ),
-    catalog,
-  ]);
+      trace: correlation!,
+    });
+    if (!authorized.ok) {
+      const error = (await authorized.json().catch(() => null)) as { failure?: unknown } | null;
+      const kind = error?.failure;
+      if (
+        typeof kind === "string" &&
+        [
+          "d1-resource-window",
+          "d1-queue-full",
+          "d1-queue-wait",
+          "service-overloaded",
+          "transient-service",
+          "database",
+        ].includes(kind)
+      )
+        throw Error("owner_first_paint:" + kind);
+      throw Error("recovery_first_paint_catalog_unavailable");
+    }
+    const envelope = (await authorized.json()) as {
+      context: StorefrontBootstrap["context"];
+      catalog: StorefrontBootstrap["catalog"];
+      metrics: OwnerReadMetrics;
+    };
+    if (!envelope.context || !Array.isArray(envelope.catalog?.results) || !envelope.metrics)
+      throw Error("recovery_first_paint_context_receipt_invalid");
+    context = envelope.context;
+    data = envelope.catalog;
+    Object.assign(metrics, envelope.metrics);
+  } else {
+    const [current, authorized] = await Promise.all([
+      resolveStorefrontContext(
+        db,
+        request,
+        null,
+        "US",
+        true,
+        undefined,
+        undefined,
+        includeUiMessages,
+      ),
+      (async () => {
+        if (country === "US" || country === "AU") return recoveryOwnerHomepage(env, country);
+        const metadata = await quarantineCatalogPresentationResponse(catalogRequest, env, true);
+        return recoveryCatalog(env, catalogRequest, metadata);
+      })(),
+    ]);
+    if (!authorized.ok) throw Error("recovery_first_paint_catalog_unavailable");
+    context = current;
+    data = (await authorized.json()) as StorefrontBootstrap["catalog"];
+  }
+  const catalogMs = performance.now() - catalogStarted;
+  if (!Array.isArray(context.availableMarkets))
+    throw Error("recovery_first_paint_market_receipt_invalid");
   if (context.rightsCountry !== country) throw Error("recovery_first_paint_country_mismatch");
   const readMs = performance.now() - began;
-  if (!authorized.ok) throw Error("recovery_first_paint_catalog_unavailable");
-  const data = (await authorized.json()) as StorefrontBootstrap["catalog"];
   // Metadata stays browseable; delivery capabilities only come from owner rows.
   // Empty territories receive a complete storefront, never a generic 451 page.
   const results = data.results.filter(
@@ -116,6 +155,6 @@ export async function productionRecoveryFirstPaint(
   return {
     bootstrap,
     metrics,
-    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${catalogMs.toFixed(1)}, cove_recovery_parallel;dur=0, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
+    timing: `cove_recovery_reads;dur=${readMs.toFixed(1)}, cove_recovery_authority;dur=${catalogMs.toFixed(1)}, ${combined ? "cove_recovery_combined" : "cove_recovery_parallel"};dur=0, cove_owner_d1;dur=${metrics.bindingMs.toFixed(1)}, cove_owner_sql;dur=${metrics.sqlMs.toFixed(1)}, cove_owner_calls;dur=${metrics.calls}, cove_recovery_total;dur=${(performance.now() - began).toFixed(1)}`,
   };
 }

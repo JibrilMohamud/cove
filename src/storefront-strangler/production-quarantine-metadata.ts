@@ -19,7 +19,9 @@ import {
   type RecoveryPresentationRow,
 } from "./production-existing-free-recovery";
 import type { AuthoritySql } from "./legal-authority-core";
+import { baselineClock } from "./current-legal-owner-baseline";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
+import { prepareHomepageContext } from "./homepage-current-context";
 import { ownerFirstPaintReadDb } from "./owner-first-paint";
 
 export function quarantineUnavailable() {
@@ -429,16 +431,34 @@ const homepageMetadata = new WeakMap<object, HomepageMetadataCache<CatalogRow>>(
  * Other catalog routes retain their independent replica/query serving paths.
  */
 export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySql, raw: unknown) {
-  const input = raw as { territory?: unknown };
+  const input = raw as {
+    territory?: unknown;
+    language?: unknown;
+    includeUiMessages?: unknown;
+    trace?: unknown;
+  };
   if (
     !input ||
     typeof input !== "object" ||
-    Object.keys(input).join(",") !== "territory" ||
+    !["territory", "includeUiMessages|language|territory|trace"].includes(
+      Object.keys(input).sort().join("|"),
+    ) ||
     typeof input.territory !== "string" ||
     !["US", "AU"].includes(input.territory)
   )
     throw Error("recovery_homepage_scope_invalid");
   const territory = input.territory;
+  const withContext = Object.keys(input).length === 4;
+  if (
+    withContext &&
+    (typeof input.language !== "string" ||
+      input.language.length > 512 ||
+      !/^[A-Za-z0-9,;=*. _-]*$/.test(input.language) ||
+      typeof input.includeUiMessages !== "boolean" ||
+      typeof input.trace !== "string" ||
+      !/^[a-f0-9]{32}$/.test(input.trace))
+  )
+    throw Error("recovery_homepage_context_invalid");
   const primary = env.PRIMARY_DB;
   if (!primary || typeof (primary as { withSession?: unknown }).withSession !== "function")
     throw Error("recovery_homepage_primary_unavailable");
@@ -449,8 +469,9 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
   const db = ownerFirstPaintReadDb(
     primary as Parameters<typeof ownerFirstPaintReadDb>[0],
     metrics,
-    undefined,
     false,
+    "homepage-authority",
+    withContext ? (input.trace as string) : undefined,
   );
   const request = new Request(
     "https://owner.internal/api/fore/catalog?search=&sort=popular&page=1&limit=24",
@@ -468,38 +489,75 @@ export async function recoveryHomepageCatalog(env: RecoveryEnv, sql: AuthoritySq
       homepageMetadata.set(primary, cache);
     }
   }
-  const response = await quarantineCatalogResponse(
-    request,
-    db,
-    true,
-    false,
-    undefined,
-    async (pageSql, args) => {
-      const batch = await recoveryHomepageBatch<CatalogRow>(
+  const initialClock = withContext ? baselineClock(sql) : undefined;
+  const contextReader = withContext
+    ? await prepareHomepageContext(
         db,
-        sql,
+        primary,
+        new Request("https://owner.internal/api/fore/storefront/bootstrap", {
+          headers: {
+            "x-cove-client-country": territory,
+            "accept-language": input.language as string,
+          },
+        }),
+        input.includeUiMessages as boolean,
+        env.COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED === "1",
+        input.trace as string,
+      )
+    : undefined;
+  try {
+    const response = await quarantineCatalogResponse(
+      request,
+      db,
+      true,
+      false,
+      undefined,
+      async (pageSql, args) => {
+        const batch = await recoveryHomepageBatch<CatalogRow>(
+          contextReader?.db || db,
+          sql,
+          territory,
+          pageSql,
+          args,
+          cache,
+          withContext ? (input.trace as string) : undefined,
+        );
+        allowed = batch.allowed;
+        return batch.metadata;
+      },
+    );
+    const context = contextReader ? await contextReader.finish() : undefined;
+    console.info(
+      JSON.stringify({
+        event: "recovery_durable_homepage",
         territory,
-        pageSql,
-        args,
-        cache,
-      );
-      allowed = batch.allowed;
-      return batch.metadata;
-    },
-  );
-  console.info(
-    JSON.stringify({
-      event: "recovery_durable_homepage",
-      territory,
-      ...metrics,
-      wallMs: performance.now() - started,
-    }),
-  );
-  if (!response.ok) return response;
-  return recoveryCatalogFromRows(
-    (await response.json()) as StorefrontBootstrap["catalog"],
-    allowed,
-  );
+        trace: withContext ? input.trace : undefined,
+        ...metrics,
+        wallMs: performance.now() - started,
+      }),
+    );
+    if (!response.ok) return response;
+    const catalog = recoveryCatalogFromRows(
+      (await response.json()) as StorefrontBootstrap["catalog"],
+      allowed,
+    );
+    if (!withContext) return catalog;
+    const catalogBody = await catalog.json();
+    const finalClock = baselineClock(sql);
+    if (
+      !initialClock ||
+      initialClock.ownerEpoch !== finalClock.ownerEpoch ||
+      initialClock.withdrawalSequence !== finalClock.withdrawalSequence
+    )
+      throw Error("recovery_homepage_authority_changed");
+    return Response.json(
+      { context, catalog: catalogBody, metrics },
+      { headers: { "cache-control": "private, no-store" } },
+    );
+  } catch (error) {
+    contextReader?.fail(error);
+    throw error;
+  }
 }
 
 // Independent presentation is intentionally enrolled only for the exact

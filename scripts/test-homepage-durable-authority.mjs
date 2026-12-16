@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 
 const built = await build({
   stdin: {
     contents: `
       export { recoveryHomepageCatalog, quarantineCatalogResponse } from "./src/storefront-strangler/production-quarantine-metadata.ts";
+      export { resolveStorefrontContext } from "./src/features/fore/localization.server.ts";
       export { recoveryFreeRows, recoveryCatalogFromRows } from "./src/storefront-strangler/production-existing-free-recovery.ts";
     `,
     resolveDir: process.cwd(),
@@ -18,6 +20,7 @@ const built = await build({
 });
 const {
   recoveryHomepageCatalog,
+  resolveStorefrontContext,
   quarantineCatalogResponse,
   recoveryFreeRows,
   recoveryCatalogFromRows,
@@ -108,7 +111,7 @@ function fixture() {
         prepare,
         async batch(statements) {
           batches++;
-          assert.ok([2, 3].includes(statements.length));
+          assert.ok(statements.length >= 1 && statements.length <= 5);
           db.exec("BEGIN");
           let result;
           try {
@@ -255,6 +258,114 @@ test("revision-bound metadata hit checks live rights; suppression and ordering d
     f.setAfterBatch(() => {});
     f.setInvalidReceipt(true);
     await assert.rejects(read, /primary_unverified/);
+  } finally {
+    f.db.close();
+  }
+});
+
+function localizationFixture(f) {
+  f.db.exec(`
+    ALTER TABLE storefront_markets ADD COLUMN display_name TEXT DEFAULT 'United States';
+    ALTER TABLE storefront_markets ADD COLUMN default_locale TEXT DEFAULT 'en-US';
+    ALTER TABLE storefront_markets ADD COLUMN tax_inclusive_default INTEGER DEFAULT 0;
+    ALTER TABLE storefront_markets ADD COLUMN checkout_enabled INTEGER DEFAULT 1;
+    ALTER TABLE storefront_markets ADD COLUMN recommendation_region TEXT DEFAULT 'global';
+    ALTER TABLE storefront_markets ADD COLUMN merchandising_region TEXT DEFAULT 'global';
+    CREATE TABLE storefront_locales(locale PRIMARY KEY, language_code, direction, fallback_locale, status);
+    CREATE TABLE storefront_market_locales(country_code, locale, active, priority);
+    CREATE TABLE storefront_payment_methods(country_code,payment_method,provider,currency,availability,priority);
+    CREATE TABLE ui_translation_bundles(id PRIMARY KEY,locale,status,version);
+    CREATE TABLE ui_translation_messages(bundle_id,message_key,message_value);
+    INSERT INTO storefront_locales VALUES('en-US','en','ltr',NULL,'active'),('en-AU','en','ltr','en-US','active');
+    INSERT INTO storefront_market_locales VALUES('US','en-US',1,1),('AU','en-AU',1,1);
+    UPDATE storefront_markets SET display_name='Australia',default_locale='en-AU' WHERE country_code='AU';
+    INSERT INTO storefront_payment_methods VALUES('US','card','stripe','USD','available',1),('AU','card','stripe','AUD','available',1);
+    INSERT INTO ui_translation_bundles VALUES('en','en-US','active',1),('au','en-AU','active',1);
+    INSERT INTO ui_translation_messages VALUES('en','bookstore.title','Books'),('au','bookstore.title','Australian books');
+    CREATE TABLE cove_query_revision(singleton PRIMARY KEY,epoch,revision);
+    INSERT INTO cove_query_revision VALUES(1,'${"a".repeat(32)}',0);
+  `);
+  f.db.exec(readFileSync("drizzle/0093_homepage_localization_revision.sql", "utf8"));
+}
+test("combined primary batch: exact US/AU context, warm revision hit, withdrawal, drift, overload denial", async () => {
+  const f = fixture();
+  try {
+    localizationFixture(f);
+    const env = {
+      PRIMARY_DB: f.primary,
+      CATALOG_QUERY_DB: {},
+      COVE_CATALOG_QUERY_DB_ID: "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
+      COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED: "1",
+    };
+    const input = (territory, language) => ({
+      territory,
+      language,
+      includeUiMessages: false,
+      trace: "a".repeat(32),
+    });
+    const get = async (territory, language) =>
+      await (await recoveryHomepageCatalog(env, f.sql, input(territory, language))).json();
+    for (const [territory, language] of [
+      ["US", "en-US"],
+      ["AU", "en-AU"],
+    ]) {
+      const expected = await resolveStorefrontContext(
+        f.primary,
+        new Request("https://owner.internal/", {
+          headers: { "x-cove-client-country": territory, "accept-language": language },
+        }),
+        null,
+        "US",
+        true,
+        undefined,
+        undefined,
+        false,
+      );
+      const original = await (await recoveryHomepageCatalog(env, f.sql, { territory })).json();
+      const before = f.counts();
+      const first = await get(territory, language);
+      assert.deepEqual(first.context, expected);
+      assert.deepEqual(first.catalog, original);
+      assert.equal(first.metrics.calls, 1);
+      assert.deepEqual(f.counts(), { batches: before.batches + 1, reads: before.reads });
+      const warm = await get(territory, language);
+      assert.deepEqual(warm.context, expected);
+      assert.deepEqual(warm.catalog, original);
+      assert.equal(warm.metrics.calls, 1);
+    }
+    // Locale and commercial presentation configuration change immediately.
+    f.db.exec(
+      "UPDATE ui_translation_messages SET message_value='New books' WHERE bundle_id='en'; UPDATE storefront_markets SET checkout_enabled=0 WHERE country_code='US'",
+    );
+    const updated = await get("US", "en-US");
+    assert.equal(updated.context.messages["bookstore.title"], "New books");
+    assert.equal(updated.context.checkoutEnabled, false);
+    assert.equal(updated.metrics.calls, 1);
+    // Catalog drift requires a second batch; release context only from
+    // that final transaction, not the previous revision receipt.
+    f.db.exec("UPDATE cove_query_revision SET revision=revision+1");
+    let interleaved = false;
+    f.setAfterBatch(() => {
+      if (interleaved) return;
+      interleaved = true;
+      f.db.exec(
+        "UPDATE ui_translation_messages SET message_value='Latest books' WHERE bundle_id='en'",
+      );
+    });
+    const drift = await get("US", "en-US");
+    assert.equal(drift.metrics.calls, 2);
+    assert.equal(drift.context.messages["bookstore.title"], "Latest books");
+    f.setAfterBatch(() => {});
+    // No cached positive authority survives a current grant denial.
+    f.db.exec("UPDATE rights_grants SET decision='deny' WHERE id='grant_1'");
+    const denied = await get("US", "en-US");
+    assert.equal(denied.catalog.results.find((x) => x.sourceExternalId === "1").offer, undefined);
+    // Missing or invalid primary receipts are never converted into cache hits.
+    f.setInvalidReceipt(true);
+    await assert.rejects(get("US", "en-US"), /primary_unverified/);
+    f.setInvalidReceipt(false);
+    f.db.exec("DELETE FROM cove_homepage_localization_revision");
+    await assert.rejects(get("US", "en-US"), /revision_unverified/);
   } finally {
     f.db.close();
   }

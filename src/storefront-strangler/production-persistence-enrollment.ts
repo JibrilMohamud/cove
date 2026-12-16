@@ -65,6 +65,7 @@ export type ProductionPersistenceEnv=Partial<BackendEnv>&{
   COVE_READER_ACTIVITY_ENABLED?:string;
   CATALOG_QUERY_DB?:BackendEnv["DB"];
   COVE_CATALOG_QUERY_DB_ID?:string;
+  COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED?:string;
   LEGACY_AUDIO_DB?:BackendEnv["DB"];
   PRIMARY_DB?:BackendEnv["DB"];
   LITERARY_CONTENT_DB?:BackendEnv["DB"];

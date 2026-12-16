@@ -11,6 +11,7 @@ for (const [entry, out] of [
     entryPoints: ["src/storefront-strangler/" + entry],
     outfile: ".output/production-consolidation/" + out,
     bundle: true,
+    minifyWhitespace: entry === "production-consolidated-owner.worker.ts",
     format: "esm",
     platform: "node",
     target: "es2022",
