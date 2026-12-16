@@ -208,7 +208,7 @@ async function invoke(agent, proof, mode, source) {
         agent.user + "@" + agent.host,
         "node --input-type=module",
       ],
-      { timeout: 380000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+      { timeout: mode === "check" ? 20000 : 380000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
     );
     const result = await new Promise((resolve) => {
       let output = "";
