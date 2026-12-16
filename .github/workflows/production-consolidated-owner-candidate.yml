@@ -56,8 +56,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          # The artifact-only release PR builds the already-reviewed merged tree.
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/primary-contention-owner-artifact' && github.event.pull_request.base.sha == 'b4656cb0588761ba5d7f93b8b2ea35f3c5a4d4d4' && 'b4656cb0588761ba5d7f93b8b2ea35f3c5a4d4d4' || github.sha }}
+          fetch-depth: 2
+      - name: Select immutable reviewed source for artifact-only release
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/primary-contention-owner-artifact' && github.event.pull_request.base.sha == 'b4656cb0588761ba5d7f93b8b2ea35f3c5a4d4d4'
+        run: |
+          # The ordinary PR checkout contains the reviewed base as a parent.
+          # Never route event-controlled refs into checkout or shell commands.
+          git checkout --detach b4656cb0588761ba5d7f93b8b2ea35f3c5a4d4d4
+          test "$(git rev-parse HEAD)" = "b4656cb0588761ba5d7f93b8b2ea35f3c5a4d4d4"
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
