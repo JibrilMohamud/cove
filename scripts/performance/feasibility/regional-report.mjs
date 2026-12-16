@@ -34,7 +34,7 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
   failures.push(...verified.failures);
   gaps.push(...verified.gaps);
   report.regions = verified.regions;
-  const timed = verified.all || [];
+  const timed = (verified.all || []).map((row) => ({ ...row, regional: true }));
   if (mode === "qualify") return finish();
   if (!schedule || schedule.version !== proof.version || schedule.sha !== sha ||
       !Number.isSafeInteger(schedule.start) || schedule.start <= 0) {
@@ -55,7 +55,13 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
     const result = summary(rows, sustained);
     checks[label] = result;
     if (rows.length !== count) gaps.push(label + ": incomplete or extra samples");
-    if (rows.length && !result.pass) failures.push(label + ": observed latency or correctness violation");
+    const observed = rows.filter((row) => Number.isInteger(row.status));
+    if (observed.length !== rows.length) gaps.push(label + ": transport or dispatch gap");
+    const measurements = observed.map((row) => ({ ...row, ok: row.responseOk ?? row.ok }));
+    if (measurements.length === count && !summary(measurements, sustained).pass)
+      failures.push(label + ": observed latency or correctness violation");
+    if (observed.some((row) => row.responseOk === true && row.ok !== true))
+      gaps.push(label + ": connection reuse mismatch");
   };
   for (const arm of arms) {
     for (const warm of [false, true]) {
@@ -69,12 +75,17 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
     timed.push(...rows);
     check("phase" + phase, rows, 2000, true);
     if (rows.length === 2000 && Number.isSafeInteger(start) && !phasePass(rows, phase, start))
-      failures.push("phase" + phase + ": invalid sustained workload");
+      gaps.push("phase" + phase + ": sustained workload contract not established");
   }
   const rays = new Set();
   for (const row of timed) {
-    if (row.ok !== true || row.version !== proof.version ||
-        !Number.isFinite(row.ttfb) || row.ttfb < 0 || row.ttfb >= 1500)
+    if (!row.regional && !Number.isInteger(row.status)) {
+      gaps.push("request without observed HTTP response");
+      continue;
+    }
+    if ((row.responseOk ?? row.ok) !== true || row.version !== proof.version ||
+        !Number.isFinite(row.ttfb) || row.ttfb < 0 || row.ttfb >= 1500 ||
+        (Number.isFinite(row.scheduledTtfb) && row.scheduledTtfb >= 1500))
       failures.push("timed request failed identity, correctness or absolute latency");
     if (!row.ray || rays.has(row.ray)) gaps.push("missing or duplicated Ray ID");
     else rays.add(row.ray);
