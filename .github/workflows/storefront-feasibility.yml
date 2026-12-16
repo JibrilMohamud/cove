@@ -1,0 +1,155 @@
+name: Storefront architecture feasibility
+on:
+  pull_request:
+    paths:
+      - "scripts/performance/feasibility/**"
+      - ".github/workflows/storefront-feasibility.yml"
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: Exact main commit for isolated QA shelf and bounded capacity campaign
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: storefront-feasibility-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/performance/feasibility/contract.test.mjs
+      - if: github.event_name == 'workflow_dispatch'
+        env:
+          REVIEWED: ${{ inputs.reviewed_main_sha }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$GITHUB_SHA" = "$REVIEWED" && test "$GITHUB_REPOSITORY" = JibrilMohamud/cove
+  setup:
+    needs: contract
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.reviewed_main_sha == github.sha && github.repository == 'JibrilMohamud/cove'
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      proof: ${{ steps.start.outputs.proof }}
+      version: ${{ steps.start.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - id: start
+        run: node scripts/performance/feasibility/control.mjs setup
+        env:
+          WT: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
+          DT: ${{ secrets.COVE_CF_QA_D1_MUTATION_TOKEN }}
+          REVIEWED: ${{ inputs.reviewed_main_sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelf-${{ github.run_attempt }}-setup
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  capacity:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node scripts/performance/feasibility/campaign.mjs load ${{ matrix.shard }}
+        env:
+          PROOF: ${{ needs.setup.outputs.proof }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelf-${{ github.run_attempt }}-load-${{ matrix.shard }}
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  geography:
+    needs: [setup, capacity]
+    if: always() && needs.setup.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node scripts/performance/feasibility/campaign.mjs geo
+        env:
+          PROOF: ${{ needs.setup.outputs.proof }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelf-${{ github.run_attempt }}-geo
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  report:
+    needs: [setup, capacity, geography]
+    if: always() && needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shelf-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: results
+      - run: node scripts/performance/feasibility/campaign.mjs report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelf-${{ github.run_attempt }}-report
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  cleanup:
+    needs: [setup, capacity, geography]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove' && inputs.reviewed_main_sha == github.sha && needs.setup.result != 'skipped'
+    environment: cove-production-release-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node scripts/performance/feasibility/control.mjs cleanup
+        env:
+          WT: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
+          DT: ${{ secrets.COVE_CF_QA_D1_MUTATION_TOKEN }}
+          REVIEWED: ${{ inputs.reviewed_main_sha }}
+          EXPECTED: ${{ needs.setup.outputs.version }}
