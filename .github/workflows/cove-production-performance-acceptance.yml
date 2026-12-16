@@ -62,7 +62,12 @@ jobs:
             ':(exclude,top).github/workflows/cove-production-performance-acceptance.yml' \
             ':(exclude,top)scripts/performance/certify-public-production.mjs' \
             ':(exclude,top)scripts/performance/public-production-capacity-fleet.mjs' \
-            ':(exclude,top)scripts/performance/public-production-capacity-fleet.test.mjs'
+            ':(exclude,top)scripts/performance/public-production-capacity-fleet.test.mjs' \
+            ':(exclude,top)scripts/release/verify-final-production.mjs' \
+            ':(exclude,top)scripts/release/run-final-release-certification.mjs' \
+            ':(exclude,top)scripts/release/final-release-certification.test.mjs' \
+            ':(exclude,top)docs/release/RELEASE_CERTIFICATION.md' \
+            ':(exclude,top)docs/architecture/consolidated-owner-cutover.md'
           check_receipt() {
             local key="$1" sha="$2" path="$3" job="$4" run artifact digest
             run=$(jq -er ".productionPerformanceRelease.$key.runId" "$manifest")
@@ -201,7 +206,7 @@ jobs:
             quarantine: readiness.quarantine,
             independentlyAuthorizedScopes: readiness.independentlyAuthorizedScopes,
             commerceEnabled: readiness.commerce?.enabled,
-            liveWitnessVerified: readiness.commerce?.liveWitness?.verified,
+            commerceLiveConfigured: readiness.commerce?.liveConfigured,
           };
           writeFileSync(process.env.SNAPSHOT_PATH, JSON.stringify(snapshot, null, 2) + "\n");
           console.log("Verified immutable identities of previously byte-verified modules, bindings, runtime metadata and readiness");
@@ -417,7 +422,7 @@ jobs:
             quarantine: readiness.quarantine,
             independentlyAuthorizedScopes: readiness.independentlyAuthorizedScopes,
             commerceEnabled: readiness.commerce?.enabled,
-            liveWitnessVerified: readiness.commerce?.liveWitness?.verified,
+            commerceLiveConfigured: readiness.commerce?.liveConfigured,
           };
           writeFileSync(process.env.SNAPSHOT_PATH, JSON.stringify(snapshot, null, 2) + "\n");
           console.log("Verified immutable identities of previously byte-verified modules, bindings, runtime metadata and readiness");

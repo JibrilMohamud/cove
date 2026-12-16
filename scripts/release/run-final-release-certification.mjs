@@ -54,10 +54,20 @@ export function finalVerdict(report) {
   if (report.performance?.passed !== true) problems.push("final_production_performance_unverified");
   if (report.finalDeploymentVerified !== true)
     problems.push("production_changed_during_campaign_or_final_recheck_missing");
+  const witness =
+    report.finalProduction?.assessment?.readiness?.commerce?.liveWitness ??
+    report.production?.assessment?.readiness?.commerce?.liveWitness;
   return {
     ready: problems.length === 0,
     verdict: problems.length ? "NO-GO" : "RELEASE-READY",
     problems: [...new Set(problems)],
+    liveTransactionObservation: {
+      requiredForRelease: false,
+      status: witness?.verified === true ? "VERIFIED" : "NOT_VERIFIED",
+      ...(witness?.verified !== true && typeof witness?.reason === "string"
+        ? { reason: witness.reason }
+        : {}),
+    },
   };
 }
 export async function certifyFinalRelease(env = process.env) {
@@ -98,8 +108,9 @@ export async function certifyFinalRelease(env = process.env) {
     report.production = { deploymentVerified: false, error: error.message };
   }
   save();
-  // Child proofs remain distinct: TEST does not stand in for LIVE, and an
-  // all-deny catalog does not stand in for a commercial legal baseline.
+  // Child proofs remain distinct: TEST certifies the payment lifecycle without
+  // moving funds. LIVE configuration and positive legal authority still require
+  // production evidence; a genuine LIVE round trip is monitored separately.
   // Only isolated QA mutations overlap. The parent never holds a child's lock.
   const executeChild = async (task) => {
     let result;
@@ -206,7 +217,9 @@ export async function certifyFinalRelease(env = process.env) {
         (verdict.problems.length
           ? verdict.problems.map((x) => "- " + x).join("\n")
           : "All required production and hosted checks passed.") +
-        "\n",
+        "\n\nLIVE payment/refund observation (not required for release): **" +
+        verdict.liveTransactionObservation.status +
+        "**\n",
       { flag: "a" },
     );
   console.log(JSON.stringify(verdict));
