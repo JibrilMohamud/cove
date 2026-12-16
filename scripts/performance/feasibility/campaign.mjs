@@ -36,22 +36,51 @@ if (mode === "load") {
     const s = summary(rows);
     report.checks[k] = { ...s, pass: s.pass && rows.length >= min };
   };
+  const routes = read("routes");
+  const anchors = new Map();
+  report.regions = {};
+  for (const colo of colos) {
+    const history = routes.filter((r) => r.requested === colo);
+    const selected = history.find((r) => r.selected);
+    const source = history.find((r) => r.id && r.id === selected?.confirming);
+    if (
+      source &&
+      selected &&
+      source.client === selected.client &&
+      source.ip === selected.ip &&
+      source.id !== selected.id &&
+      [source, selected].every(
+        (r) => r.ok && r.id && r.colo === colo && r.version === proof.version,
+      )
+    )
+      anchors.set(colo, source);
+    report.regions[colo] = {
+      discovery: history.length,
+      observed: [...new Set(history.map((r) => r.colo || r.error || "unknown"))],
+      confirmed: anchors.has(colo),
+    };
+  }
   const paired = [];
   for (let round = 0; round < 14; round++) {
     const batch = geo.filter((b) => b.round === round);
-    if (
-      batch.length !== 4 ||
-      new Set(batch.map((b) => b.arm)).size !== 4 ||
-      new Set(batch.map((b) => b.anchor)).size !== 1
-    )
-      continue;
+    if (batch.length !== 4 || !arms.every((arm) => batch.some((b) => b.arm === arm))) continue;
     for (const p of batch[0].probes) {
+      const source = anchors.get(p.requested);
+      if (
+        !source ||
+        p.requested !== p.colo ||
+        p.source !== source.id ||
+        p.client !== source.client ||
+        p.ip !== source.ip
+      )
+        continue;
       const matches = batch.map((b) =>
         b.probes.filter(
           (x) =>
             x.client === p.client &&
             x.colo === p.colo &&
             x.source === p.source &&
+            x.ip === p.ip &&
             x.requested === x.colo,
         ),
       );
@@ -60,7 +89,15 @@ if (mode === "load") {
     }
   }
   const all = geo.flatMap((b) => b.probes);
-  report.missingProbes = 56 * 4 - all.length;
+  report.missingProbes = 56 * 4 - all.filter((x) => x.id).length;
+  for (const colo of colos) {
+    const samples = all.filter((x) => x.requested === colo);
+    Object.assign(report.regions[colo], {
+      timed: samples.length,
+      failures: samples.filter((x) => !x.ok).length,
+      matchedRounds: paired.filter((x) => x.requested === colo).length / 4,
+    });
+  }
   const comparison = runners.flatMap((r) => r.comparison);
   for (const arm of arms) {
     for (const warm of [false, true])
@@ -90,7 +127,18 @@ if (mode === "load") {
   report.pass =
     proof.suppressionVerified &&
     geo.length === 56 &&
-    geo.every((b) => b.id && b.probes.length === 4) &&
+    routes.length <= 24 &&
+    anchors.size === 4 &&
+    geo.every(
+      (b) => b.probes.length === 4 && colos.every((c) => b.probes.some((x) => x.requested === c)),
+    ) &&
+    new Set(all.map((x) => x.id)).size === 224 &&
+    all.every((x) => {
+      const source = anchors.get(x.requested);
+      return (
+        x.id && source && x.source === source.id && x.client === source.client && x.ip === source.ip
+      );
+    }) &&
     timed.every(
       (x) =>
         x.ok &&
