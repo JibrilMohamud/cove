@@ -6,9 +6,12 @@ import { cohortTimesPass, sustainedLatencyPass } from "../canonical-stage-thresh
 export const arms = ["static", "prepared", "authority", "full"];
 export const waitUntil = (at) => sleep(Math.max(0, at - Date.now()));
 export function receipt(headers, arm, proof) {
-  const h = new Headers(
-    Object.entries(headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : String(v)]),
-  );
+  const h =
+    headers instanceof Headers
+      ? headers
+      : new Headers(
+          Object.entries(headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : String(v)]),
+        );
   const [version, mode, count, strict, elapsed, sql, reads, digest, ...rest] = (
     h.get("x-cove-proof") || ""
   ).split(",");

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { writeFileSync, appendFileSync, mkdirSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
+import { hostname, preflight } from "./endpoint.mjs";
 import { createQaApi } from "../../staging/workload-native-api.mjs";
-import { compile, dir, hash } from "./build.mjs";
+import { compile, dir } from "./build.mjs";
 const e = process.env,
   run = e.GITHUB_RUN_ID,
   attempt = e.GITHUB_RUN_ATTEMPT;
@@ -59,6 +59,14 @@ if (process.argv[2] === "cleanup") {
   }
 } else {
   assert.equal(process.argv[2], "setup");
+  mkdirSync("results", { recursive: true });
+  const audit = { name, sha: e.GITHUB_SHA, probes: [] };
+  const persist = () => writeFileSync("results/preflight.json", JSON.stringify(audit));
+  persist();
+  const { subdomain } = await api("GET", "/workers/subdomain", WT);
+  const host = hostname(run, attempt, subdomain);
+  audit.host = host;
+  persist();
   assert.equal(await script(), null);
   assert.deepEqual(await databases(), []);
   const proof = await compile();
@@ -126,35 +134,34 @@ if (process.argv[2] === "cleanup") {
     settings.bindings.every((x) => ["d1", "version_metadata", "plain_text"].includes(x.type)),
   );
   proof.version = await version();
-  const host = name + ".cove-jibrilmohamud.workers.dev";
-  const get = (arm) =>
-    fetch("https://" + host + "/" + key + "/" + arm, {
-      redirect: "error",
-      signal: AbortSignal.timeout(7000),
-    });
-  let ready = false;
-  for (let i = 0; i < 20 && !ready; i++) {
-    try {
-      const r = await get("static");
-      ready = r.ok && hash(await r.text()) === proof.digest;
-    } catch {}
-    if (!ready) await sleep(3000);
-  }
-  assert.ok(ready, "temporary endpoint unavailable");
-  for (const allowed of [1, 0, 1]) {
-    await sql("UPDATE shelf SET allowed=? WHERE market='US'", [allowed]);
-    for (const arm of ["authority", "full"]) {
-      const r = await get(arm);
-      assert.equal(r.status, allowed ? 200 : 503);
-      if (allowed) {
-        assert.equal(r.headers.get("x-cove-proof")?.split(",")[0], proof.version);
-        assert.equal(hash(await r.text()), proof.digest);
-      } else assert.equal(await r.text(), "");
-    }
-  }
+  const exposure = await api("GET", path + "/subdomain", WT);
+  Object.assign(audit, {
+    enabled: exposure.enabled,
+    previews: exposure.previews_enabled,
+    version: proof.version,
+  });
+  persist();
+  assert.equal(exposure.enabled, true);
+  assert.equal(exposure.previews_enabled, false);
+  proof.subdomain = subdomain;
+  await preflight({
+    get: (arm) =>
+      fetch("https://" + host + "/" + key + "/" + arm, {
+        headers: { "accept-encoding": "identity" },
+        redirect: "error",
+        signal: AbortSignal.timeout(7000),
+      }),
+    proof,
+    update: (allowed) => sql("UPDATE shelf SET allowed=? WHERE market='US'", [allowed]),
+    record: (row) => {
+      audit.probes.push(row);
+      persist();
+      if (!row.ok) console.warn("QA preflight", JSON.stringify(row));
+    },
+  });
   proof.sha = e.GITHUB_SHA;
   proof.start = Date.now() + 150000;
-  mkdirSync("results", { recursive: true });
+
   writeFileSync(
     "results/setup.json",
     JSON.stringify({ ...proof, suppressionVerified: true, name }),

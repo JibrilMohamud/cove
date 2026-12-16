@@ -36,10 +36,18 @@ export default {
           !r.success ||
           r.meta?.served_by_primary !== true ||
           r.results?.length !== 1 ||
-          r.results[0].generation !== generation ||
-          r.results[0].allowed !== 1
+          r.results[0].generation !== generation
         )
           return deny(503);
+        if (r.results[0].allowed === 0)
+          return new Response(null, {
+            status: 503,
+            headers: {
+              "cache-control": "no-store",
+              "x-cove-suppressed": env.VERSION.id + "," + arm,
+            },
+          });
+        if (r.results[0].allowed !== 1) return deny(503);
         sql = r.meta.timings?.sql_duration_ms ?? r.meta.duration;
         reads = r.meta.rows_read;
         if (!Number.isFinite(sql) || sql < 0 || !(reads >= 1) || r.meta.rows_written !== 0)

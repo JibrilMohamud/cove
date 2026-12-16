@@ -1,3 +1,5 @@
+import { hostname, preflight } from "./endpoint.mjs";
+import { geography } from "./geography.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile, worker, hash } from "./build.mjs";
@@ -166,7 +168,13 @@ test("complete campaign report, then reject a missing geographic response", asyn
         arm,
         id: arm + round,
         anchor: "a" + round,
-        probes: ["ORD", "LAX", "IAD", "DFW"].map((colo) => ({ ...row(arm), client: colo, colo })),
+        probes: ["ORD", "LAX", "IAD", "DFW"].map((colo) => ({
+          ...row(arm),
+          client: colo,
+          colo,
+          requested: colo,
+          source: colo,
+        })),
       })),
     ).flat();
     save("geo", geo);
@@ -179,4 +187,89 @@ test("complete campaign report, then reject a missing geographic response", asyn
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("derive the run endpoint from the QA account, reject host injection", () => {
+  const host = (suffix) => hostname("49704710331", "1", suffix);
+  assert.equal(host("cove-qa-reads"), "cove-shelf-qa-49704710331-a1.cove-qa-reads.workers.dev");
+  assert.equal(host("renamed"), "cove-shelf-qa-49704710331-a1.renamed.workers.dev");
+  for (const bad of ["", "a.b", "foo/bar", "name@other", "-bad", undefined])
+    assert.throws(() => host(bad));
+});
+test("preflight keeps sanitized failures and verifies both suppression transitions", async () => {
+  let allowed = 1;
+  const records = [];
+  const options = {
+    proof,
+    wait: async () => {},
+    record: (row) => records.push(row),
+    update: (a) => {
+      allowed = a;
+    },
+    get: async (arm) => {
+      if (!records.length)
+        throw Object.assign(Error("secret URL"), { cause: { code: "ENOTFOUND" } });
+      if (records.length === 1) return new Response("other page");
+      const r = await get(arm, { QA: QA(allowed) });
+      r.headers.set("cf-ray", "0123456789abcdef-IAD");
+      return r;
+    },
+  };
+  await preflight(options);
+  assert.equal(records[0].error, "ENOTFOUND");
+  assert.equal(records[1].body, false);
+  assert.ok(!JSON.stringify(records).includes("secret URL"));
+  assert.equal(records.filter((x) => x.ok).length, 8);
+  assert.equal(records.filter((x) => !x.allowed && x.ok).length, 2);
+  await assert.rejects(
+    preflight({
+      ...options,
+      get: (arm) => (allowed ? options.get(arm) : new Response(null, { status: 503 })),
+    }),
+    /authority preflight failed/,
+  );
+});
+test("geography pins genuine ingress IDs, records failures without replacement", async () => {
+  const cities = { Chicago: "ORD", "Los Angeles": "LAX", Dallas: "DFW", Ashburn: "IAD" };
+  const measurements = new Map(),
+    saved = {};
+  let n = 0;
+  const send = async (locations, path) => {
+    const discovery = Array.isArray(locations);
+    const city = discovery ? locations[0].city : measurements.get(locations);
+    assert.ok(city);
+    const id = "measurement" + ++n;
+    if (discovery) measurements.set(id, city);
+    const colo = n === 1 ? "EWR" : cities[city];
+    const arm = path.split("/").pop();
+    const r = await get(arm, { QA: QA() });
+    const headers = {
+      ...Object.fromEntries(r.headers),
+      "cf-ray": id.slice(11).padStart(16, "0") + "-" + colo,
+    };
+    return {
+      id,
+      results: [
+        {
+          probe: { city, country: "US", network: "qa", asn: 1 },
+          result: {
+            headers,
+            statusCode: id === "measurement20" ? 503 : 200,
+            status: "finished",
+            timings: { total: 160, firstByte: 80, download: 10 },
+          },
+        },
+      ],
+    };
+  };
+  await geography({ ...proof, key: "test" }, (k, v) => (saved[k] = v), send);
+  assert.equal(n, 229);
+  assert.equal(saved.routes.length, 5);
+  assert.equal(saved.geo.length, 56);
+  const probes = saved.geo.flatMap((row) => row.probes);
+  assert.equal(probes.length, 224);
+  assert.equal(probes.filter((x) => !x.ok).length, 1);
+  assert.ok(
+    probes.every((x) => x.ttfb === 150 && x.source !== "measurement1" && x.colo === x.requested),
+  );
 });
