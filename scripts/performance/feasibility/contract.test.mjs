@@ -229,7 +229,11 @@ test("preflight keeps sanitized failures and verifies both suppression transitio
     get: async (arm) => {
       if (!records.length)
         throw Object.assign(Error("secret URL"), { cause: { code: "ENOTFOUND" } });
-      if (records.length === 1) return new Response("other page");
+      if (records.length === 1)
+        return new Response("other page", {
+          status: 404,
+          headers: { "cf-ray": "0123456789abcdef-MSP" },
+        });
       const r = await get(arm, { QA: QA(allowed) });
       r.headers.set("cf-ray", "0123456789abcdef-IAD");
       return r;
@@ -377,4 +381,83 @@ test("reject provenance, duplicate ID and arm mutations", async () => {
     mutate(g);
     assert.equal(geographicEvidence(g, proof).valid, false);
   }
+});
+
+test("provider-shaped 404 after initial readiness does not discard the authority transition", async () => {
+  let allowed = 1;
+  const records = [],
+    updates = [];
+  const drifted = new Set();
+  await preflight({
+    proof,
+    wait: async () => {},
+    record: (row) => records.push(row),
+    update: (a) => {
+      updates.push(a);
+      allowed = a;
+    },
+    get: async (arm) => {
+      const key = updates.length + "/" + arm;
+      if (arm === "authority" && !drifted.has(key)) {
+        drifted.add(key);
+        return new Response("provider route unavailable", {
+          status: 404,
+          headers: { "cf-ray": "0123456789abcdef-MSP" },
+        });
+      }
+      const r = await get(arm, { QA: QA(allowed) });
+      r.headers.set("cf-ray", "0123456789abcdef-IAD");
+      return r;
+    },
+  });
+  assert.deepEqual(updates, [1, 0, 1]);
+  assert.equal(records.filter((r) => r.deliveryGap).length, 3);
+  assert.equal(records.filter((r) => r.ok).length, 8);
+  assert.equal(records.filter((r) => !r.allowed && r.ok).length, 2);
+});
+
+test("preflight never retries a Worker denial, invalid success or failed suppression", async () => {
+  for (const wrong of [
+    () => new Response(null, { status: 404 }),
+    () => new Response("wrong HTML"),
+    () => new Response(null, { status: 503 }),
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      preflight({
+        proof,
+        wait: async () => assert.fail("incorrect response retried"),
+        record: () => {},
+        update: () => {},
+        get: async (arm) => {
+          calls++;
+          if (arm === "authority") return wrong();
+          const r = await get(arm, { QA: QA() });
+          r.headers.set("cf-ray", "0123456789abcdef-IAD");
+          return r;
+        },
+      }),
+      /authority preflight failed/,
+    );
+    assert.equal(calls, 3);
+  }
+  let calls = 0;
+  await assert.rejects(
+    preflight({
+      proof,
+      gapBudget: 3,
+      wait: async () => {},
+      record: () => {},
+      update: () => assert.fail("mutation before readiness"),
+      get: async () => {
+        calls++;
+        return new Response("provider unavailable", {
+          status: 404,
+          headers: { "cf-ray": "0123456789abcdef-MSP" },
+        });
+      },
+    }),
+    /delivery readiness exhausted/,
+  );
+  assert.equal(calls, 3);
 });
