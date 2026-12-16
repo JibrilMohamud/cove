@@ -48,9 +48,11 @@ export async function refreshPublicStatus(env: CoveEnv) {
       last_success_at: string | null;
       status: string;
     }>(),
-    env.DB.prepare(
-      "SELECT id FROM gutenberg_source_cache WHERE epub_status='completed' LIMIT 1",
-    ).first<{ id: string }>(),
+    quarantine
+      ? Promise.resolve(null)
+      : env.DB.prepare(
+          "SELECT id FROM gutenberg_source_cache WHERE epub_status='completed' LIMIT 1",
+        ).first<{ id: string }>(),
     env.DB.prepare(
       `SELECT COALESCE(sum(total),0) tracks,COALESCE(sum(prepared),0) prepared,COALESCE(sum(checked),0) maps,
         count(*) editions,COALESCE(sum(CASE WHEN total=prepared THEN 1 ELSE 0 END),0) complete_recordings,
@@ -74,9 +76,13 @@ export async function refreshPublicStatus(env: CoveEnv) {
       complete_recordings: number;
       fully_timed: number;
     }>(),
-    env.DB.prepare(
-      "SELECT epub_status,count(*) count FROM gutenberg_source_cache GROUP BY epub_status",
-    ).all<{ epub_status: string; count: number }>(),
+    // The quarantined snapshot deliberately never displays counts or storage
+    // availability. Avoid a complete catalog scan for discarded information.
+    quarantine
+      ? Promise.resolve({ results: [] as { epub_status: string; count: number }[] })
+      : env.DB.prepare(
+          "SELECT epub_status,count(*) count FROM gutenberg_source_cache GROUP BY epub_status",
+        ).all<{ epub_status: string; count: number }>(),
   ]);
   let storage: Health = "unknown";
   if (sample && env.BUCKET?.head) {

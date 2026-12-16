@@ -1,3 +1,4 @@
+import { observedD1 } from "./d1-resource-receipt";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import type { CoveEnv } from "../features/fore/api.server";
 import { publishIsolatedLiteraryInference } from "../lib/literary-isolated-inference.server";
@@ -109,7 +110,11 @@ export async function handleLiteraryOwnerService(request: Request, env: Literary
         body.args.some((value) => typeof value !== "string" || !/^[\w:.-]{1,180}$/.test(value))
       )
         return new Response(null, { status: 400, headers: noStore });
-      const row = await env.PRIMARY_DB.prepare(read.sql)
+      const row = await observedD1(env.PRIMARY_DB, {
+        binding: "PRIMARY_DB",
+        workload: "literary-read",
+      })
+        .prepare(read.sql)
         .bind(...body.args)
         .first();
       console.info(JSON.stringify({ event: "literary_owner_read", operation: body.op }));
@@ -144,8 +149,11 @@ export async function handleLiteraryOwnerService(request: Request, env: Literary
         );
       }
       const result = await runBoundedLiteraryHandoffTick({
-        DB: env.PRIMARY_DB,
-        CONTENT_DB: env.LITERARY_CONTENT_DB,
+        DB: observedD1(env.PRIMARY_DB, { binding: "PRIMARY_DB", workload: "literary-handoff" }),
+        CONTENT_DB: observedD1(env.LITERARY_CONTENT_DB, {
+          binding: "LITERARY_CONTENT_DB",
+          workload: "literary-handoff",
+        }),
         BUCKET: env.LITERARY_BUCKET,
         FORE_CONTENT_PROCESSOR_ROLE: "literary-handoff",
         FORE_CONTENT_PROCESSOR_ENABLED: "1",
@@ -166,8 +174,11 @@ export async function handleLiteraryOwnerService(request: Request, env: Literary
       return new Response(null, { status: 400, headers: noStore });
     const result = await publishIsolatedLiteraryInference(
       {
-        DB: env.PRIMARY_DB,
-        CONTENT_DB: env.LITERARY_CONTENT_DB,
+        DB: observedD1(env.PRIMARY_DB, { binding: "PRIMARY_DB", workload: "literary-publication" }),
+        CONTENT_DB: observedD1(env.LITERARY_CONTENT_DB, {
+          binding: "LITERARY_CONTENT_DB",
+          workload: "literary-publication",
+        }),
         BUCKET: env.LITERARY_BUCKET,
         FORE_LITERARY_INFERENCE_PUBLISH_ENABLED: "1",
       },

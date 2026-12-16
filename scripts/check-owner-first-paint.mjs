@@ -16,6 +16,7 @@ try {
     export * from './src/storefront-strangler/owner-first-paint-html';
     export * from './src/storefront-strangler/owner-first-paint-presentation';
     export * from './src/lib/edge-first-paint';
+    export * from './src/storefront-strangler/d1-resource-receipt';
     export {resolveStorefrontContext} from './src/features/fore/localization.server';
     export {serveLeanAnonymousBootstrap} from './src/features/fore/storefront-anonymous-bootstrap.server';`,
       resolveDir: process.cwd(),
@@ -98,64 +99,98 @@ try {
   batchMode = "valid";
   const solo = await p.ownerFirstPaintReadDb(db).prepare("SELECT 1 AS value").all();
   assert.equal(solo.results[0].value, 1, "A lone queued statement flushes without hanging");
-  // Native D1 transport tail mitigation is scoped to recovery metadata.
-  // Simulate a first-primary session that never returns until released.
-  let releaseSlow;
-  let attempts = 0;
-  let mode = "slow";
-  const hedgedPrimary = {
+  // A slow primary gets exactly one attempt, even beyond the old hedge delay.
+  let releaseSlow,
+    attempts = 0;
+  const slowPrimary = {
     withSession(constraint) {
       assert.equal(constraint, "first-primary");
-      const attempt = ++attempts;
+      attempts++;
       const native = db.withSession(constraint);
       return {
         ...native,
         async batch(statements) {
-          if (attempt === 1 && mode === "error") throw Error("primary failed");
-          if (attempt === 1 && mode !== "fast") {
-            await new Promise((resolve) => {
-              releaseSlow = resolve;
-            });
-          }
-          const rows = await native.batch(statements);
-          if (attempt === 2 && mode === "invalid") rows.at(-1).meta.served_by_primary = false;
-          return rows;
+          await new Promise((resolve) => {
+            releaseSlow = resolve;
+          });
+          return native.batch(statements);
         },
       };
     },
   };
-  const metrics = () => ({ calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 });
-  const query = (facade) => facade.batch([facade.prepare("SELECT 1 AS value")]);
-  let measured = metrics();
-  let hedged = p.ownerFirstPaintReadDb(hedgedPrimary, measured, 10);
-  assert.equal((await query(hedged))[0].results[0].value, 1);
-  assert.equal(attempts, 2, "One independent first-primary hedge resolves a stalled read");
-  assert.equal(measured.calls, 2);
-  assert.equal(measured.hedgeAttempts, 1);
+  const measured = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
+  const single = p.ownerFirstPaintReadDb(slowPrimary, measured);
+  const delayed = single.batch([single.prepare("SELECT 1 AS value")]);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(attempts, 1);
   releaseSlow();
-  await query(hedged);
-  assert.equal(attempts, 3, "Hedge budget is not renewed on subsequent batches");
-  attempts = 0;
-  mode = "fast";
-  measured = metrics();
-  await query(p.ownerFirstPaintReadDb(hedgedPrimary, measured, 10));
-  assert.equal(attempts, 1, "Healthy reads incur no duplicate D1 work");
-  assert.equal(measured.hedgeAttempts, undefined);
-  attempts = 0;
-  mode = "invalid";
-  await assert.rejects(
-    query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)),
-    /primary_unverified/,
-  );
-  assert.equal(attempts, 2, "Invalid winning receipt is denied, not replaced by a later success");
-  releaseSlow();
-  attempts = 0;
-  mode = "error";
-  await assert.rejects(
-    query(p.ownerFirstPaintReadDb(hedgedPrimary, metrics(), 10)),
-    /primary failed/,
-  );
-  assert.equal(attempts, 1, "Immediate failures are not retried");
+  assert.equal((await delayed)[0].results[0].value, 1);
+  assert.equal(measured.calls, 1);
+  // Resource receipts retain method semantics, never include values or error text.
+  const events = [];
+  const previousInfo = console.info;
+  let originalFirstCalls = 0,
+    originalAllCalls = 0,
+    originalBatches = 0;
+  const native = {
+    prepare(sql) {
+      return {
+        bind() {
+          return this;
+        },
+        async first() {
+          originalFirstCalls++;
+          return { secret: "private-result" };
+        },
+        async all() {
+          originalAllCalls++;
+          return {
+            success: true,
+            results: [],
+            meta: {
+              served_by_primary: true,
+              rows_read: 17,
+              rows_written: 0,
+              timings: { sql_duration_ms: 2.5 },
+            },
+          };
+        },
+        async run() {
+          throw Error(
+            "D1 DB is overloaded. Too many resources consumed within a 10 second window. private-error",
+          );
+        },
+      };
+    },
+    async batch(statements) {
+      originalBatches++;
+      return Promise.all(statements.map((x) => x.all()));
+    },
+  };
+  console.info = (message) => events.push(JSON.parse(message));
+  try {
+    const observed = p.observedD1(native, { binding: "PRIMARY_DB", workload: "scheduled:fixture" });
+    const stmt = observed.prepare("SELECT 1 WHERE ? IS NOT NULL").bind("private-parameter");
+    assert.deepEqual(await stmt.first(), { secret: "private-result" });
+    assert.equal(originalAllCalls, 0);
+    await observed.batch([stmt]);
+    await assert.rejects(stmt.run(), /private-error/);
+    assert.equal(originalFirstCalls, 1);
+    assert.equal(originalBatches, 1);
+    assert.equal(events[0].statements[0].rowsRead, null);
+    assert.equal(events[1].statements[0].rowsRead, 17);
+    assert.equal(events[1].statements[0].sqlMs, 2.5);
+    assert.equal(events[2].outcome, "d1-resource-window");
+    assert.match(events[0].statements[0].fingerprint, /^[a-f0-9]{64}$/);
+    assert.equal(events[0].statements[0].fingerprint, events[2].statements[0].fingerprint);
+    assert.doesNotMatch(
+      JSON.stringify(events),
+      /private-parameter|private-result|private-error|SELECT 1/,
+    );
+    assert.throws(() => observed.batch([native.prepare("SELECT 1")]), /foreign_statement/);
+  } finally {
+    console.info = previousInfo;
+  }
   const product = first.catalog.results[0];
   await local.DB.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?")
     .bind(product.editionId)

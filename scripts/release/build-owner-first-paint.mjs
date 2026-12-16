@@ -4,6 +4,8 @@ import { statSync } from "node:fs";
 
 const options = {
   bundle: true,
+  // Keep identifiers and semantics; omit formatting bytes from the actual startup artifact.
+  minifyWhitespace: true,
   format: "esm",
   platform: "node",
   target: "es2022",

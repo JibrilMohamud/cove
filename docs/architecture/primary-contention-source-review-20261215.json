@@ -1,0 +1,42 @@
+{
+  "schema": "cove.canonical-writer-source-attestation.v1",
+  "releaseApproval": false,
+  "rationale": "Automated source review of the D1 contention candidate relative to b3b2f372. Existing write statements, their physical owner, operation and guard behavior are preserved. The rebase tool rejects new or changed writer SQL and this attestation is not human review or deployment approval.",
+  "files": [
+    {
+      "path": "src/storefront-strangler/production-existing-free-recovery.ts",
+      "sha256": "9e60675545f1bb3a7855e92b82e8897c0bfd6d09416d8dc9b0d3ba55e214ac1f",
+      "review": "Homepage-only synchronous deny-first checks use exactly the original four predicates in one read. The original protected delivery and grant path still uses the old checks. All source from recoveryOwnerRows onward, including EPUB reconciliation, grants and all writer guards, is unchanged."
+    },
+    {
+      "path": "src/storefront-strangler/production-consolidated-owner.worker.ts",
+      "sha256": "0bc066f37b3e1159fff6149aca0e5666ce0a7a02288087b0f2f2fcfa0e0985da",
+      "review": "Observe the existing fenced business facade after its admission checks; retain the same binding and original transaction. Schedule and queue enrollment remain unchanged. Homepage failure labels are bounded and sanitized."
+    },
+    {
+      "path": "src/storefront-strangler/literary-owner-service.ts",
+      "sha256": "1cdd9120a40146d155b54c34d6a93c0a5dac16e12e1defd8a77e6d530e04f35c",
+      "review": "Wrap the same already-authenticated physical databases only after identity and distinct-domain verification; no changed mutations, SQL, leases, authorization, or new writer."
+    },
+    {
+      "path": "src/features/fore/localization.server.ts",
+      "sha256": "8e455da74a732b5a0c75a0e27576901103091ed5b300ab00a0426eab3c7786c0",
+      "review": "Only the anonymous read resolver changes; all preference and staff mutation statements and callers remain unchanged. Unused time-varying page projection is omitted only without a consumer."
+    },
+    {
+      "path": "src/features/fore/public-status.server.ts",
+      "sha256": "486a1d79c0dcb3fb7aa1c41c63e9958b289b175f3375be0c5d99ee1a154c84b5",
+      "review": "Only omit discarded read-only scan and R2 sample when existing quarantine makes the entire download status unavailable. Snapshot upsert and public notice mutations are unchanged."
+    },
+    {
+      "path": "src/storefront-strangler/production-persistence-enrollment.ts",
+      "sha256": "234fe18a99c93ed642ba146a71f44fa596f43f9cb9ac2e8a403670797987a8b8",
+      "review": "Add one optional plain-text enrollment variable; no change in native binding or ownership checks."
+    },
+    {
+      "path": "src/storefront-strangler/production-quarantine-metadata.ts",
+      "sha256": "c31ad798d278cb4a35605c2a32258c8febf790a8f6d28d56769da15f64565955",
+      "review": "Homepage accepts a fixed language, UI flag and correlation ID, not SQL; current primary read receipts and existing owner checks preserved. No writer added."
+    }
+  ]
+}

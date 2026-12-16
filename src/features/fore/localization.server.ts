@@ -130,11 +130,15 @@ async function preference(db: StorefrontDB, userId: string | null) {
  * Keep empty locales distinct from a missing market so fallback behavior stays
  * identical to the former independent market/locale reads.
  */
+export type AnonymousContextRead = (sql: string, args: unknown[]) => Promise<{ results: any[] }>;
+
 async function marketWithSupportedLocales(
   db: StorefrontDB,
   country: string,
   includeMarkets = false,
   anonymousLocales?: string[],
+  includeHomePageRows = false,
+  anonymousRead?: AnonymousContextRead,
 ) {
   // Add an independent presentation-only market list to the same D1 response
   // for anonymous homepage bootstrap. All markets are fresh for THIS request.
@@ -156,7 +160,8 @@ async function marketWithSupportedLocales(
               WHERE ml2.country_code=sm.country_code AND ml2.active=1) locales
           FROM storefront_markets sm
           WHERE sm.market_status='active' ORDER BY sm.display_name
-        )) available_markets_json,
+        )) available_markets_json
+        ${includeHomePageRows ? `,
         (SELECT json_group_array(json_object(
           'path', p.path,
           'page_type', p.page_type,
@@ -176,7 +181,7 @@ async function marketWithSupportedLocales(
             AND (starts_at IS NULL OR starts_at<=datetime('now'))
             AND (ends_at IS NULL OR ends_at>datetime('now'))
           ORDER BY rowid LIMIT 65
-        ) p) homepage_presentation_json`
+        ) p) homepage_presentation_json` : ""}`
     : "";
   // Cookie-free homepage requests have no currency override or account
   // preference. Negotiate their locale and read its translations/payment
@@ -224,10 +229,7 @@ async function marketWithSupportedLocales(
         WHERE locale=o.locale AND status='active' ORDER BY version DESC LIMIT 1)
       JOIN ui_translation_messages t ON t.bundle_id=b.id ORDER BY o.precedence DESC
     )) translation_messages_json` : "";
-  const rows = (
-    await db
-      .prepare(
-        `${anonymousPrelude}
+  const statement = `${anonymousPrelude}
           SELECT m.*,l.locale active_locale,l.language_code active_language_code,
           l.direction active_direction,${anonymousLocales ? "l" : "ml"}.priority active_priority
           ${marketProjection}${anonymousProjection}
@@ -237,11 +239,11 @@ async function marketWithSupportedLocales(
           LEFT JOIN storefront_locales l
             ON l.locale=ml.locale AND l.status='active'
           WHERE m.country_code=? AND m.market_status='active'
-          ORDER BY ml.priority,l.locale`}`,
-      )
-      .bind(...(anonymousLocales ? [country, JSON.stringify(anonymousLocales)] : [country]))
-      .all<any>()
-  ).results;
+          ORDER BY ml.priority,l.locale`}`;
+  const args = anonymousLocales ? [country, JSON.stringify(anonymousLocales)] : [country];
+  const rows = (await (anonymousLocales && anonymousRead
+    ? anonymousRead(statement, args)
+    : db.prepare(statement).bind(...args).all<any>())).results;
   const availableMarkets: Awaited<ReturnType<typeof storefrontMarkets>> | undefined =
     includeMarkets && rows[0]
       ? (JSON.parse(String(rows[0].available_markets_json || "[]")) as any[]).map((row) => ({
@@ -258,7 +260,7 @@ async function marketWithSupportedLocales(
       : undefined;
   // A 65th row signals overflow; the consumer must use its live D1 page
   // lookup rather than omit a territory/language entry.
-  const homepageRows = includeMarkets && rows[0]
+  const homepageRows = includeHomePageRows && rows[0]
     ? (JSON.parse(String(rows[0].homepage_presentation_json || "[]")) as Record<string, unknown>[])
     : null;
   return {
@@ -339,6 +341,7 @@ export async function resolveStorefrontContext(
   onHomePageRows?: (rows: Record<string, unknown>[] | null) => void,
   onFailureStage?: (stage: "preference" | "market" | "locale" | "currency" | "details") => void,
   includeUiMessages = true,
+  anonymousRead?: AnonymousContextRead,
 ): Promise<StorefrontContext> {
   // Only fixed identifiers leave the resolver; preserve original exceptions,
   // SQL, authorization, locale selection, and payment/rights semantics.
@@ -379,6 +382,8 @@ export async function resolveStorefrontContext(
     effectiveCountry,
     includeMarkets,
     anonymousLocales,
+    !!onHomePageRows,
+    anonymousRead,
   ));
   if (!selectedMarket) {
     effectiveCountry = network.country;
@@ -388,6 +393,8 @@ export async function resolveStorefrontContext(
       effectiveCountry,
       includeMarkets,
       anonymousLocales,
+      !!onHomePageRows,
+      anonymousRead,
     )));
   }
   if (!selectedMarket) {
@@ -398,6 +405,8 @@ export async function resolveStorefrontContext(
       "US",
       includeMarkets,
       anonymousLocales,
+      !!onHomePageRows,
+      anonymousRead,
     )));
   }
   if (!selectedMarket) {
