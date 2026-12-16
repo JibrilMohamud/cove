@@ -49,6 +49,11 @@ export function reviewRegional(evidence, proof, mode, identities) {
     evidence?.mode !== mode ||
     !Array.isArray(evidence?.agents)
   ) return { outcome: "INCONCLUSIVE", failures, gaps: ["invalid regional envelope"], regions };
+  if (
+    !Array.isArray(identities) || identities.length !== 4 ||
+    new Set(identities.map((x) => x.identity)).size !== 4 ||
+    evidence.fleet !== hash(JSON.stringify(identities))
+  ) gaps.push("invalid fleet identity receipt");
   if (evidence.agents.length !== 4) gaps.push("missing or extra agents");
   for (const colo of colos) {
     const matches = evidence.agents.filter((x) => x.colo === colo);
@@ -64,6 +69,10 @@ export function reviewRegional(evidence, proof, mode, identities) {
     if (rows.length > expected(mode)) gaps.push(colo + ": unexpected extra observations");
     let previousAt = 0;
     for (const [i, raw] of rows.entries()) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        gaps.push(colo + ": malformed observation");
+        continue;
+      }
       const round = Math.floor(i / 4);
       const arm = arms[(round + i % 4) % 4];
       if (
@@ -77,7 +86,13 @@ export function reviewRegional(evidence, proof, mode, identities) {
         gaps.push(colo + ": transport or measurement gap");
         continue;
       }
-      const info = receipt(raw.headers || {}, arm, proof);
+      let info;
+      try {
+        info = receipt(raw.headers || {}, arm, proof);
+      } catch {
+        failures.push(colo + ": malformed HTTP receipt");
+        continue;
+      }
       const ok =
         raw.status === 200 && info.valid && raw.complete === true &&
         raw.bytes === proof.bytes && raw.digest === proof.digest && !raw.error &&
@@ -185,6 +200,8 @@ async function admit(config) {
     assert.equal(proof.suppressionVerified, true);
     assert.equal(evidence.fleet, config.digest);
     assert.equal(reviewRegional(evidence, proof, "qualify", config.identities).outcome, "PASS");
+    const { appendFile } = await import("node:fs/promises");
+    await appendFile(process.env.GITHUB_OUTPUT, "fleet=" + config.digest + "\n");
     console.log("Qualified exact reviewed source and four unchanged regional host identities");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -201,6 +218,7 @@ async function main() {
   const mode = process.argv[2];
   if (mode === "admit") return admit(config);
   assert.ok(["qualify", "campaign"].includes(mode));
+  if (mode === "campaign") assert.equal(config.digest, process.env.QUALIFIED_FLEET);
   const proof = JSON.parse(process.env.PROOF);
   assert.equal(proof.sha, process.env.GITHUB_SHA);
   assert.match(proof.key, /^[a-f0-9]{48}$/);
