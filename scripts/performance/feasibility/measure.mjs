@@ -57,7 +57,10 @@ export function sample(proof, arm, agent) {
           hash.update(chunk);
           bytes += chunk.length;
         });
-        r.on("error", () => resolve({ arm, ok: false, error: "body" }));
+        const bodyError = () =>
+          resolve({ ...receipt(r.headers, arm, proof), arm, ttfb, status: r.statusCode, ok: false, error: "body" });
+        r.on("error", bodyError);
+        r.on("aborted", bodyError);
         r.on("end", () => {
           const info = receipt(r.headers, arm, proof);
           resolve({
@@ -91,7 +94,7 @@ export async function compare(proof, shard) {
       const agent = new Agent({ keepAlive: true, maxSockets: 1 });
       for (const warm of [false, true]) {
         const row = await sample(proof, arm, agent);
-        rows.push({ ...row, shard, i, warm, ok: row.ok && row.reused === warm });
+        rows.push({ ...row, shard, i, warm, responseOk: row.ok, ok: row.ok && row.reused === warm });
       }
       agent.destroy();
     }
