@@ -143,6 +143,7 @@ test("complete campaign report, then reject a missing geographic response", asyn
     });
     for (let shard = 0; shard < 4; shard++) {
       save("runner" + shard, {
+        runner: shard,
         comparison: arms.flatMap((a) =>
           Array.from({ length: 12 }, (_, i) => ({ ...row(a), warm: i % 2 === 1 })),
         ),
@@ -188,6 +189,7 @@ test("complete campaign report, then reject a missing geographic response", asyn
     save("geo", geo);
     assert.equal(run().status, 1);
     const unpaired = JSON.parse(readFileSync(cwd + "/results/report.json"));
+    assert.equal(unpaired.outcome, "INCONCLUSIVE");
     assert.equal(unpaired.regions.ORD.matchedRounds, 11);
     assert.equal(unpaired.regions.LAX.matchedRounds, 14);
     const duplicate = structuredClone(original);
@@ -203,7 +205,7 @@ test("complete campaign report, then reject a missing geographic response", asyn
     slowDrift[0].probes[3].ttfb = 1500;
     save("geo", slowDrift);
     assert.equal(run().status, 1);
-    assert.equal(JSON.parse(readFileSync(cwd + "/results/report.json")).pass, false);
+    assert.equal(JSON.parse(readFileSync(cwd + "/results/report.json")).outcome, "FAIL");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -460,4 +462,60 @@ test("preflight never retries a Worker denial, invalid success or failed suppres
     /delivery readiness exhausted/,
   );
   assert.equal(calls, 3);
+});
+
+test("pin a verified address with QA Host, account for DNS, and reject changed receipts", async (t) => {
+  const host = "fixture.example.invalid";
+  const address = "192.0.2.10";
+  const clients = new Map();
+  let n = 0,
+    rows;
+  const headers = {};
+  for (const arm of arms) headers[arm] = Object.fromEntries((await get(arm, { QA: QA() })).headers);
+  t.mock.method(globalThis, "fetch", async (_, opts) => JSON.parse(opts.body));
+  const send = async (locations, path, ipVersion, { fetcher }) => {
+    const body = await fetcher("unused", {
+      body: JSON.stringify({ measurementOptions: { ipVersion, request: { path } } }),
+    });
+    const fresh = Array.isArray(locations);
+    const city = fresh ? locations[0].city : clients.get(locations);
+    const target = ipVersion === 4 ? address : "2001:db8::1";
+    const pin = !fresh && city !== "Dallas";
+    assert.equal(body.target, pin ? target : host);
+    assert.equal(body.measurementOptions.request.host, pin ? host : undefined);
+    assert.equal(body.measurementOptions.ipVersion, pin ? undefined : ipVersion);
+    const id = "request" + ++n;
+    clients.set(id, city);
+    const colo = cities[city] || "ORD";
+    return {
+      id,
+      results: [
+        {
+          probe: { country: "US", city, network: "qa", asn: 1 },
+          result: {
+            status: "finished",
+            statusCode: 200,
+            resolvedAddress: city === "Dallas" ? "192.0.2.11" : target,
+            headers: {
+              ...headers[path.split("/").pop()],
+              "cf-ray": n.toString(16).padStart(16, "0") + "-" + colo,
+            },
+            timings: { total: 105, download: 5, firstByte: 80, dns: fresh ? 10 : 0 },
+          },
+        },
+      ],
+    };
+  };
+  await geography(
+    { ...proof, host, key: "test" },
+    (_, data) => {
+      rows = data;
+    },
+    send,
+    { answers: [address, "2001:db8::1"], inventory: [] },
+  );
+  assert.equal(geographicEvidence(rows, proof).valid, true);
+  assert.equal(rows[0].probes[1].ttfb, 110);
+  rows[0].probes[1].address = "192.0.2.12";
+  assert.equal(geographicEvidence(rows, proof).valid, false);
 });

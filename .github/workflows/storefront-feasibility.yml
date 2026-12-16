@@ -10,19 +10,8 @@ on:
         description: Exact main commit for isolated QA shelf and bounded capacity campaign
         type: string
         required: true
-      mode:
-        description: Check setup only, qualify regional agents, or run the full campaign
-        type: choice
-        options: [setup-check, qualify, campaign]
-        default: qualify
-        required: true
-      qualification_run_id:
-        description: Successful qualification run ID (required only for campaign)
-        type: string
-        required: false
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: storefront-feasibility-${{ github.ref }}
   cancel-in-progress: false
@@ -38,7 +27,7 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/performance/feasibility/contract.test.mjs scripts/performance/feasibility/regional.test.mjs
+      - run: node --test scripts/performance/feasibility/contract.test.mjs
       - if: github.event_name == 'workflow_dispatch'
         env:
           REVIEWED: ${{ inputs.reviewed_main_sha }}
@@ -52,7 +41,6 @@ jobs:
     outputs:
       proof: ${{ steps.start.outputs.proof }}
       version: ${{ steps.start.outputs.version }}
-      fleet: ${{ steps.fleet.outputs.fleet }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,20 +49,6 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
-      - id: fleet
-        name: Verify actual pinned regional host connectivity before provisioning
-        if: inputs.mode != 'setup-check'
-        env:
-          REGIONAL_CONFIG: ${{ secrets.COVE_GEO_SSH_CONFIG }}
-        run: node scripts/performance/feasibility/regional.mjs check
-      - id: admission
-        name: Admit only the previously qualified fleet
-        if: inputs.mode == 'campaign'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REGIONAL_CONFIG: ${{ secrets.COVE_GEO_SSH_CONFIG }}
-          QUALIFICATION_RUN: ${{ inputs.qualification_run_id }}
-        run: node scripts/performance/feasibility/regional.mjs admit
       - id: start
         run: node scripts/performance/feasibility/control.mjs setup
         env:
@@ -88,39 +62,8 @@ jobs:
           path: results/*.json
           if-no-files-found: error
           retention-days: 14
-  geography:
-    needs: setup
-    if: inputs.mode != 'setup-check'
-    runs-on: ubuntu-24.04
-    environment: cove-production-release-audit
-    timeout-minutes: 9
-    outputs:
-      start: ${{ steps.geo.outputs.start }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-      - id: geo
-        name: Measure actual ingress from dedicated regional agents
-        run: node scripts/performance/feasibility/regional.mjs "$MODE"
-        env:
-          PROOF: ${{ needs.setup.outputs.proof }}
-          MODE: ${{ inputs.mode }}
-          QUALIFIED_FLEET: ${{ needs.setup.outputs.fleet }}
-          REGIONAL_CONFIG: ${{ secrets.COVE_GEO_SSH_CONFIG }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shelf-${{ github.run_attempt }}-geo
-          path: results/*.json
-          if-no-files-found: warn
-          retention-days: 14
   capacity:
-    needs: [setup, geography]
-    if: inputs.mode == 'campaign'
+    needs: setup
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     strategy:
@@ -134,26 +77,41 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Start synchronized capacity only after regional acceptance
+      - run: node scripts/performance/feasibility/campaign.mjs load ${{ matrix.shard }}
         env:
           PROOF: ${{ needs.setup.outputs.proof }}
-          START: ${{ needs.geography.outputs.start }}
-          SHARD: ${{ matrix.shard }}
-        run: |
-          set -euo pipefail
-          PROOF=$(node -e 'const p=JSON.parse(process.env.PROOF);const start=Number(process.env.START);if(!Number.isSafeInteger(start)||start<=Date.now())process.exit(1);p.start=start;process.stdout.write(JSON.stringify(p))')
-          export PROOF
-          node scripts/performance/feasibility/campaign.mjs load "$SHARD"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: shelf-${{ github.run_attempt }}-load-${{ matrix.shard }}
           path: results/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 14
+  geography:
+    needs: [setup, capacity]
+    if: needs.setup.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: node scripts/performance/feasibility/campaign.mjs geo
+        env:
+          PROOF: ${{ needs.setup.outputs.proof }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelf-${{ github.run_attempt }}-geo
+          path: results/*.json
+          if-no-files-found: error
           retention-days: 14
   report:
     needs: [setup, capacity, geography]
-    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'JibrilMohamud/cove'
+    if: always() && !cancelled() && needs.setup.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
@@ -164,15 +122,12 @@ jobs:
         with:
           node-version: "22"
       - uses: actions/download-artifact@v4
-        if: needs.setup.result != 'skipped'
         with:
           pattern: shelf-${{ github.run_attempt }}-*
           merge-multiple: true
           path: results
-      - run: node scripts/performance/feasibility/regional-report.mjs "$MODE"
+      - run: node scripts/performance/feasibility/campaign.mjs report
         if: always() && !cancelled()
-        env:
-          MODE: ${{ inputs.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
