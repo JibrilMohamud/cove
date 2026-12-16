@@ -52,6 +52,7 @@ jobs:
     outputs:
       proof: ${{ steps.start.outputs.proof }}
       version: ${{ steps.start.outputs.version }}
+      fleet: ${{ steps.admission.outputs.fleet }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -60,7 +61,8 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
-      - name: Admit only the previously qualified fleet
+      - id: admission
+        name: Admit only the previously qualified fleet
         if: inputs.mode == 'campaign'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,6 +102,7 @@ jobs:
         env:
           PROOF: ${{ needs.setup.outputs.proof }}
           MODE: ${{ inputs.mode }}
+          QUALIFIED_FLEET: ${{ needs.setup.outputs.fleet }}
           REGIONAL_CONFIG: ${{ secrets.COVE_GEO_SSH_CONFIG }}
       - uses: actions/upload-artifact@v4
         if: always()
