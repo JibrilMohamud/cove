@@ -18,7 +18,10 @@ const schema = "cove.regional-https.v1";
 export function fleet(config) {
   assert.ok(Array.isArray(config) && config.length === 4, "Four regional hosts are required");
   const sorted = [...config].sort((a, b) => a.colo.localeCompare(b.colo));
-  assert.deepEqual(sorted.map((x) => x.colo), [...colos].sort());
+  assert.deepEqual(
+    sorted.map((x) => x.colo),
+    [...colos].sort(),
+  );
   for (const x of sorted) {
     assert.match(x.host, /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/);
     assert.match(x.user, /^[a-z_][a-z0-9_-]{0,31}$/);
@@ -27,20 +30,26 @@ export function fleet(config) {
     assert.match(x.hostKey, /^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$/);
     assert.ok(
       typeof x.privateKey === "string" &&
-        x.privateKey.length >= 40 && x.privateKey.length <= 16384 && !x.privateKey.includes("\0"),
+        x.privateKey.length >= 40 &&
+        x.privateKey.length <= 16384 &&
+        !x.privateKey.includes("\0"),
       "Invalid regional SSH credential format",
     );
   }
   assert.equal(new Set(sorted.map((x) => x.host)).size, 4, "Hosts must be distinct");
   assert.equal(new Set(sorted.map((x) => x.hostKey)).size, 4, "Host keys must be distinct");
   const identities = sorted.map(({ colo, host, user, port, family, hostKey }) => ({
-    colo, identity: hash(JSON.stringify([host, user, port, family, hostKey])),
+    colo,
+    identity: hash(JSON.stringify([host, user, port, family, hostKey])),
   }));
   return { sorted, identities, digest: hash(JSON.stringify(identities)) };
 }
 
 export function reviewRegional(evidence, proof, mode, identities) {
-  const failures = [], gaps = [], regions = {}, seen = new Set();
+  const failures = [],
+    gaps = [],
+    regions = {},
+    seen = new Set();
   const all = [];
   if (
     evidence?.schema !== schema ||
@@ -48,12 +57,15 @@ export function reviewRegional(evidence, proof, mode, identities) {
     evidence?.version !== proof.version ||
     evidence?.mode !== mode ||
     !Array.isArray(evidence?.agents)
-  ) return { outcome: "INCONCLUSIVE", failures, gaps: ["invalid regional envelope"], regions };
+  )
+    return { outcome: "INCONCLUSIVE", failures, gaps: ["invalid regional envelope"], regions };
   if (
-    !Array.isArray(identities) || identities.length !== 4 ||
+    !Array.isArray(identities) ||
+    identities.length !== 4 ||
     new Set(identities.map((x) => x.identity)).size !== 4 ||
     evidence.fleet !== hash(JSON.stringify(identities))
-  ) gaps.push("invalid fleet identity receipt");
+  )
+    gaps.push("invalid fleet identity receipt");
   if (evidence.agents.length !== 4) gaps.push("missing or extra agents");
   for (const colo of colos) {
     const matches = evidence.agents.filter((x) => x.colo === colo);
@@ -65,7 +77,8 @@ export function reviewRegional(evidence, proof, mode, identities) {
     const identity = identities.find((x) => x.colo === colo)?.identity;
     if (!identity || agent.identity !== identity) gaps.push(colo + ": agent identity mismatch");
     const rows = Array.isArray(agent.rows) ? agent.rows : [];
-    if (agent.error || rows.length !== expected(mode)) gaps.push(colo + ": incomplete observations");
+    if (agent.error || rows.length !== expected(mode))
+      gaps.push(colo + ": incomplete observations");
     if (rows.length > expected(mode)) gaps.push(colo + ": unexpected extra observations");
     let previousAt = 0;
     for (const [i, raw] of rows.entries()) {
@@ -74,13 +87,17 @@ export function reviewRegional(evidence, proof, mode, identities) {
         continue;
       }
       const round = Math.floor(i / 4);
-      const arm = arms[(round + i % 4) % 4];
+      const arm = arms[(round + (i % 4)) % 4];
       if (
-        raw.round !== round || raw.position !== i % 4 || raw.arm !== arm ||
+        raw.round !== round ||
+        raw.position !== i % 4 ||
+        raw.arm !== arm ||
         raw.window !== Number(mode === "qualify" && i >= 16) ||
-        !Number.isSafeInteger(raw.at) || raw.at < previousAt ||
+        !Number.isSafeInteger(raw.at) ||
+        raw.at < previousAt ||
         (mode === "qualify" && i === 16 && raw.at - previousAt < 60000)
-      ) gaps.push(colo + ": invalid observation order or window");
+      )
+        gaps.push(colo + ": invalid observation order or window");
       previousAt = raw.at;
       if (!raw.status) {
         gaps.push(colo + ": transport or measurement gap");
@@ -94,8 +111,12 @@ export function reviewRegional(evidence, proof, mode, identities) {
         continue;
       }
       const ok =
-        raw.status === 200 && info.valid && raw.complete === true &&
-        raw.bytes === proof.bytes && raw.digest === proof.digest && !raw.error &&
+        raw.status === 200 &&
+        info.valid &&
+        raw.complete === true &&
+        raw.bytes === proof.bytes &&
+        raw.digest === proof.digest &&
+        !raw.error &&
         validNumber(raw.ttfb);
       if (!ok) failures.push(colo + ": HTTP, body, or authority proof violation");
       if (!info.ray || seen.has(info.ray)) gaps.push(colo + ": absent or repeated Ray ID");
@@ -106,52 +127,99 @@ export function reviewRegional(evidence, proof, mode, identities) {
     const observed = all.filter((r) => r.requested === colo);
     for (const arm of arms) {
       const cohort = observed.filter((r) => r.arm === arm);
-      if (cohort.length && !summary(cohort).pass) failures.push(colo + ": " + arm + " latency or correctness");
+      if (cohort.length && !summary(cohort).pass)
+        failures.push(colo + ": " + arm + " latency or correctness");
     }
     regions[colo] = {
       count: rows.length,
       matched: observed.filter((r) => r.colo === colo && r.ok).length,
       observed: [...new Set(observed.map((r) => r.colo))],
-      arms: Object.fromEntries(arms.map((arm) => [arm, summary(observed.filter((r) => r.arm === arm))])),
+      arms: Object.fromEntries(
+        arms.map((arm) => [arm, summary(observed.filter((r) => r.arm === arm))]),
+      ),
     };
   }
   return {
     outcome: failures.length ? "FAIL" : gaps.length ? "INCONCLUSIVE" : "PASS",
-    failures, gaps, regions, all,
+    failures,
+    gaps,
+    regions,
+    all,
   };
 }
 
 async function invoke(agent, proof, mode, source) {
   const dir = await mkdtemp(join(tmpdir(), "cove-regional-"));
-  let stdout = "", error;
+  let stdout = "",
+    error;
   try {
-    const key = join(dir, "key"), known = join(dir, "known_hosts");
+    const key = join(dir, "key"),
+      known = join(dir, "known_hosts");
     await writeFile(key, agent.privateKey.trimEnd() + "\n", { mode: 0o600 });
     // Ask OpenSSH to parse the credential rather than embedding key delimiters.
     await exec("ssh-keygen", ["-y", "-P", "", "-f", key], { timeout: 5000 });
     const host = agent.port === 22 ? agent.host : "[" + agent.host + "]:" + agent.port;
     await writeFile(known, host + " " + agent.hostKey + "\n", { mode: 0o600 });
     const payload = {
-      host: proof.host, key: proof.key, bytes: proof.bytes,
+      host: proof.host,
+      key: proof.key,
+      bytes: proof.bytes,
     };
-    const program = source + "\nawait run(" + JSON.stringify(payload) + ", " +
-      agent.family + ", " + JSON.stringify(mode) + ");\n";
+    const program =
+      source +
+      "\nawait run(" +
+      JSON.stringify(payload) +
+      ", " +
+      agent.family +
+      ", " +
+      JSON.stringify(mode) +
+      ");\n";
     // execFile never invokes a local shell. The remote command is constant.
-    const child = execFile("ssh", [
-      "-F", "/dev/null", "-T", "-o", "BatchMode=yes",
-      "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + known,
-      "-o", "GlobalKnownHostsFile=/dev/null", "-o", "IdentitiesOnly=yes",
-      "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
-      "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10",
-      "-o", "ServerAliveCountMax=2", "-i", key, "-p", String(agent.port),
-      agent.user + "@" + agent.host, "node --input-type=module",
-    ], { timeout: 380000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" });
+    const child = execFile(
+      "ssh",
+      [
+        "-F",
+        "/dev/null",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UserKnownHostsFile=" + known,
+        "-o",
+        "GlobalKnownHostsFile=/dev/null",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=10",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-i",
+        key,
+        "-p",
+        String(agent.port),
+        agent.user + "@" + agent.host,
+        "node --input-type=module",
+      ],
+      { timeout: 380000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+    );
     const result = await new Promise((resolve) => {
       let output = "";
-      child.stdout.on("data", (data) => { output += data; });
+      child.stdout.on("data", (data) => {
+        output += data;
+      });
       child.stderr.resume();
       child.on("error", () => resolve({ stdout: output, error: "ssh-error" }));
-      child.on("close", (code) => resolve({ stdout: output, error: code === 0 ? undefined : "ssh-exit" }));
+      child.on("close", (code) =>
+        resolve({ stdout: output, error: code === 0 ? undefined : "ssh-exit" }),
+      );
       child.stdin.on("error", () => {});
       child.stdin.end(program);
     });
@@ -192,10 +260,21 @@ async function admit(config) {
   assert.ok(Number.isInteger(run.run_attempt) && run.run_attempt > 0);
   const dir = await mkdtemp(join(tmpdir(), "cove-qualification-"));
   try {
-    await exec("gh", [
-      "run", "download", id, "--repo", "JibrilMohamud/cove",
-      "--name", "shelf-" + run.run_attempt + "-report", "--dir", dir,
-    ], { timeout: 60000 });
+    await exec(
+      "gh",
+      [
+        "run",
+        "download",
+        id,
+        "--repo",
+        "JibrilMohamud/cove",
+        "--name",
+        "shelf-" + run.run_attempt + "-report",
+        "--dir",
+        dir,
+      ],
+      { timeout: 60000 },
+    );
     const proof = JSON.parse(await readFile(join(dir, "setup.json"), "utf8"));
     const evidence = JSON.parse(await readFile(join(dir, "regional.json"), "utf8"));
     assert.equal(proof.sha, run.head_sha);
@@ -228,29 +307,39 @@ async function main() {
   assert.ok(Number.isSafeInteger(proof.bytes) && proof.bytes > 0);
   const source = await readFile(new URL("./regional-agent.mjs", import.meta.url), "utf8");
   const evidence = {
-    schema, mode, sha: proof.sha, version: proof.version,
-    fleet: config.digest, identities: config.identities, agents: [],
+    schema,
+    mode,
+    sha: proof.sha,
+    version: proof.version,
+    fleet: config.digest,
+    identities: config.identities,
+    agents: [],
   };
   await mkdir("results", { recursive: true });
   const save = () => writeFile("results/regional.json", JSON.stringify(evidence));
   await save();
   let pending = Promise.resolve();
-  await Promise.all(config.sorted.map(async (agent) => {
-    const result = await invoke(agent, proof, mode, source);
-    evidence.agents.push({
-      colo: agent.colo,
-      identity: config.identities.find((x) => x.colo === agent.colo).identity,
-      ...result,
-    });
-    pending = pending.then(save);
-    await pending;
-  }));
+  await Promise.all(
+    config.sorted.map(async (agent) => {
+      const result = await invoke(agent, proof, mode, source);
+      evidence.agents.push({
+        colo: agent.colo,
+        identity: config.identities.find((x) => x.colo === agent.colo).identity,
+        ...result,
+      });
+      pending = pending.then(save);
+      await pending;
+    }),
+  );
   const result = reviewRegional(evidence, proof, mode, config.identities);
   console.log(JSON.stringify({ ...result, all: undefined }, null, 2));
   assert.equal(result.outcome, "PASS");
   if (mode === "campaign") {
     const start = Date.now() + 150000;
-    await writeFile("results/schedule.json", JSON.stringify({ start, version: proof.version, sha: proof.sha }));
+    await writeFile(
+      "results/schedule.json",
+      JSON.stringify({ start, version: proof.version, sha: proof.sha }),
+    );
     const { appendFile } = await import("node:fs/promises");
     await appendFile(process.env.GITHUB_OUTPUT, "start=" + start + "\n");
   }

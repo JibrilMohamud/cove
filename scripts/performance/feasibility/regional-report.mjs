@@ -36,8 +36,13 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
   report.regions = verified.regions;
   const timed = (verified.all || []).map((row) => ({ ...row, regional: true }));
   if (mode === "qualify") return finish();
-  if (!schedule || schedule.version !== proof.version || schedule.sha !== sha ||
-      !Number.isSafeInteger(schedule.start) || schedule.start <= 0) {
+  if (
+    !schedule ||
+    schedule.version !== proof.version ||
+    schedule.sha !== sha ||
+    !Number.isSafeInteger(schedule.start) ||
+    schedule.start <= 0
+  ) {
     gaps.push("capacity not admitted or missing schedule");
   }
   const start = schedule?.start;
@@ -83,9 +88,14 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
       gaps.push("request without observed HTTP response");
       continue;
     }
-    if ((row.responseOk ?? row.ok) !== true || row.version !== proof.version ||
-        !Number.isFinite(row.ttfb) || row.ttfb < 0 || row.ttfb >= 1500 ||
-        (Number.isFinite(row.scheduledTtfb) && row.scheduledTtfb >= 1500))
+    if (
+      (row.responseOk ?? row.ok) !== true ||
+      row.version !== proof.version ||
+      !Number.isFinite(row.ttfb) ||
+      row.ttfb < 0 ||
+      row.ttfb >= 1500 ||
+      (Number.isFinite(row.scheduledTtfb) && row.scheduledTtfb >= 1500)
+    )
       failures.push("timed request failed identity, correctness or absolute latency");
     if (!row.ray || rays.has(row.ray)) gaps.push("missing or duplicated Ray ID");
     else rays.add(row.ray);
@@ -100,9 +110,12 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   assert.ok(["qualify", "campaign"].includes(mode));
   mkdirSync("results", { recursive: true });
   const report = campaignReport({
-    proof: read("setup"), regional: read("regional"), schedule: read("schedule"),
+    proof: read("setup"),
+    regional: read("regional"),
+    schedule: read("schedule"),
     runners: [0, 1, 2, 3].map((i) => read("runner" + i)),
-    mode, sha: process.env.GITHUB_SHA,
+    mode,
+    sha: process.env.GITHUB_SHA,
   });
   writeFileSync("results/report.json", JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));

@@ -29,7 +29,7 @@ function fixture(mode = "qualify") {
       identity,
       rows: Array.from({ length: mode === "qualify" ? 32 : 56 }, (_, i) => {
         const round = Math.floor(i / 4);
-        const arm = arms[(round + i % 4) % 4];
+        const arm = arms[(round + (i % 4)) % 4];
         const primary = Number(arm === "authority" || arm === "full");
         return {
           arm,
@@ -45,7 +45,14 @@ function fixture(mode = "qualify") {
           headers: {
             "cf-ray": (++ray).toString(16).padStart(16, "0") + "-" + colo,
             "x-cove-proof": [
-              proof.version, arm, 1, primary, primary, primary, primary, proof.digest,
+              proof.version,
+              arm,
+              1,
+              primary,
+              primary,
+              primary,
+              primary,
+              proof.digest,
             ].join(","),
             "content-type": "text/html",
             "cache-control": "no-store",
@@ -79,11 +86,21 @@ test("missing, transport, duplicate, stale, and shifted-window evidence never qu
   for (const mutate of [
     (x) => x.agents.pop(),
     (x) => x.agents[0].rows.pop(),
-    (x) => { x.agents[0].rows[0] = { arm: "static", error: "ETIMEDOUT" }; },
-    (x) => { x.agents[0].rows[1].headers["cf-ray"] = x.agents[0].rows[0].headers["cf-ray"]; },
-    (x) => { x.agents[0].identity = "other"; },
-    (x) => { x.agents[0].rows[16].at -= 59000; },
-    (x) => { x.sha = "old"; },
+    (x) => {
+      x.agents[0].rows[0] = { arm: "static", error: "ETIMEDOUT" };
+    },
+    (x) => {
+      x.agents[0].rows[1].headers["cf-ray"] = x.agents[0].rows[0].headers["cf-ray"];
+    },
+    (x) => {
+      x.agents[0].identity = "other";
+    },
+    (x) => {
+      x.agents[0].rows[16].at -= 59000;
+    },
+    (x) => {
+      x.sha = "old";
+    },
   ]) {
     const input = fixture();
     mutate(input);
@@ -93,9 +110,15 @@ test("missing, transport, duplicate, stale, and shifted-window evidence never qu
 
 test("body, Worker version and authority violations are actual failures", () => {
   for (const mutate of [
-    (r) => { r.digest = "other"; },
-    (r) => { r.headers["x-cove-proof"] = r.headers["x-cove-proof"].replace("version", "other"); },
-    (r) => { r.headers["x-cove-proof"] = r.headers["x-cove-proof"].replace(",1,1,1,1,1,", ",1,0,0,0,0,"); },
+    (r) => {
+      r.digest = "other";
+    },
+    (r) => {
+      r.headers["x-cove-proof"] = r.headers["x-cove-proof"].replace("version", "other");
+    },
+    (r) => {
+      r.headers["x-cove-proof"] = r.headers["x-cove-proof"].replace(",1,1,1,1,1,", ",1,0,0,0,0,");
+    },
   ]) {
     const input = fixture();
     mutate(input.agents[0].rows[2]);
