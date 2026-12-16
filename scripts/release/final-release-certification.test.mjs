@@ -31,6 +31,77 @@ test("TEST children, writer exclusivity and complete quarantine cannot imply com
     finalVerdict(report).problems.includes("no_current_independent_positive_legal_authority"),
   );
 });
+test("commerce launch readiness does not require a LIVE payment or refund", () => {
+  const readiness = {
+    schema: "cove.production-release-readiness.v1",
+    observedAtMs: Date.now(),
+    ownerEnabled: true,
+    physicalOwnerEnrolled: true,
+    classifiedProducts: 82247,
+    independentlyAuthorizedScopes: 1,
+    positiveAuthorityReady: true,
+    scheduledWork: { healthy: true },
+    commerce: { enabled: true, liveConfigured: true },
+  };
+  const children = FINAL_CHILDREN.map((x) => ({ workflow: x.name, passed: true }));
+  const reportFor = (value) => ({
+    production: { deploymentVerified: true, assessment: assessProductionReadiness(value) },
+    children,
+    performance: { passed: true },
+    finalDeploymentVerified: true,
+  });
+
+  for (const liveWitness of [
+    undefined,
+    { verified: false, reason: "no_completed_live_fulfillment_refund_witness" },
+    { verified: false, reason: "live_commerce_read_verification_unavailable" },
+    { verified: true },
+  ]) {
+    const value = { ...readiness, commerce: { ...readiness.commerce, liveWitness } };
+    const verdict = finalVerdict(reportFor(value));
+    assert.equal(verdict.ready, true);
+    assert.equal(verdict.liveTransactionObservation.requiredForRelease, false);
+    assert.equal(
+      verdict.liveTransactionObservation.status,
+      liveWitness?.verified === true ? "VERIFIED" : "NOT_VERIFIED",
+    );
+  }
+
+  // Even a verified transaction cannot bypass production configuration,
+  // positive authority or either of the mandatory real TEST commerce children.
+  const withWitness = { ...readiness.commerce, liveWitness: { verified: true } };
+  for (const [commerce, problem] of [
+    [{ ...withWitness, liveConfigured: false }, "stripe_live_configuration_incomplete"],
+    [{ ...withWitness, enabled: false }, "production_commerce_routes_not_enrolled"],
+  ]) {
+    const verdict = finalVerdict(reportFor({ ...readiness, commerce }));
+    assert.equal(verdict.ready, false);
+    assert.ok(verdict.problems.includes(problem));
+  }
+  assert.equal(
+    finalVerdict(reportFor({ ...readiness, positiveAuthorityReady: false })).ready,
+    false,
+  );
+  for (const workflow of [
+    "paid-legal-full-schema-private-qa.yml",
+    "cove-commerce-private-qa-deploy.yml",
+  ]) {
+    const report = reportFor(readiness);
+    report.children = children.map((child) =>
+      child.workflow === workflow ? { ...child, passed: false } : child,
+    );
+    assert.equal(finalVerdict(report).ready, false);
+    report.children = children.filter((child) => child.workflow !== workflow);
+    assert.equal(finalVerdict(report).ready, false);
+  }
+  // A later genuine round trip appears in evidence without changing the gate.
+  const report = reportFor(readiness);
+  report.finalProduction = {
+    assessment: assessProductionReadiness({ ...readiness, commerce: withWitness }),
+  };
+  assert.equal(finalVerdict(report).liveTransactionObservation.status, "VERIFIED");
+});
+
 test("every required child and final deployment recheck is necessary", () => {
   const report = {
     production: { deploymentVerified: true, assessment: { passed: true, problems: [] } },
@@ -72,7 +143,7 @@ const built = await build({
 const { inspectExistingLiveCommerce } = await import(
   "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].text).toString("base64")
 );
-test("LIVE inspection never creates transactions and cannot turn TEST or zero-order evidence into a pass", async () => {
+test("LIVE observation never creates transactions or reports TEST or zero-order evidence as verified", async () => {
   let calls = 0;
   const empty = { prepare: () => ({ all: async () => ({ results: [] }) }) };
   const send = async () => {
