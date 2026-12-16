@@ -162,6 +162,13 @@ test("complete campaign report, then reject a missing geographic response", asyn
         ),
       });
     }
+    save(
+      "routes",
+      ["ORD", "LAX", "IAD", "DFW"].flatMap((colo) => {
+        const r = { id: colo, client: colo, requested: colo, colo, ip: 4, ok: true, version: "v" };
+        return [r, { ...r, id: colo + "check", confirming: colo, selected: true }];
+      }),
+    );
     const geo = Array.from({ length: 14 }, (_, round) =>
       arms.map((arm) => ({
         round,
@@ -174,12 +181,26 @@ test("complete campaign report, then reject a missing geographic response", asyn
           colo,
           requested: colo,
           source: colo,
+          ip: 4,
+          id: arm + round + colo,
         })),
       })),
     ).flat();
     save("geo", geo);
     const result = run();
     assert.equal(result.status, 0, result.stderr);
+    // Matching client labels alone are insufficient for the ORD gate.
+    for (let i = 0; i < 3; i++) geo[i * 4].probes[0].colo = "CMH";
+    save("geo", geo);
+    assert.equal(run().status, 1);
+    const unpaired = JSON.parse(readFileSync(cwd + "/results/report.json"));
+    assert.equal(unpaired.regions.ORD.matchedRounds, 11);
+    assert.equal(unpaired.regions.LAX.matchedRounds, 14);
+    for (let i = 0; i < 3; i++) geo[i * 4].probes[0].colo = "ORD";
+    geo[0].probes[0].id = geo[1].probes[0].id;
+    save("geo", geo);
+    assert.equal(run().status, 1);
+    geo[0].probes[0].id = "new";
     geo[0].probes.pop();
     save("geo", geo);
     assert.equal(run().status, 1);
@@ -229,32 +250,31 @@ test("preflight keeps sanitized failures and verifies both suppression transitio
     /authority preflight failed/,
   );
 });
-test("geography pins genuine ingress IDs, records failures without replacement", async () => {
-  const cities = { Chicago: "ORD", "Los Angeles": "LAX", Dallas: "DFW", Ashburn: "IAD" };
-  const measurements = new Map(),
+async function simulate(route, failedSlot) {
+  const clients = new Map(),
     saved = {};
-  let n = 0;
-  const send = async (locations, path) => {
+  let n = 0,
+    slots = 0;
+  const headers = {};
+  for (const a of arms) headers[a] = Object.fromEntries((await get(a, { QA: QA() })).headers);
+  const send = async (locations, path, ip) => {
     const discovery = Array.isArray(locations);
-    const city = discovery ? locations[0].city : measurements.get(locations);
-    assert.ok(city);
+    const source = discovery ? { city: locations[0].city, ip } : clients.get(locations);
+    assert.equal(ip, source.ip);
     const id = "measurement" + ++n;
-    if (discovery) measurements.set(id, city);
-    const colo = n === 1 ? "EWR" : cities[city];
+    if (discovery) clients.set(id, source);
+    const timed = !discovery && source.checked;
+    if (!discovery) source.checked = true;
+    const colo = route(source.city, ip, timed);
     const arm = path.split("/").pop();
-    const r = await get(arm, { QA: QA() });
-    const headers = {
-      ...Object.fromEntries(r.headers),
-      "cf-ray": id.slice(11).padStart(16, "0") + "-" + colo,
-    };
     return {
       id,
       results: [
         {
-          probe: { city, country: "US", network: "qa", asn: 1 },
+          probe: { city: source.city, country: "US", network: "qa", asn: 1 },
           result: {
-            headers,
-            statusCode: id === "measurement20" ? 503 : 200,
+            headers: { ...headers[arm], "cf-ray": String(n).padStart(16, "0") + "-" + colo },
+            statusCode: timed && ++slots === failedSlot ? 503 : 200,
             status: "finished",
             timings: { total: 160, firstByte: 80, download: 10 },
           },
@@ -262,14 +282,43 @@ test("geography pins genuine ingress IDs, records failures without replacement",
       ],
     };
   };
-  await geography({ ...proof, key: "test" }, (k, v) => (saved[k] = v), send);
-  assert.equal(n, 229);
-  assert.equal(saved.routes.length, 5);
+  const run = geography({ ...proof, key: "test" }, (k, v) => (saved[k] = v), send, {
+    inventory: [{ country: "US", city: "Milwaukee" }],
+    wait: async () => {},
+  });
+  return { saved, run };
+}
+const cities = { "Los Angeles": "LAX", Dallas: "DFW", Ashburn: "IAD" };
+test("retain three completed regions when Chicago keeps reaching CMH or ATL", async () => {
+  const { saved, run } = await simulate((city, ip) => cities[city] || (ip === 4 ? "CMH" : "ATL"));
+  await assert.rejects(run, /No confirmed ingress for ORD/);
+  assert.equal(saved.routes.length, 24);
   assert.equal(saved.geo.length, 56);
-  const probes = saved.geo.flatMap((row) => row.probes);
-  assert.equal(probes.length, 224);
-  assert.equal(probes.filter((x) => !x.ok).length, 1);
   assert.ok(
-    probes.every((x) => x.ttfb === 150 && x.source !== "measurement1" && x.colo === x.requested),
+    saved.geo.every(
+      (e) => e.probes.length === 3 && e.probes.every((p) => p.requested === p.colo && p.ok),
+    ),
   );
+});
+test("use a confirmed nearby IPv6 probe without relabeling any ingress", async () => {
+  const { saved, run } = await simulate(
+    (city, ip) => cities[city] || (city === "Milwaukee" && ip === 6 ? "ORD" : "CMH"),
+  );
+  await run;
+  const samples = saved.geo.flatMap((e) => e.probes);
+  assert.equal(samples.length, 224);
+  assert.ok(samples.every((p) => p.ok && p.requested === p.colo && p.ttfb === 150));
+  assert.equal(samples.filter((p) => p.ip === 6 && p.colo === "ORD").length, 56);
+});
+test("reject an unstable route before timing and preserve timed errors without replacement", async () => {
+  let seen = 0;
+  const { saved, run } = await simulate(
+    (city) => cities[city] || (++seen === 2 ? "CMH" : "ORD"),
+    20,
+  );
+  await assert.rejects(run, /failed geographic/);
+  assert.ok(saved.routes.some((x) => x.confirming && x.colo === "CMH" && !x.selected));
+  const samples = saved.geo.flatMap((e) => e.probes);
+  assert.equal(samples.length, 224);
+  assert.equal(samples.filter((p) => !p.ok).length, 1);
 });
