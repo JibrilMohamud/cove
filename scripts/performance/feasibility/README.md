@@ -36,3 +36,20 @@ Only then dispatch mode `campaign`, providing the successful qualification run I
 The report labels outcomes PASS (all applicable evidence and thresholds satisfied), FAIL (observed HTTP, body, authority or latency violation), and INCONCLUSIVE (routing, transport, provisioning or evidence gap). Both non-PASS outcomes block certification. Inspect report.json and raw regional.json. The legacy Globalping collector remains only for historical regression coverage; its result cannot admit the protected campaign. Qualification PASS and isolated campaign PASS do not certify production catalog, workload or customer-path performance.
 
 Operational prerequisite: four actual regional hosts and the protected secret must be provisioned by an authorized infrastructure administrator. The repository changes alone do not create external VMs or establish their actual routing.
+
+### Setup readiness and fleet admission
+
+Run 49722374686 returned a nonempty HTTP 404 without a Worker receipt on the
+authority arm after static readiness succeeded. The bounded untimed preflight
+now distinguishes provider-shaped delivery gaps from incorrect Worker
+responses across all arms and transitions. Every delivery attempt is retained.
+Mutations and timed requests are never replayed; an observed wrong body,
+identity, application rejection or suppression response still fails immediately.
+
+The explicit `setup-check` dispatch mode exercises the isolated Worker, D1,
+endpoint, suppression and cleanup without regional host credentials. It is
+only setup evidence, not geographic qualification or architectural feasibility.
+The default `qualify` mode requires successful pinned SSH and Node 22+
+connectivity checks for all four configured hosts before any QA provisioning.
+No regional fleet is silently inferred from an empty secret. Both qualification
+and campaign must still pass actual ingress and latency checks.

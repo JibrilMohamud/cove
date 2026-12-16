@@ -8,7 +8,17 @@ const read = (name) => {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
 };
 
-export function campaignReport({ proof, regional, schedule, runners, mode, sha }) {
+export function campaignReport({
+  proof,
+  preflight,
+  fleetCheck,
+  admission,
+  regional,
+  schedule,
+  runners,
+  mode,
+  sha,
+}) {
   const report = {
     productionCertified: false,
     sha,
@@ -23,13 +33,47 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
     outcome: failures.length ? "FAIL" : gaps.length ? "INCONCLUSIVE" : "PASS",
     pass: !failures.length && !gaps.length,
   });
+  if (preflight?.sha === sha) {
+    const bad = preflight.probes?.find((r) => !r.ok && r.deliveryGap === false);
+    if (bad) failures.push("setup response violated preflight: " + bad.arm);
+    report.preflight = {
+      attempts: preflight.probes?.length ?? 0,
+      deliveryGaps: preflight.probes?.filter((r) => r.deliveryGap).length ?? 0,
+    };
+  }
+  if (mode !== "setup-check" && fleetCheck?.outcome !== "PASS") {
+    gaps.push(...(fleetCheck?.gaps || ["missing regional host connectivity receipt"]));
+  }
+  if (admission?.outcome === "INCONCLUSIVE") gaps.push("qualification admission failed");
   if (!proof || proof.sha !== sha || !proof.version) {
     gaps.push("missing or mismatched setup evidence");
     return finish();
   }
   report.version = proof.version;
   if (proof.suppressionVerified !== true) failures.push("suppression verification failed");
-  const identities = regional?.identities || [];
+  const expectedPreflight = [
+    ["static", true],
+    ["prepared", true],
+    ["authority", true],
+    ["full", true],
+    ["authority", false],
+    ["full", false],
+    ["authority", true],
+    ["full", true],
+  ];
+  const observedPreflight = preflight?.probes
+    ?.filter((r) => r.ok)
+    .map((r) => [r.arm, r.allowed]);
+  if (
+    preflight?.sha !== sha ||
+    preflight?.version !== proof.version ||
+    JSON.stringify(observedPreflight) !== JSON.stringify(expectedPreflight)
+  )
+    gaps.push("incomplete setup preflight receipts");
+  if (mode === "setup-check") return finish();
+  if (fleetCheck?.sha !== sha || fleetCheck?.fleet !== regional?.fleet)
+    gaps.push("regional fleet connectivity identity mismatch");
+  const identities = fleetCheck?.identities || [];
   const verified = reviewRegional(regional, proof, mode, identities);
   failures.push(...verified.failures);
   gaps.push(...verified.gaps);
@@ -107,10 +151,13 @@ export function campaignReport({ proof, regional, schedule, runners, mode, sha }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   const mode = process.argv[2];
-  assert.ok(["qualify", "campaign"].includes(mode));
+  assert.ok(["setup-check", "qualify", "campaign"].includes(mode));
   mkdirSync("results", { recursive: true });
   const report = campaignReport({
     proof: read("setup"),
+    preflight: read("preflight"),
+    fleetCheck: read("fleet-check"),
+    admission: read("admission"),
     regional: read("regional"),
     schedule: read("schedule"),
     runners: [0, 1, 2, 3].map((i) => read("runner" + i)),

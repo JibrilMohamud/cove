@@ -11,9 +11,9 @@ on:
         type: string
         required: true
       mode:
-        description: Qualify dedicated agents or run the complete campaign
+        description: Check setup only, qualify regional agents, or run the full campaign
         type: choice
-        options: [qualify, campaign]
+        options: [setup-check, qualify, campaign]
         default: qualify
         required: true
       qualification_run_id:
@@ -52,7 +52,7 @@ jobs:
     outputs:
       proof: ${{ steps.start.outputs.proof }}
       version: ${{ steps.start.outputs.version }}
-      fleet: ${{ steps.admission.outputs.fleet }}
+      fleet: ${{ steps.fleet.outputs.fleet }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,6 +61,12 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
+      - id: fleet
+        name: Verify actual pinned regional host connectivity before provisioning
+        if: inputs.mode != 'setup-check'
+        env:
+          REGIONAL_CONFIG: ${{ secrets.COVE_GEO_SSH_CONFIG }}
+        run: node scripts/performance/feasibility/regional.mjs check
       - id: admission
         name: Admit only the previously qualified fleet
         if: inputs.mode == 'campaign'
@@ -84,6 +90,7 @@ jobs:
           retention-days: 14
   geography:
     needs: setup
+    if: inputs.mode != 'setup-check'
     runs-on: ubuntu-24.04
     environment: cove-production-release-audit
     timeout-minutes: 9
@@ -157,12 +164,13 @@ jobs:
         with:
           node-version: "22"
       - uses: actions/download-artifact@v4
-        if: needs.setup.result == 'success'
+        if: needs.setup.result != 'skipped'
         with:
           pattern: shelf-${{ github.run_attempt }}-*
           merge-multiple: true
           path: results
       - run: node scripts/performance/feasibility/regional-report.mjs "$MODE"
+        if: always() && !cancelled()
         env:
           MODE: ${{ inputs.mode }}
       - uses: actions/upload-artifact@v4

@@ -279,6 +279,9 @@ async function admit(config) {
     const evidence = JSON.parse(await readFile(join(dir, "regional.json"), "utf8"));
     assert.equal(proof.sha, run.head_sha);
     assert.equal(proof.suppressionVerified, true);
+    const report = JSON.parse(await readFile(join(dir, "report.json"), "utf8"));
+    assert.equal(report.mode, "qualify");
+    assert.equal(report.outcome, "PASS");
     assert.equal(evidence.fleet, config.digest);
     assert.equal(reviewRegional(evidence, proof, "qualify", config.identities).outcome, "PASS");
     const { appendFile } = await import("node:fs/promises");
@@ -289,19 +292,69 @@ async function admit(config) {
   }
 }
 
+async function checkFleet() {
+  await mkdir("results", { recursive: true });
+  const audit = { sha: process.env.GITHUB_SHA, outcome: "INCONCLUSIVE", gaps: [] };
+  const save = () => writeFile("results/fleet-check.json", JSON.stringify(audit));
+  await save();
+  let config;
+  try {
+    config = fleet(JSON.parse(process.env.REGIONAL_CONFIG || "null"));
+  } catch {
+    audit.gaps.push("COVE_GEO_SSH_CONFIG missing or invalid");
+    await save();
+    throw Error(audit.gaps[0]);
+  }
+  const source = await readFile(new URL("./regional-agent.mjs", import.meta.url), "utf8");
+  audit.fleet = config.digest;
+  audit.identities = config.identities;
+  audit.hosts = await Promise.all(
+    config.sorted.map(async (agent) => {
+      const result = await invoke(agent, {}, "check", source);
+      const major = result.rows[0]?.nodeMajor;
+      return {
+        colo: agent.colo,
+        ok: !result.error && result.rows.length === 1 && Number.isInteger(major) && major >= 22,
+        nodeMajor: Number.isInteger(major) ? major : null,
+      };
+    }),
+  );
+  for (const host of audit.hosts)
+    if (!host.ok) audit.gaps.push(host.colo + ": pinned SSH or Node 22+ check failed");
+  audit.outcome = audit.gaps.length ? "INCONCLUSIVE" : "PASS";
+  await save();
+  console.log(JSON.stringify(audit));
+  assert.equal(audit.outcome, "PASS");
+  const { appendFile } = await import("node:fs/promises");
+  await appendFile(process.env.GITHUB_OUTPUT, "fleet=" + config.digest + "\n");
+}
+
 async function main() {
+  const mode = process.argv[2];
+  if (mode === "check") return checkFleet();
   let config;
   try {
     config = fleet(JSON.parse(process.env.REGIONAL_CONFIG || "null"));
   } catch {
     throw Error("Regional host configuration missing or invalid; no credential details logged");
   }
-  const mode = process.argv[2];
-  if (mode === "admit") return admit(config);
+  if (mode === "admit") {
+    try {
+      await admit(config);
+    } catch {
+      await writeFile(
+        "results/admission.json",
+        JSON.stringify({ sha: process.env.GITHUB_SHA, outcome: "INCONCLUSIVE" }),
+      );
+      throw Error("No valid recent qualification for this source and fleet");
+    }
+    return;
+  }
   assert.ok(["qualify", "campaign"].includes(mode));
-  if (mode === "campaign") assert.equal(config.digest, process.env.QUALIFIED_FLEET);
+  assert.equal(config.digest, process.env.QUALIFIED_FLEET);
   const proof = JSON.parse(process.env.PROOF);
   assert.equal(proof.sha, process.env.GITHUB_SHA);
+  assert.ok(Number.isSafeInteger(proof.expiresAt) && proof.expiresAt - Date.now() > 480000);
   assert.match(proof.key, /^[a-f0-9]{48}$/);
   assert.match(proof.host, /^cove-shelf-qa-\d{8,15}-a\d+\.[a-z0-9-]+\.workers\.dev$/);
   assert.ok(Number.isSafeInteger(proof.bytes) && proof.bytes > 0);
@@ -336,6 +389,7 @@ async function main() {
   assert.equal(result.outcome, "PASS");
   if (mode === "campaign") {
     const start = Date.now() + 150000;
+    assert.ok(proof.expiresAt > start + 60000, "Insufficient QA fixture lifetime for capacity");
     await writeFile(
       "results/schedule.json",
       JSON.stringify({ start, version: proof.version, sha: proof.sha }),

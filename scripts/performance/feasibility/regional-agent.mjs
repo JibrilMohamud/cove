@@ -46,6 +46,10 @@ function sample(proof, arm, family) {
 }
 
 export async function run(proof, family, mode, emit = console.log) {
+  if (mode === "check") {
+    emit(JSON.stringify({ nodeMajor: Number(process.versions.node.split(".")[0]) }));
+    return;
+  }
   const windows = mode === "qualify" ? [4, 4] : [14];
   let round = 0;
   for (const [window, count] of windows.entries()) {

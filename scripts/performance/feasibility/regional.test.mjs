@@ -15,6 +15,27 @@ const proof = {
 };
 const identities = colos.map((colo) => ({ colo, identity: colo + "-host" }));
 
+const preflight = {
+  sha: proof.sha,
+  version: proof.version,
+  probes: [
+    ["static", true],
+    ["prepared", true],
+    ["authority", true],
+    ["full", true],
+    ["authority", false],
+    ["full", false],
+    ["authority", true],
+    ["full", true],
+  ].map(([arm, allowed]) => ({ arm, allowed, ok: true })),
+};
+const fleetCheck = {
+  sha: proof.sha,
+  outcome: "PASS",
+  identities,
+  fleet: createHash("sha256").update(JSON.stringify(identities)).digest("hex"),
+};
+
 function fixture(mode = "qualify") {
   let ray = 0;
   return {
@@ -127,7 +148,15 @@ test("body, Worker version and authority violations are actual failures", () => 
 });
 
 test("full campaign requires capacity and geography; qualification is not production certification", () => {
-  const args = { proof, sha: proof.sha, regional: fixture(), runners: [], mode: "qualify" };
+  const args = {
+    proof,
+    preflight,
+    fleetCheck,
+    sha: proof.sha,
+    regional: fixture(),
+    runners: [],
+    mode: "qualify",
+  };
   const qualified = campaignReport(args);
   assert.equal(qualified.outcome, "PASS");
   assert.equal(qualified.productionCertified, false);
@@ -193,6 +222,8 @@ test("complete sustained evidence passes; missed dispatch is inconclusive, HTTP 
   }));
   const args = {
     proof,
+    preflight,
+    fleetCheck,
     regional: fixture("campaign"),
     schedule: { start, sha: proof.sha, version: proof.version },
     runners,
@@ -205,4 +236,20 @@ test("complete sustained evidence passes; missed dispatch is inconclusive, HTTP 
   assert.equal(campaignReport(args).outcome, "INCONCLUSIVE");
   runners[0].phases[0][0] = { ...first, status: 503, ok: false };
   assert.equal(campaignReport(args).outcome, "FAIL");
+});
+
+test("setup-only success cannot qualify and setup evidence distinguishes delivery from failure", () => {
+  const args = { proof, preflight, sha: proof.sha, mode: "setup-check" };
+  assert.equal(campaignReport(args).outcome, "PASS");
+  assert.equal(campaignReport(args).productionCertified, false);
+  assert.equal(campaignReport({ ...args, mode: "qualify" }).outcome, "INCONCLUSIVE");
+  const audit = (deliveryGap) => ({
+    ...preflight,
+    probes: [{ arm: "authority", ok: false, deliveryGap }],
+  });
+  assert.equal(
+    campaignReport({ ...args, proof: null, preflight: audit(true) }).outcome,
+    "INCONCLUSIVE",
+  );
+  assert.equal(campaignReport({ ...args, proof: null, preflight: audit(false) }).outcome, "FAIL");
 });
