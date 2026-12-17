@@ -153,7 +153,7 @@ export function safeProbeTelemetry(headers, ttfbMs, totalMs) {
   const timing = (headers.get("server-timing") || "")
     .split(",")
     .map((part) => part.trim())
-    .filter((part) => /^cove_[a-z_]+;dur=[0-9]+(?:\.[0-9]+)?$/.test(part))
+    .filter((part) => /^cove_(?:[a-z_]+|backend_owner_d1);dur=[0-9]+(?:\.[0-9]+)?$/.test(part))
     .join(", ")
     // Backend phase breakdown plus frontend phases can exceed 200 characters.
     // Retain only sanitized numeric names, with an explicit 650-byte cap.

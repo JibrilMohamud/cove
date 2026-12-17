@@ -704,8 +704,16 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
             },
             true,
           );
-        } catch {
+        } catch (error) {
           failed = true;
+          console.error(
+            JSON.stringify({
+              event: "owner_schedule_dispatch_failure",
+              cron: x.cron,
+              slot: x.slot,
+              failure: bootstrapFailureKind(error),
+            }),
+          );
         }
         const settled = await Promise.allSettled(tasks);
         try {
@@ -728,6 +736,24 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
             "UPDATE cove_production_schedule_receipts SET state='failed' WHERE cron=? AND slot=? AND state='pending'",
             x.cron,
             x.slot,
+          );
+          console.error(
+            JSON.stringify({
+              event: "owner_schedule_incomplete",
+              cron: x.cron,
+              slot: x.slot,
+              dispatchFailed: failed,
+              taskCount: tasks.length,
+              outcomes: settled.slice(0, 4).map((task) => {
+                if (task.status === "rejected") return bootstrapFailureKind(task.reason);
+                try {
+                  assertCronSettled([task]);
+                  return "complete";
+                } catch {
+                  return "reported-failure";
+                }
+              }),
+            }),
           );
           return refuse();
         }
