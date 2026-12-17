@@ -180,7 +180,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       inputs.confirm_protected_cloudflare_action == true &&
       inputs.reviewed_main_sha == github.sha
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: cove-production-release-audit
     timeout-minutes: 35
     env:
