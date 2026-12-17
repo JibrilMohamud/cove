@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier -- Isolated paid-QA route propagation and safe D1 SELECT bootstrap. */
 import assert from "node:assert/strict";
 
-// These are the ONLY first-contact D1 SELECT shapes eligible for a bounded
+// These are the ONLY reviewed bootstrap D1 SELECT shapes eligible for a bounded
 // Workers.dev routing retry. Never replay uncertain schema/commerce mutations.
 export const qaPrimaryBootstrapSql="SELECT type,name FROM sqlite_master WHERE type IN ('table','index')";
 export function retryableQaBootstrapRead(resource,body,schemaResource,primaryResource,schemaSql){
@@ -9,6 +9,11 @@ export function retryableQaBootstrapRead(resource,body,schemaResource,primaryRes
   if(resource===schemaResource)return body.sql===schemaSql&&
     body.params.length===1&&Number.isSafeInteger(body.params[0])&&
     body.params[0]>=0&&body.params[0]<1200&&body.params[0]%40===0;
+  // The first canonical retail view probe can reach another colo during
+  // gateway propagation. Only these exact read-only QA views qualify.
+  if(resource===primaryResource&&body.sql==="SELECT type,sql FROM sqlite_master WHERE name=?")
+    return body.params.length===1&&
+      ["retail_product_availability_rows","retail_product_availability"].includes(body.params[0]);
   return resource===primaryResource&&body.sql===qaPrimaryBootstrapSql&&
     body.params.length===0;
 }
@@ -78,3 +83,4 @@ export async function awaitPaidQaGatewayReadiness({
   }
   throw Error("qa_gateway_readiness_failed:"+JSON.stringify(Object.fromEntries(seen)));
 }
+
