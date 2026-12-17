@@ -1,3 +1,4 @@
+import { publicDomainEdition } from "./public-domain-edition";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { handleDenialInventory } from "./current-legal-owner-denial-inventory";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
@@ -241,6 +242,9 @@ export async function handleCurrentLegalOwnerService({
     const current = await currentCanonicalLegalFacts(db, sql, scope, nowMs);
     return {
       schema: "cove.current-baseline-consumer.v1",
+      // This determination covers only the named distribution hash. Never
+      // convert it into permission to serve the source archive or take payment.
+      commerciallyEligibleEdition: publicDomainEdition(scope, current),
       baselineAllowed: readCurrentLegalBaseline(sql, scope, current, nowMs),
       allowed: false,
       authorizing: false,
