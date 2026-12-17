@@ -43,6 +43,7 @@ export async function currentCanonicalLegalFacts(
   atMs = Date.now(),
 ) {
   const deny = {
+    edition: null,
     artifactSha256: null,
     policySha256: null,
     canonicalAllowed: false,
@@ -84,6 +85,37 @@ export async function currentCanonicalLegalFacts(
     persist: false,
   });
   if (!unchanged()) return deny;
+  const edition =
+    p.productId === "prd_gutenberg_105" && source(p) === "pg_us"
+      ? await db
+          .prepare(
+            `SELECT e.language, c.source_id sourceId, c.source_item_id sourceItemId,
+      g.id grantId, ge.id evidenceId, e.id editionId, 1 sourceApproved
+      FROM editions e JOIN gutenberg_source_cache c ON c.id=?
+      JOIN gutenberg_rights_evidence ge ON ge.id=c.rights_evidence_id AND ge.cache_id=c.id
+      JOIN rights_grants g ON g.edition_id=e.id AND g.source_evidence_id=ge.id
+      WHERE e.id=? AND g.id=? AND ge.id=? AND ge.source_id=c.source_id
+      AND ge.source_item_id=c.source_item_id AND ge.status='approved'
+      AND ge.determination='public-domain' AND ge.territory_code=?
+      AND c.copyright=0 AND c.rights_status='public-domain' AND c.commercial_use_status='approved'
+      AND c.ingest_status='active' AND e.release_status='available'
+      AND e.canonical_public_domain=1 AND e.edition_type='canonical_public_domain'
+      AND EXISTS(SELECT 1 FROM catalog_search_documents WHERE product_id=? AND suppressed=0 AND availability='available')
+      AND EXISTS(SELECT 1 FROM storefront_markets WHERE country_code=? AND market_status='active')
+      AND EXISTS(SELECT 1 FROM json_each(c.rights_territories_json) WHERE value=?)`,
+          )
+          .bind(
+            p.sourceItemId,
+            p.editionId,
+            decision.grantId,
+            decision.sourceEvidenceId,
+            scope.territory,
+            p.productId,
+            scope.territory,
+            scope.territory,
+          )
+          .first<Record<string, unknown>>()
+      : null;
   const policySha256 = await hashLegalBaseline({ product: p, decision });
   if (!unchanged()) return deny;
   const withdrawn =
@@ -131,10 +163,30 @@ export async function currentCanonicalLegalFacts(
       )
       .toArray().length > 0;
   return {
+    edition: edition
+      ? {
+          ...edition,
+          licenseType: decision.licenseType,
+          contractId: decision.contractId,
+          contractVersionId: decision.contractVersionId,
+        }
+      : null,
     artifactSha256,
     policySha256,
     canonicalAllowed: p.status === "active" && decision.allowed && !!artifactSha256,
-    outstandingHold: withdrawn || pending || productHold || subject || retired,
+    outstandingHold:
+      withdrawn ||
+      pending ||
+      productHold ||
+      subject ||
+      retired ||
+      (!!edition &&
+        sql
+          .exec(
+            "SELECT 1 FROM cove_commercial_authority WHERE product_id=? AND verdict='deny' LIMIT 1",
+            p.productId,
+          )
+          .toArray().length > 0),
   };
 }
 export async function captureCanonicalLegalInventoryPage(
@@ -200,7 +252,15 @@ export async function captureCanonicalLegalInventoryPage(
     };
     const facts = await currentCanonicalLegalFacts(db, sql, s, input.atMs);
     check();
-    rows.push({ ...s, source: source(p) || "contract", sourceItemId: p.sourceItemId, ...facts });
+    rows.push({
+      ...s,
+      source: source(p) || "contract",
+      sourceItemId: p.sourceItemId,
+      artifactSha256: facts.artifactSha256,
+      policySha256: facts.policySha256,
+      canonicalAllowed: facts.canonicalAllowed,
+      outstandingHold: facts.outstandingHold,
+    });
   }
   const last = found.at(-1);
   return {

@@ -1,3 +1,5 @@
+import { persuasionUS, publicDomainEdition } from "./public-domain-edition";
+import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import { indexBaselineAllows } from "./current-legal-owner-baseline";
 import { PreparedHomepage } from "./prepared-homepage";
 import type { OwnerFirstPaintEnv } from "./owner-first-paint";
@@ -372,6 +374,16 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
         })),
       };
     const liveWitness = await this.releaseLiveCache.result;
+    // This is an evidence report only. Keeping the scope explicit prevents
+    // a reviewed derivative from authorizing its source or unrelated titles.
+    const scope = {
+      productId: persuasionUS.productId,
+      territory: persuasionUS.territory,
+      format: persuasionUS.format,
+      channel: persuasionUS.channel,
+    };
+    const reviewed = await currentCanonicalLegalFacts(env.PRIMARY_DB!, sql, scope).catch(() => null);
+    const publicDomain = reviewed ? publicDomainEdition(scope, reviewed) : null;
     const minute = Math.floor(Date.now() / 60000);
     let scheduledWork: {
       healthy: boolean;
@@ -419,6 +431,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       quarantine,
       classifiedProducts: head?.product_count || 0,
       independentlyAuthorizedScopes: allows,
+      publicDomainEdition: publicDomain,
       positiveAuthorityReady:
         !!currentLegalBaselineReady(sql) &&
         allows > 0 &&
