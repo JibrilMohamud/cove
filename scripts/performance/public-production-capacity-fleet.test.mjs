@@ -151,3 +151,39 @@ test("city alone cannot certify ingress and a slow qualified probe still fails",
     );
   }
 });
+
+test("qualification binds independent DNS, TLS, source and observed ingress before page timing", async () => {
+  const { qualifyRoute, pinnedRequest, targets, assessIngress } =
+    await import("./certify-public-production.mjs");
+  const t = targets[0],
+    probe = { city: t.city, country: "US", asn: t.asn },
+    address = "192.0.2.100",
+    answers = new Set([address]);
+  const r = {
+    status: "finished",
+    statusCode: 200,
+    tls: { authorized: true },
+    resolvedAddress: address,
+    headers: { "CF-Ray": "0123456789abcdef-ORD" },
+    timings: { dns: 33 },
+  };
+  const qualify = (overrides = {}, source = probe) =>
+    qualifyRoute(t, source, { ...r, ...overrides }, answers, "measurement-id");
+  const route = qualify();
+  assert.equal(route.dns, 33);
+  const req = pinnedRequest(route);
+  assert.equal(req.target, address);
+  assert.equal(req.measurementOptions.request.host, "www.covereads.com");
+  assert.equal(req.measurementOptions.request.path, "/");
+  assert.equal(req.locations, "measurement-id");
+  for (const bad of [
+    { resolvedAddress: "192.0.2.1" },
+    { tls: { authorized: false } },
+    { headers: { "cf-ray": "0123456789abcdef-DFW" } },
+    { timings: { dns: -1 } },
+    { statusCode: 503 },
+  ])
+    assert.equal(qualify(bad), null);
+  assert.equal(qualify({}, { ...probe, asn: 123 }), null);
+  assert.equal(assessIngress(t, []).status, "INCONCLUSIVE");
+});
