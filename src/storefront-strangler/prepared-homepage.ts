@@ -1,3 +1,4 @@
+import { HomepageReadWindow } from "./homepage-read-window";
 import { shelfSource } from "../lib/shelf-version";
 import {
   presentationDigest,
@@ -56,6 +57,10 @@ const currentSql =
   ") SELECT c.epoch ce,c.revision cr,l.epoch le,l.revision lr,e.* FROM cove_query_revision c CROSS JOIN cove_homepage_localization_revision l LEFT JOIN eligible e ON 1 WHERE c.singleton=1 AND l.singleton=1";
 
 export class PreparedHomepage {
+  private windows = new HomepageReadWindow<{
+    results: Row[];
+    timing: { calls: number; bindingMs: number; sqlMs: number; statements: number };
+  }>();
   private models = new Map<string, Model>();
   async read(env: RecoveryEnv, sql: AuthoritySql, raw: string) {
     const began = performance.now();
@@ -108,18 +113,25 @@ export class PreparedHomepage {
       env.COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED === "1" &&
       !marketIsWithdrawn(sql, country)
     ) {
-      const db = ownerFirstPaintReadDb(
-        env.PRIMARY_DB as NonNullable<OwnerFirstPaintEnv["PRIMARY_DB"]>,
-        metrics,
-        false,
-        "homepage-authority",
-        nonce,
-      );
-      const at = new Date().toISOString();
-      const { results } = await db
-        .prepare(currentSql)
-        .bind(JSON.stringify(cached.ids), country, at, at, at, at, at, at, at, at)
-        .all<Row>();
+      // Model identity partitions requests by territory, language, and publication.
+      // Keep per-caller clocks, nonce, response digest and synchronous vetoes outside the window.
+      const { results, timing } = await this.windows.read(cached, async () => {
+        const timing = { calls: 0, statements: 0, bindingMs: 0, sqlMs: 0 };
+        const db = ownerFirstPaintReadDb(
+          env.PRIMARY_DB as NonNullable<OwnerFirstPaintEnv["PRIMARY_DB"]>,
+          timing,
+          false,
+          "homepage-authority",
+          nonce,
+        );
+        const at = new Date().toISOString();
+        const { results } = await db
+          .prepare(currentSql)
+          .bind(JSON.stringify(cached.ids), country, at, at, at, at, at, at, at, at)
+          .all<Row>();
+        return { results, timing };
+      });
+      Object.assign(metrics, timing);
       const rev = results[0];
       if (!rev) throw Error("shelf_generation_missing");
       if (
