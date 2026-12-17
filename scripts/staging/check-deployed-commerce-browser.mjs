@@ -403,7 +403,9 @@ try {
     const source = await qaD1(
       `SELECT e.status FROM entitlements e
        JOIN commerce_order_items oi ON oi.id=e.order_item_id
-       WHERE oi.order_id=? AND e.product_id=?`,
+       JOIN commerce_settlement_receipts r ON r.order_id=oi.order_id
+       WHERE oi.order_id=? AND e.product_id=?
+         AND r.effects_completed_at IS NOT NULL AND r.owner_published_at IS NOT NULL`,
       [ebook.orderId, q.COVE_QA_EPUB_PRODUCT_ID],
     );
     return source.length === 1 && source[0].status === "active";
@@ -416,6 +418,8 @@ try {
     // Fixed metadata only: never log a bearer URL, response body or buyer data.
     const message = typeof grant.data?.error === "string" ? grant.data.error : "";
     const phases = {
+      "This purchase's distribution or entitlement access is not authorized.":
+        "owner-access-denied",
       "Private legal owner refused commercial EPUB grant.": "owner-rejected",
       "Commercial EPUB grant requires private legal authority.": "owner-context-missing",
       "Protected paid-entitlement owner unavailable.": "owner-proof-transport",
@@ -544,7 +548,9 @@ try {
     const source = await qaD1(
       `SELECT e.status FROM entitlements e
        JOIN commerce_order_items oi ON oi.id=e.order_item_id
-       WHERE oi.order_id=? AND e.product_id=?`,
+       JOIN commerce_settlement_receipts r ON r.order_id=oi.order_id
+       WHERE oi.order_id=? AND e.product_id=?
+         AND r.effects_completed_at IS NOT NULL AND r.owner_published_at IS NOT NULL`,
       [audiobook.orderId, q.COVE_QA_AUDIO_PRODUCT_ID],
     );
     return source.length === 1 && source[0].status === "active";

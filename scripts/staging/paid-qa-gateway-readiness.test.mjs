@@ -108,3 +108,17 @@ test("invalid origin and gate are denied before contacting a Worker",async()=>{
   }
   assert.equal(calls,0);
 });
+
+test("only exact synthetic retail view lookups share the existing bootstrap read budget",()=>{
+  const sql="SELECT type,sql FROM sqlite_master WHERE name=?";
+  const accepted=(query,params,target="qa")=>retryableQaBootstrapRead(target,{sql:query,params},"schema","qa","schemaSql");
+  for(const view of ["retail_product_availability_rows","retail_product_availability"]){
+    assert.equal(accepted(sql,[view]),true);
+    assert.equal(accepted(sql,[view],"schema"),false);
+    assert.equal(accepted(sql,[view],"production"),false);
+    assert.equal(accepted(sql,[view,view]),false);
+    assert.equal(accepted(sql+"; DELETE FROM entitlements",[view]),false);
+  }
+  assert.equal(accepted(sql,["commerce_orders"]),false);
+});
+
