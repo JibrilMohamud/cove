@@ -1,3 +1,4 @@
+import { paidMarketMessage, supportsPaidMarket } from "./paid-market";
 import { formatMinorCurrency } from "./currency";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -289,7 +290,10 @@ export function CheckoutPage() {
           });
         else location.assign(`/orders?order=${encodeURIComponent(recover)}`);
       })
-      .catch((e) => toast.error(e.message))
+      .catch((e) => {
+        setPaymentError(e.message);
+        toast.error(e.message);
+      })
       .finally(() => setBusy(""));
   }, [data.user?.id]);
   useEffect(() => {
@@ -337,7 +341,19 @@ export function CheckoutPage() {
       </div>
     );
   const c = cart.data;
+  function editAddress(next: typeof address) {
+    setAddress(next);
+    setQuote(null);
+    setPayment(null);
+    setPaymentError("");
+  }
   async function calculate() {
+    if ((c?.subtotalMinor ?? 0) > 0 && !supportsPaidMarket(address.country)) {
+      setQuote(null);
+      setPayment(null);
+      setPaymentError(paidMarketMessage);
+      return;
+    }
     setBusy("quote");
     setPayment(null);
     setPaymentError("");
@@ -354,6 +370,7 @@ export function CheckoutPage() {
         toast.message("One or more cart prices changed; the updated total is shown here.");
     } catch (e) {
       setQuote(null);
+      setPaymentError((e as Error).message);
       toast.error((e as Error).message);
     } finally {
       setBusy("");
@@ -374,6 +391,7 @@ export function CheckoutPage() {
         location.assign(`/orders?order=${encodeURIComponent(setup.orderId)}`);
       }
     } catch (e) {
+      setPaymentError((e as Error).message);
       toast.error((e as Error).message);
     } finally {
       setBusy("");
@@ -387,6 +405,23 @@ export function CheckoutPage() {
       const result = await stripeRef.current.confirmPayment({
         elements: elementsRef.current,
         confirmParams: {
+          ...(quote
+            ? {
+                payment_method_data: {
+                  billing_details: {
+                    name: address.name,
+                    address: {
+                      line1: address.line1,
+                      line2: address.line2 || undefined,
+                      city: address.city,
+                      state: address.state || undefined,
+                      postal_code: address.postalCode,
+                      country: address.country,
+                    },
+                  },
+                },
+              }
+            : {}),
           return_url: `${location.origin}/orders?order=${encodeURIComponent(payment.orderId)}`,
         },
         redirect: "if_required",
@@ -460,12 +495,16 @@ export function CheckoutPage() {
               Stripe Tax uses this address to determine sales tax/VAT/GST where Cove is registered
               to collect it.
             </p>
-            <div className="form-grid">
+            <fieldset
+              disabled={Boolean(busy)}
+              className="form-grid"
+              style={{ border: 0, padding: 0, margin: 0 }}
+            >
               <label>
                 Name
                 <input
                   value={address.name}
-                  onChange={(e) => setAddress({ ...address, name: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, name: e.target.value })}
                   autoComplete="name"
                 />
               </label>
@@ -474,7 +513,7 @@ export function CheckoutPage() {
                 <input
                   value={address.country}
                   onChange={(e) =>
-                    setAddress({ ...address, country: e.target.value.toUpperCase().slice(0, 2) })
+                    editAddress({ ...address, country: e.target.value.toUpperCase().slice(0, 2) })
                   }
                   maxLength={2}
                   autoComplete="country"
@@ -484,7 +523,7 @@ export function CheckoutPage() {
                 Address
                 <input
                   value={address.line1}
-                  onChange={(e) => setAddress({ ...address, line1: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, line1: e.target.value })}
                   autoComplete="address-line1"
                 />
               </label>
@@ -492,7 +531,7 @@ export function CheckoutPage() {
                 Address line 2
                 <input
                   value={address.line2}
-                  onChange={(e) => setAddress({ ...address, line2: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, line2: e.target.value })}
                   autoComplete="address-line2"
                 />
               </label>
@@ -500,7 +539,7 @@ export function CheckoutPage() {
                 City
                 <input
                   value={address.city}
-                  onChange={(e) => setAddress({ ...address, city: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, city: e.target.value })}
                   autoComplete="address-level2"
                 />
               </label>
@@ -508,7 +547,7 @@ export function CheckoutPage() {
                 State / province
                 <input
                   value={address.state}
-                  onChange={(e) => setAddress({ ...address, state: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, state: e.target.value })}
                   autoComplete="address-level1"
                 />
               </label>
@@ -516,11 +555,11 @@ export function CheckoutPage() {
                 Postal code
                 <input
                   value={address.postalCode}
-                  onChange={(e) => setAddress({ ...address, postalCode: e.target.value })}
+                  onChange={(e) => editAddress({ ...address, postalCode: e.target.value })}
                   autoComplete="postal-code"
                 />
               </label>
-            </div>
+            </fieldset>
           </div>
           <div className="checkout-card">
             <span className="small-label">2 · DISCOUNTS & CREDIT</span>
@@ -568,6 +607,11 @@ export function CheckoutPage() {
               {busy === "quote" ? <Loader2 className="spin" size={16} /> : <RefreshCcw size={16} />}
               Calculate final total
             </button>
+            {paymentError && !payment?.clientSecret && !quote && (
+              <p className="payment-error" role="alert">
+                {paymentError}
+              </p>
+            )}
           </div>
           {payment?.clientSecret && (
             <div className="checkout-card payment-card">
@@ -575,7 +619,7 @@ export function CheckoutPage() {
               <h2>Payment method</h2>
               <div ref={paymentMount} className="stripe-payment-element" />
               {paymentError && (
-                <div className="payment-error">
+                <div className="payment-error" role="alert">
                   <AlertCircle size={16} />
                   {paymentError}
                 </div>
@@ -594,8 +638,7 @@ export function CheckoutPage() {
               </button>
               <p className="secure-note">
                 <LockKeyhole size={13} />
-                Payment data is tokenized by Stripe. Cove stores only Stripe IDs, order totals, and
-                payment status.
+                Stripe processes payment details. Cove saves your billing address with the order.
               </p>
             </div>
           )}
@@ -677,6 +720,11 @@ export function CheckoutPage() {
                   )}{" "}
                   {quote.stripeDueMinor === 0 ? "Place order" : "Continue to payment"}
                 </button>
+              )}
+              {paymentError && !payment?.clientSecret && (
+                <p className="payment-error" role="alert">
+                  {paymentError}
+                </p>
               )}
               <small className="muted">
                 Quote expires{" "}

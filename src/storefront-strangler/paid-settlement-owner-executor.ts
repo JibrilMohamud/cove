@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier -- Imported by the private owner; never accepts SQL or provider success from a caller. */
+import { matchesPaidBillingCountry, validateStoredCheckout } from "../features/fore/paid-market";
 import { ownerUserIdPattern } from "./owner-user-id";
 import type {CatalogDB} from "../features/fore/catalog-model.server";
 import type {CoveEnv} from "../features/fore/api.server";
@@ -53,6 +54,8 @@ async function verifyPaymentOnce(env:OwnerEnv,order:SettlementOrder):Promise<Set
   if(charge&&(charge.payment_intent!==pi.id||charge.refunded===true||
      Number(charge.amount_refunded||0)>0||charge.disputed===true))
     throw Error("owner_stripe_charge_not_settleable");
+  if(live&&!matchesPaidBillingCountry(order.territory_code,charge?.billing_details?.address?.country))
+    throw Error("owner_stripe_billing_country_mismatch");
   const bt=charge?.balance_transaction;
   if(!bt||typeof bt==="string")throw Error("owner_stripe_fee_pending");
   if(typeof bt!=="object"||!Number.isSafeInteger(bt.fee)||bt.fee<0||
@@ -94,6 +97,8 @@ export async function executeOwnerPaidSettlement(ctx:OwnerContext,raw:unknown){
     if(!order||!ownerUserIdPattern.test(order.user_id)||!/^[A-Z]{2}$/.test(order.territory_code)||
        !["pending_payment","processing","authorized","payment_failed","paid"].includes(order.status)||
        marketIsWithdrawn(sql,order.territory_code))throw Error("owner_settlement_order_scope_invalid");
+    if(env.STRIPE_LIVEMODE==="true"&&validateStoredCheckout(order,true))
+      throw Error("owner_settlement_billing_or_tax_invalid");
     phase="canonical_lines_read";
     const lines=(await db.prepare("SELECT product_id,rights_grant_id,rights_snapshot_json,sales_channel FROM commerce_order_items WHERE order_id=? ORDER BY id LIMIT 26")
       .bind(orderId).all<SettlementAcquiredLine>()).results;

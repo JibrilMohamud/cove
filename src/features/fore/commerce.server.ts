@@ -1,3 +1,4 @@
+import { paidMarketMessage, supportsPaidMarket, validateStoredCheckout } from "./paid-market";
 import { hasProductionQuarantineBusinessDb } from "../../storefront-strangler/production-quarantine-owner";
 import { confirmStageOwnerStripeTax } from "../../storefront-strangler/owner-stripe-tax-confirmation.server";
 import { z } from "zod/v3";
@@ -81,6 +82,15 @@ function expectedLivemode(env: CoveEnv) {
     ? pk.startsWith("pk_live_")
     : String(env.STRIPE_LIVEMODE).toLowerCase() !== "false";
 }
+function stripeTaxEnabled(env: CoveEnv) {
+  return (
+    expectedLivemode(env) || String(env.STRIPE_TAX_ENABLED || "true").toLowerCase() !== "false"
+  );
+}
+function requirePaymentMarket(env: CoveEnv, row: AnyRow) {
+  const reason = validateStoredCheckout(row, expectedLivemode(env));
+  if (reason) throw new ApiError(reason === paidMarketMessage ? 403 : 409, reason);
+}
 function secretMatchesMode(key: string, live: boolean) {
   return live ? /^(sk|rk)_live_/.test(key) : /^(sk|rk|rkcs)_test_/.test(key);
 }
@@ -118,7 +128,7 @@ export function commerceConfig(env: CoveEnv) {
   return {
     publishableKey: key,
     stripeReady: stripeReady(env),
-    taxEnabled: String(env.STRIPE_TAX_ENABLED || "true").toLowerCase() !== "false",
+    taxEnabled: stripeTaxEnabled(env),
     captureMethod: ["manual", "automatic", "automatic_async"].includes(
       String(env.STRIPE_CAPTURE_METHOD),
     )
@@ -504,6 +514,8 @@ export async function checkoutQuote(
     );
   const db = env.DB,
     cart = await cartPricing(db, user.id, territory, env);
+  if (cart.subtotalMinor > 0 && !supportsPaidMarket(territory))
+    throw new ApiError(403, paidMarketMessage);
   const promo = await promoFor(db, user.id, input.promoCode, cart.subtotalMinor, cart.currency);
   const eligibleSet = new Set<string>((promo?.eligibleProducts || []).map(String));
   const eligibleWeights = cart.items.map((x) =>
@@ -563,7 +575,7 @@ export async function checkoutQuote(
     taxBreakdown: any[] = [],
     taxProviderPayload: any = null,
     taxLineSnapshot: any[] = [];
-  if (String(env.STRIPE_TAX_ENABLED || "true").toLowerCase() !== "false") {
+  if (stripeTaxEnabled(env)) {
     const tax = await stripeRequest(env, "tax/calculations", {
       params: {
         currency: cart.currency.toLowerCase(),
@@ -587,6 +599,12 @@ export async function checkoutQuote(
         expand: ["line_items"],
       },
     });
+    if (
+      !/^taxcalc_[a-zA-Z0-9]+$/.test(String(tax.id || "")) ||
+      !Number.isSafeInteger(tax.tax_amount_exclusive) ||
+      !Number.isSafeInteger(tax.tax_amount_inclusive)
+    )
+      throw new ApiError(503, "Tax calculation is unavailable. Please try again.");
     taxId = String(tax.id);
     taxMinor = Number(tax.tax_amount_exclusive || 0);
     taxInclusiveMinor = Number(tax.tax_amount_inclusive || 0);
@@ -759,6 +777,7 @@ function invoiceNumber() {
 }
 async function existingOrderSetup(env: CoveEnv, existing: any) {
   if (existing.stripe_payment_intent_id) {
+    requirePaymentMarket(env, existing);
     const pi = await stripeRequest(
       env,
       `payment_intents/${encodeURIComponent(existing.stripe_payment_intent_id)}`,
@@ -803,6 +822,7 @@ async function createStageOwnerCheckoutPayment(
   reprice: boolean,
 ) {
   const db = env.DB;
+  requirePaymentMarket(env, quote);
   if (reprice) {
     const cart = await cartPricing(db, user.id, String(quote.territory_code), env);
     if (cart.fingerprint !== quote.cart_fingerprint)
@@ -839,7 +859,7 @@ async function createStageOwnerCheckoutPayment(
     );
   const order = await db
     .prepare(
-      "SELECT id,invoice_number,status,currency,stripe_due_minor,quote_id,stripe_payment_intent_id FROM commerce_orders WHERE id=? AND user_id=?",
+      "SELECT id,invoice_number,status,currency,stripe_due_minor,quote_id,stripe_payment_intent_id,billing_address_json,territory_code,subtotal_minor,total_minor,stripe_tax_calculation_id FROM commerce_orders WHERE id=? AND user_id=?",
     )
     .bind(orderId, user.id)
     .first<any>();
@@ -850,6 +870,7 @@ async function createStageOwnerCheckoutPayment(
     Number(order.stripe_due_minor) !== Number(draft.stripeDueMinor)
   )
     throw new ApiError(503, "Checkout owner receipt differs from canonical order.");
+  requirePaymentMarket(env, order);
   // Original analytics remain idempotent; a failed best-effort event must not
   // convert an owner-prepared order into a second monetary reservation.
   if (draft.created) {
@@ -996,11 +1017,7 @@ export async function createCheckoutPayment(env: CoveEnv, user: User, raw: unkno
 }
 
 async function recordTaxTransaction(env: CoveEnv, order: AnyRow) {
-  if (
-    !order.stripe_tax_calculation_id ||
-    order.stripe_tax_transaction_id ||
-    String(env.STRIPE_TAX_ENABLED || "true").toLowerCase() === "false"
-  )
+  if (!order.stripe_tax_calculation_id || order.stripe_tax_transaction_id || !stripeTaxEnabled(env))
     return null;
   const tx = await stripeRequest(env, "tax/transactions/create_from_calculation", {
     idempotencyKey: `fore-tax-${order.id}`,
@@ -1160,6 +1177,7 @@ export async function recoverPayment(env: CoveEnv, userId: string, orderId: stri
     .first<any>();
   if (!order) throw new ApiError(404, "Order not found.");
   if (!order.stripe_payment_intent_id) return { orderId, status: order.status, clientSecret: null };
+  requirePaymentMarket(env, order);
   const pi = await stripeRequest(
     env,
     `payment_intents/${encodeURIComponent(order.stripe_payment_intent_id)}`,
