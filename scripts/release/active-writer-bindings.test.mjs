@@ -123,3 +123,13 @@ test("inactive version previews block exclusivity even when active versions have
     assert.equal(evidence.versionPreviewsDisabled, true);
   }
 });
+
+test("preview failure identifies the affected script without exposing request parameters", async () => {
+  await assert.rejects(
+    inspectWorkerPreviewIsolation(
+      async () => ({ enabled: true, previews_enabled: true }),
+      "/accounts/account/workers/scripts/cove-stage",
+    ),
+    /not_disabled: cove-stage$/,
+  );
+});

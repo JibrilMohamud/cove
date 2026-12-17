@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
-import { FINAL_CHILDREN, finalVerdict } from "./run-final-release-certification.mjs";
+import {
+  FINAL_CHILDREN,
+  finalVerdict,
+  verifyFleet,
+  canRunChildren,
+} from "./run-final-release-certification.mjs";
 import { assessProductionReadiness, readOwnerReadiness } from "./verify-final-production.mjs";
 import { assessPublicSamples } from "../performance/certify-public-production.mjs";
 
@@ -28,7 +33,7 @@ test("TEST children, writer exclusivity and complete quarantine cannot imply com
   };
   assert.equal(finalVerdict(report).ready, false);
   assert.ok(
-    finalVerdict(report).problems.includes("no_current_independent_positive_legal_authority"),
+    finalVerdict(report).problems.includes("no_verified_public_domain_edition_or_current_license"),
   );
 });
 test("commerce launch readiness does not require a LIVE payment or refund", () => {
@@ -290,4 +295,68 @@ test("normal in-flight schedules wait for durable completion; failures are not r
   );
   assert.equal(calls, 31);
   assert.equal(pending.scheduledWork.healthy, false);
+});
+
+test("failed preflight blocks dispatch and distinguishes missing checks from failed runs", () => {
+  const production = {
+    deploymentVerified: true,
+    assessment: { passed: false, problems: ["production_commerce_routes_not_enrolled"] },
+  };
+  assert.equal(canRunChildren(production), false);
+  assert.equal(canRunChildren({ ...production, assessment: { passed: true, problems: [] } }), true);
+  const verdict = finalVerdict({ production });
+  assert.deepEqual(verdict.problems, production.assessment.problems);
+  assert.equal(verdict.ready, false);
+  assert.ok(verdict.skipped.includes("cove-production-performance-acceptance.yml"));
+  const failed = finalVerdict({
+    production,
+    children: [{ workflow: FINAL_CHILDREN[0].name, runId: 49996593581, passed: false }],
+  });
+  assert.ok(failed.problems.some((p) => p.includes("49996593581")));
+});
+
+test("only the reviewed fleet run with both full phases and all four verified ingresses qualifies", () => {
+  const phase = {
+    offered: 2000,
+    responses: 2000,
+    valid: 2000,
+    rows: Array(2000),
+    passed: true,
+    p95Ms: 599,
+    p99Ms: 799,
+    maxMs: 1500,
+  };
+  const proof = {
+    sha: "main-sha",
+    runId: "7",
+    passed: true,
+    diagnosticsPassed: true,
+    browser: { passed: true },
+    geography: {
+      passed: true,
+      cohorts: ["ORD", "LAX", "IAD", "DFW"].map((colo) => ({
+        passed: true,
+        rows: [{ requested: colo, colo }],
+      })),
+    },
+    sustained: [phase, phase],
+  };
+  const check = (changes) => verifyFleet({ ...proof, ...changes }, "main-sha", 7);
+  check({});
+  for (const change of [
+    { sha: "other" },
+    { runId: "8" },
+    { sustained: [phase] },
+    { geography: { passed: true, cohorts: proof.geography.cohorts.slice(1) } },
+  ])
+    assert.throws(() => check(change));
+  for (const change of [
+    { p95Ms: 600 },
+    { p99Ms: 800 },
+    { maxMs: 1501 },
+    { valid: 1999 },
+    { responses: 1999 },
+    { passed: false },
+  ])
+    assert.throws(() => check({ sustained: [phase, { ...phase, ...change }] }));
 });

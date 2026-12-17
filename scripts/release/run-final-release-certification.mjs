@@ -38,28 +38,80 @@ export const FINAL_CHILDREN = [
     phase: "final-performance",
   },
 ];
+const fleet = {
+  name: "cove-production-performance-acceptance.yml",
+  jobs: ["contract", "accept", "finalize"],
+  inputs: { confirm_production_performance: "true" },
+};
+export function verifyFleet(proof, sha, runId) {
+  assert.equal(proof.sha, sha);
+  assert.equal(proof.runId, String(runId));
+  assert.equal(proof.passed, true);
+  assert.equal(proof.diagnosticsPassed, true);
+  assert.equal(proof.browser.passed, true);
+  assert.equal(proof.geography.passed, true);
+  for (const colo of ["ORD", "LAX", "DFW", "IAD"])
+    assert.ok(
+      proof.geography.cohorts.some(
+        (c) =>
+          c.passed === true &&
+          c.rows.length > 0 &&
+          c.rows.every((r) => r.colo === colo && r.requested === colo),
+      ),
+      "Missing verified ingress " + colo,
+    );
+  assert.equal(proof.sustained.length, 2);
+  for (const phase of proof.sustained) {
+    assert.ok(
+      phase.passed === true &&
+        phase.offered === 2000 &&
+        phase.responses === 2000 &&
+        phase.valid === 2000 &&
+        phase.rows.length === 2000,
+    );
+    for (const key of ["p95Ms", "p99Ms", "maxMs"])
+      assert.ok(Number.isFinite(phase[key]) && phase[key] >= 0);
+    assert.ok(phase.p95Ms < 600 && phase.p99Ms < 800 && phase.maxMs <= 1500);
+  }
+}
+export function canRunChildren(production) {
+  return (
+    production?.deploymentVerified === true &&
+    production.assessment?.passed === true &&
+    production.assessment.problems?.length === 0
+  );
+}
 export function finalVerdict(report) {
   const problems = [...(report.production?.assessment?.problems || [])];
-  if (report.production?.assessment?.passed !== true)
-    problems.push("production_legal_and_commerce_readiness_unverified");
+  const skipped = [];
   if (report.production?.deploymentVerified !== true)
     problems.push("production_deployment_unverified");
-  if (
-    report.children?.length !== FINAL_CHILDREN.length ||
-    !FINAL_CHILDREN.every((task) =>
-      report.children.some((x) => x.workflow === task.name && x.passed === true),
-    )
-  )
-    problems.push("required_hosted_acceptance_incomplete");
-  if (report.performance?.passed !== true) problems.push("final_production_performance_unverified");
-  if (report.finalDeploymentVerified !== true)
-    problems.push("production_changed_during_campaign_or_final_recheck_missing");
+  else if (!canRunChildren(report.production) && !problems.length)
+    problems.push("production_readiness_unverified");
+  const children = report.children ?? [];
+  for (const task of FINAL_CHILDREN) {
+    const matches = children.filter((x) => x.workflow === task.name);
+    if (!matches.length) skipped.push(task.name);
+    else if (matches.length !== 1 || matches[0].passed !== true)
+      problems.push(task.name + (matches[0].runId ? " #" + matches[0].runId : "") + " failed");
+  }
+  if (children.some((x) => !FINAL_CHILDREN.some((t) => t.name === x.workflow)))
+    problems.push("unexpected_child");
+  if (report.performance?.reason || !report.performance) skipped.push(fleet.name);
+  else if (report.performance.passed !== true) problems.push(fleet.name + " failed");
+  if (report.finalDeploymentVerified !== true) {
+    if (!canRunChildren(report.production) && !children.length)
+      skipped.push("final_deployment_recheck");
+    else problems.push("production_changed_during_campaign_or_final_recheck_missing");
+  }
+  const ready = problems.length === 0 && skipped.length === 0;
   const witness =
     report.finalProduction?.assessment?.readiness?.commerce?.liveWitness ??
     report.production?.assessment?.readiness?.commerce?.liveWitness;
   return {
-    ready: problems.length === 0,
-    verdict: problems.length ? "NO-GO" : "RELEASE-READY",
+    ready,
+    skipped,
+    verdict: !ready ? "NO-GO" : "RELEASE-READY",
     problems: [...new Set(problems)],
     liveTransactionObservation: {
       requiredForRelease: false,
@@ -155,7 +207,7 @@ export async function certifyFinalRelease(env = process.env) {
     save();
   };
   const substantiveChildren = FINAL_CHILDREN.filter((task) => task.phase !== "final-performance");
-  await Promise.all(substantiveChildren.map(executeChild));
+  if (canRunChildren(report.production)) await Promise.all(substantiveChildren.map(executeChild));
   const substantive =
     report.production?.deploymentVerified === true &&
     report.production.assessment.passed &&
@@ -172,13 +224,23 @@ export async function certifyFinalRelease(env = process.env) {
         report.children.every((x) => x.passed),
         "Full real-catalog acceptance failed",
       );
-      execFileSync(process.execPath, ["scripts/performance/certify-public-production.mjs"], {
-        stdio: "inherit",
-        timeout: 900000,
-      });
-      report.performance = JSON.parse(
-        readFileSync("artifacts/final-release/performance.json", "utf8"),
-      );
+      const result = await runChild(fleet, sha);
+      report.performanceRun = result;
+      assert.ok(result.passed && result.runId, "Protected performance run failed or incomplete");
+      gh([
+        "run",
+        "download",
+        String(result.runId),
+        "-R",
+        "JibrilMohamud/cove",
+        "--name",
+        "cove-production-performance-acceptance",
+        "--dir",
+        dir + "/fleet",
+      ]);
+      const proof = JSON.parse(readFileSync(dir + "/fleet/performance.json", "utf8"));
+      verifyFleet(proof, sha, result.runId);
+      report.performance = { passed: true, runId: result.runId };
     } catch (error) {
       report.performance = { passed: false, error: error.message.split("\n")[0] };
     }
@@ -187,22 +249,23 @@ export async function certifyFinalRelease(env = process.env) {
       passed: false,
       reason: "substantive_release_prerequisites_failed; performance_runs_last",
     };
-  try {
-    const after = await verifyFinalProduction(env);
-    report.finalDeploymentVerified =
-      after.deploymentVerified &&
-      JSON.stringify(after.manifest) === JSON.stringify(report.production.manifest);
-    report.finalProduction = after;
-    const before = report.production.assessment;
-    report.production.assessment = {
-      ...before,
-      passed: before?.passed === true && after.assessment.passed === true,
-      problems: [...new Set([...(before?.problems || []), ...after.assessment.problems])],
-    };
-  } catch (error) {
-    report.finalDeploymentVerified = false;
-    report.finalDeploymentError = error.message;
-  }
+  if (canRunChildren(report.production))
+    try {
+      const after = await verifyFinalProduction(env);
+      report.finalDeploymentVerified =
+        after.deploymentVerified &&
+        JSON.stringify(after.manifest) === JSON.stringify(report.production.manifest);
+      report.finalProduction = after;
+      const before = report.production.assessment;
+      report.production.assessment = {
+        ...before,
+        passed: before?.passed === true && after.assessment.passed === true,
+        problems: [...new Set([...(before?.problems || []), ...after.assessment.problems])],
+      };
+    } catch (error) {
+      report.finalDeploymentVerified = false;
+      report.finalDeploymentError = error.message;
+    }
   report.finishedAt = new Date().toISOString();
   save();
   const verdict = finalVerdict(report);
@@ -216,7 +279,12 @@ export async function certifyFinalRelease(env = process.env) {
         "`\n\n" +
         (verdict.problems.length
           ? verdict.problems.map((x) => "- " + x).join("\n")
-          : "All required production and hosted checks passed.") +
+          : verdict.ready
+            ? "All required production and hosted checks passed."
+            : "Required evidence missing.") +
+        (verdict.skipped.length
+          ? "\n\nNot run or missing evidence: " + verdict.skipped.join(", ")
+          : "") +
         "\n\nLIVE payment/refund observation (not required for release): **" +
         verdict.liveTransactionObservation.status +
         "**\n",
