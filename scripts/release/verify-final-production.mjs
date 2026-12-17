@@ -24,7 +24,7 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
   const offer = value?.commerce?.activePublicDomainOffer;
   // An eligible text alone cannot certify a paid route. Match the exact
   // reviewed retail artifact and the live owner’s enforced scope.
-  const publicDomainReady =
+  const verifiedEdition =
     edition?.basis === "public-domain" &&
     edition.productId === "prd_gutenberg_105" &&
     edition.editionId === "ed_gutenberg_105" &&
@@ -33,7 +33,9 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
     edition.channel === "retail" &&
     edition.format === "ebook" &&
     edition.distributionSha256 ===
-      "cf4f9496acf9503d5db8cefb35328990a9327126d3b10d7637c20e686b1dc0c2" &&
+      "cf4f9496acf9503d5db8cefb35328990a9327126d3b10d7637c20e686b1dc0c2";
+  const publicDomainReady =
+    verifiedEdition &&
     offer?.scopeEnforced === true &&
     offer.assetVerified === true &&
     offer.currency === "USD" &&
@@ -53,7 +55,11 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
     !publicDomainReady &&
     (value?.positiveAuthorityReady !== true || !(value?.independentlyAuthorizedScopes > 0))
   )
-    problems.push("no_current_independent_positive_legal_authority");
+    problems.push(
+      verifiedEdition
+        ? "verified_public_domain_edition_missing_matching_retail_offer"
+        : "no_verified_public_domain_edition_or_current_license",
+    );
   if (value?.scheduledWork?.healthy !== true)
     problems.push("production_scheduled_reliability_unverified");
   if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");

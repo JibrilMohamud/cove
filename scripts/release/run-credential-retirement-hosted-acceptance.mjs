@@ -104,6 +104,7 @@ function gh(args) {
   return execFileSync("gh", args, {
     encoding: "utf8",
     timeout: 45000,
+    maxBuffer: 8 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
@@ -128,9 +129,12 @@ export async function runChild(task, sha) {
     "Child already active: " + task.name,
   );
   const known = new Set(prior.map((run) => run.id));
-  const fields = Object.entries({ reviewed_main_sha: sha, ...task.inputs }).flatMap(
-    ([key, value]) => ["-f", key + "=" + value],
-  );
+  // The performance workflow verifies GITHUB_SHA against main and the serving manifest.
+  const fields = Object.entries(
+    task.name === "cove-production-performance-acceptance.yml"
+      ? task.inputs
+      : { reviewed_main_sha: sha, ...task.inputs },
+  ).flatMap(([key, value]) => ["-f", key + "=" + value]);
   gh(["workflow", "run", task.name, "-R", repo, "--ref", "main", ...fields]);
   let id;
   for (let attempt = 0; attempt < 45; attempt++) {

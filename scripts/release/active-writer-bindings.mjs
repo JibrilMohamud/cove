@@ -35,6 +35,9 @@ export async function inspectActiveWriterBindings(get, base) {
 export async function inspectWorkerPreviewIsolation(get, base) {
   const value = await get(base + "/subdomain");
   if (typeof value?.enabled !== "boolean" || value?.previews_enabled !== false)
-    throw Error("writer_audit_version_preview_access_not_disabled");
+    throw Error(
+      "writer_audit_version_preview_access_not_disabled: " +
+        (base.match(/\/scripts\/([a-zA-Z0-9_-]+)$/)?.[1] ?? "unknown Worker"),
+    );
   return { versionPreviewsDisabled: true };
 }
