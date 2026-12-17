@@ -6,6 +6,7 @@
  * separately scoped QA credentials. One typed owner command is committed
  * through a private Durable Object, then replay/denial/cleanup are proved.
  */
+import {waitForBindingPropagation,reportBindingFailure} from "./qa-binding-preflight.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes} from "node:crypto";
 import {mkdtempSync,writeFileSync,rmSync,readFileSync} from "node:fs";
@@ -207,6 +208,7 @@ async function waitForBoundOwnerReadiness(client){
           headers:{"authorization":"Bearer "+client,"content-type":"application/json"},
           body:"{}",redirect:"error",signal:AbortSignal.timeout(10000)
         });
+        if(r.status===500)reportBindingFailure("biosync",{ray:r.headers.get("cf-ray"),noStore:r.headers.get("cache-control")==="no-store"});
         const body=r.status===200?await r.json().catch(()=>null):null;
         return {status:r.status,body,noStore:r.headers.get("cache-control")==="no-store"};
       }catch(error){
@@ -403,9 +405,11 @@ async function main(){
     gatewayDeployed=true;
     hostedPhase="gateway_deploy";
     await deployIsolatedQaWorker(gatewayConfig,gatewaySecrets);
+    const gatewayPublished=performance.now();
     hostedPhase="gateway_readiness";
     await waitForAuthenticatedGateway();
     hostedPhase="owner_binding_readiness";
+    await waitForBindingPropagation(gatewayPublished);
     await waitForBoundOwnerReadiness(client);
     hostedPhase="owner_commit";
     const first=await callOwner(command,client);

@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier -- Ephemeral private paid-owner proof; never route production or trust caller price. */
+import {waitForBindingPropagation,reportBindingFailure} from "./qa-binding-preflight.mjs";
 import assert from "node:assert/strict";
 import {cohortTimesPass} from "../performance/canonical-stage-thresholds.mjs";
 import fs from "node:fs";
@@ -572,6 +573,7 @@ try {
   callerCreated=true;
   await deploy(callerCfg,{COVE_LEGAL_QA_GATE:gate,COVE_RIGHTS_OWNER_SECRET:secret,
     COVE_LEGAL_WRITER_SECRET:writerSecret});
+  const callerPublished=performance.now();
   await verifySecrets(callerName,["COVE_LEGAL_QA_GATE","COVE_RIGHTS_OWNER_SECRET",
     "COVE_LEGAL_WRITER_SECRET"]);
   await readyOwner();
@@ -696,8 +698,13 @@ try {
   // Require two uninterrupted clean 32-way waves across ALL routes before
   // beginning the unchanged 1/4/8/16/32 measured samples. Never retry or
   // discard a sample inside the acceptance waves, and never replay a write.
+  await waitForBindingPropagation(callerPublished);
   const ingressReadiness=await stabilizePrivatePaidQaIngress({
-    probe:post,sleep:pause,nativeInput
+    probe:async(route,body)=>{
+      const result=await post(route,body);
+      if(result.status===500)reportBindingFailure("paid",result);
+      return result;
+    },sleep:pause,nativeInput
   });
   console.log("COVE_PAID_QA_INGRESS_READY "+JSON.stringify(ingressReadiness));
 
