@@ -118,3 +118,36 @@ test("diagnostic failure preserves latency evidence when no fleet was admitted",
     "Chicago p75=952ms",
   ]);
 });
+
+test("city alone cannot certify ingress and a slow qualified probe still fails", async () => {
+  const { targets, assessIngress } = await import("./certify-public-production.mjs");
+  assert.deepEqual(
+    targets.map((t) => t.colo),
+    ["ORD", "LAX", "IAD", "DFW"],
+  );
+  for (const t of targets) {
+    const rows = Array.from({ length: 4 }, () => ({
+      ...t,
+      country: "US",
+      ray: "0123456789abcdef-" + t.colo,
+      ttfbMs: 100,
+      valid: true,
+      launchDelayMs: 0,
+    }));
+    assert.equal(assessIngress(t, rows).status, "PASS");
+    assert.equal(
+      assessIngress(
+        t,
+        rows.map((x) => ({ ...x, colo: "ATL" })),
+      ).status,
+      "INCONCLUSIVE",
+    );
+    assert.equal(
+      assessIngress(
+        t,
+        rows.map((x) => ({ ...x, ttfbMs: 950 })),
+      ).status,
+      "FAIL",
+    );
+  }
+});
