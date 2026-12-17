@@ -116,103 +116,146 @@ export function geographicRequest(locations) {
   };
 }
 
+// Feasibility #20 source profiles. A source city alone cannot attest edge ingress.
+export const targets = [
+  { city: "Chicago", colo: "ORD", asn: 36352, ip: 4 },
+  { city: "Los Angeles", colo: "LAX", asn: 36352, ip: 6 },
+  { city: "Ashburn", colo: "IAD", asn: 31898, ip: 4 },
+  { city: "Dallas", colo: "DFW", asn: 36352, ip: 4 },
+];
+export function assessIngress(target, rows) {
+  const metrics = assessPublicSamples(rows, 4);
+  const qualified =
+    rows.length === 4 &&
+    rows.every(
+      (r) =>
+        r.city === target.city &&
+        r.country === "US" &&
+        r.asn === target.asn &&
+        r.colo === target.colo &&
+        r.ray,
+    );
+  return {
+    ...metrics,
+    city: target.city,
+    requested: target.colo,
+    qualified,
+    status: !qualified ? "INCONCLUSIVE" : metrics.passed ? "PASS" : "FAIL",
+    passed: qualified && metrics.passed,
+  };
+}
 async function geographic() {
   const endpoint = "https://api.globalping.io/v1/measurements",
-    cities = ["Chicago", "Los Angeles", "Ashburn", "Dallas"],
+    measurementIds = [],
+    first = new Map(),
     rounds = [];
-  let locations = cities.map((city) => ({ country: "US", city, limit: 1 }));
-  const measurementIds = [];
   for (let round = 0; round < 4; round++) {
     if (round === 2) await pause(65000);
-    const created = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(geographicRequest(locations)),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (created.status !== 202) {
-      const detail = (await created.text()).slice(0, 500);
-      throw Error("Globalping creation HTTP " + created.status + ": " + detail);
-    }
-    const { id } = await created.json();
-    assert.match(id || "", /^[a-zA-Z0-9-]{10,100}$/);
-    assert.ok(!measurementIds.includes(id), "Repeated geographic measurement");
-    measurementIds.push(id);
-    let completed;
-    for (let i = 0; i < 45; i++) {
-      await pause(1000);
-      const r = await fetch(endpoint + "/" + id, { signal: AbortSignal.timeout(20000) });
-      assert.equal(r.status, 200);
-      const m = await r.json();
-      if (m.status !== "in-progress") {
-        completed = m;
-        break;
-      }
-    }
-    assert.ok(
-      completed?.status === "finished" && completed.results?.length === 4,
-      "Geographic request missing or measurement incomplete",
+    rounds.push(
+      await Promise.all(
+        targets.map(async (target) => {
+          const locations =
+            round === 0
+              ? [{ country: "US", city: target.city, asn: target.asn, limit: 1 }]
+              : first.get(target.colo);
+          const created = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              ...geographicRequest(locations),
+              measurementOptions: {
+                ...geographicRequest(locations).measurementOptions,
+                ...(round === 0 ? { ipVersion: target.ip } : {}),
+              },
+            }),
+            signal: AbortSignal.timeout(20000),
+          });
+          if (created.status !== 202) {
+            const detail = (await created.text()).slice(0, 500);
+            throw Error("Globalping creation HTTP " + created.status + ": " + detail);
+          }
+          const { id } = await created.json();
+          assert.match(id || "", /^[a-zA-Z0-9-]{10,100}$/);
+          assert.ok(!measurementIds.includes(id), "Repeated geographic measurement");
+          measurementIds.push(id);
+          let completed;
+          for (let i = 0; i < 45; i++) {
+            await pause(1000);
+            const r = await fetch(endpoint + "/" + id, { signal: AbortSignal.timeout(20000) });
+            assert.equal(r.status, 200);
+            const m = await r.json();
+            if (m.status !== "in-progress") {
+              completed = m;
+              break;
+            }
+          }
+          assert.ok(
+            completed?.status === "finished" && completed.results?.length === 1,
+            "Geographic request missing or measurement incomplete",
+          );
+          const rows = completed.results.map(({ probe, result }) => {
+            const t = result.timings || {},
+              parts = [t.dns ?? 0, t.tcp, t.tls ?? 0, t.firstByte];
+            const headers = Object.fromEntries(
+              Object.entries(result.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
+            );
+            return {
+              city: probe.city,
+              asn: probe.asn,
+              requested: target.colo,
+              country: probe.country,
+              colo: String(headers["cf-ray"] || "")
+                .split("-")
+                .at(-1),
+              ray: safeCloudflareRay(new Headers({ "cf-ray": String(headers["cf-ray"] || "") })),
+              status: result.statusCode,
+              providerTimings: {
+                dns: t.dns,
+                tcp: t.tcp,
+                tls: t.tls,
+                firstByte: t.firstByte,
+                download: t.download,
+                total: t.total,
+              },
+              serverTiming: String(headers["server-timing"] || "")
+                .split(",")
+                .map((part) => part.trim())
+                .filter((part) =>
+                  /^(?:cove_[a-z0-9_]+|cfEdge|cfWorker|cfOrigin);dur=[0-9]+(?:\.[0-9]+)?$/.test(
+                    part,
+                  ),
+                )
+                .join(", "),
+              ttfbMs: parts.every((x) => Number.isFinite(x) && x >= 0)
+                ? parts.reduce((a, b) => a + b, 0)
+                : null,
+              valid:
+                result.status === "finished" &&
+                result.statusCode === 200 &&
+                result.tls?.authorized === true &&
+                String(headers["content-type"] || "").includes("text/html") &&
+                /cove/i.test(result.rawBody || ""),
+              launchDelayMs: 0,
+            };
+          });
+
+          if (round === 0) first.set(target.colo, id);
+          return rows[0];
+        }),
+      ),
     );
-    const rows = completed.results.map(({ probe, result }) => {
-      const t = result.timings || {},
-        parts = [t.dns ?? 0, t.tcp, t.tls ?? 0, t.firstByte];
-      const headers = Object.fromEntries(
-        Object.entries(result.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
-      );
-      return {
-        city: probe.city,
-        country: probe.country,
-        colo: String(headers["cf-ray"] || "")
-          .split("-")
-          .at(-1),
-        ray: safeCloudflareRay(new Headers({ "cf-ray": String(headers["cf-ray"] || "") })),
-        status: result.statusCode,
-        providerTimings: {
-          dns: t.dns,
-          tcp: t.tcp,
-          tls: t.tls,
-          firstByte: t.firstByte,
-          download: t.download,
-          total: t.total,
-        },
-        serverTiming: String(headers["server-timing"] || "")
-          .split(",")
-          .map((part) => part.trim())
-          .filter((part) =>
-            /^(?:cove_[a-z0-9_]+|cfEdge|cfWorker|cfOrigin);dur=[0-9]+(?:\.[0-9]+)?$/.test(part),
-          )
-          .join(", "),
-        ttfbMs: parts.every((x) => Number.isFinite(x) && x >= 0)
-          ? parts.reduce((a, b) => a + b, 0)
-          : null,
-        valid:
-          result.status === "finished" &&
-          result.statusCode === 200 &&
-          result.tls?.authorized === true &&
-          String(headers["content-type"] || "").includes("text/html") &&
-          /cove/i.test(result.rawBody || ""),
-        launchDelayMs: 0,
-      };
-    });
-    assert.ok(
-      cities.every((city) => rows.some((r) => r.city === city && r.country === "US")),
-      "Required independent US source cities missing",
-    );
-    rounds.push(rows);
-    locations = measurementIds[0];
   }
-  const cohorts = cities.map((city) => ({
-    city,
-    ...assessPublicSamples(
-      rounds.flat().filter((x) => x.city === city),
-      4,
+  const cohorts = targets.map((t) =>
+    assessIngress(
+      t,
+      rounds.flat().filter((x) => x.requested === t.colo),
     ),
-  }));
+  );
   return {
     source: "globalping-direct-public-https",
-    sourceCities: cities,
+    sourceCities: targets.map((t) => t.city),
     measurementIds,
-    ingressColos: [...new Set(rounds.flat().map((x) => x.colo))],
+    ingressColos: [...new Set(rounds.flat().map((r) => r.colo))],
     cohorts,
     passed: cohorts.every((x) => x.passed),
   };
