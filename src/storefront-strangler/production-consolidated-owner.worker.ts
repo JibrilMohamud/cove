@@ -46,8 +46,14 @@ import {
   bindRecoveryAudioScope,
   quarantineLegacyAudioRoute,
   productionOwnerConfigured,
+  productionPositiveConfigured,
+  productionPositiveReady,
   productionQuarantineConfigured,
   productionQuarantineReady,
+  productionServingConfigured,
+  productionServingReady,
+  positiveCommerceCommand,
+  positiveCommerceRoute,
   quarantineNegativeCommand,
   quarantineBusinessRoute,
   QUARANTINE_STATUS,
@@ -162,7 +168,7 @@ type Env = LegalEnv &
     COVE_CATALOG_SHADOW_SOURCE_TOKEN_SHA256?: string;
   };
 function maintenanceEnrollmentEnv(env: Env): Env {
-  return productionQuarantineConfigured(env) ? { ...env, COVE_RIGHTS_OWNER_ENABLED: "0" } : env;
+  return productionServingConfigured(env) ? { ...env, COVE_RIGHTS_OWNER_ENABLED: "0" } : env;
 }
 type Port = { fetch(request: Request): Promise<Response> };
 type Storage = { sql: AuthoritySql; transactionSync<T>(fn: () => T): T };
@@ -259,7 +265,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false, workload =
     territory: "US",
     currency: "USD",
   });
-  if (productionQuarantineConfigured(env)) bindProductionQuarantineBusinessDb(db, env);
+  if (productionServingConfigured(env)) bindProductionQuarantineBusinessDb(db, env);
   if (env.COVE_OPS_HTTP_BUFFER_ENABLED === "1" && env.OPS_HTTP_BUFFER)
     bindHttpAuditBuffer(db, env.OPS_HTTP_BUFFER);
   return {
@@ -311,7 +317,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           env.COVE_PRODUCTION_STOREFRONT_READ_ENABLED !== "1" ||
           env.COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT !== "fetch-v2" ||
           env.FORE_ENVIRONMENT !== "production" ||
-          !productionQuarantineConfigured(env) ||
+          !productionServingConfigured(env) ||
           typeof env.COVE_STOREFRONT_READ_LIMITER?.limit !== "function" ||
           typeof raw !== "string" || raw.length>4096) return refuse();
       const ip = JSON.parse(raw)?.ip;
@@ -321,9 +327,9 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
         indexBaselineAllows(sql);
         this.#indexed=true;
       }
-      if(!productionQuarantineReady(env,sql))return refuse();
+      if(!productionServingReady(env,sql))return refuse();
       const result=await this.#shelf.read(env,sql,raw);
-      if(!productionQuarantineReady(env,sql))return refuse();
+      if(!productionServingReady(env,sql))return refuse();
       return result;
     } catch(error) {
       const failure=bootstrapFailureKind(error);
@@ -471,7 +477,10 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       },
       commerce: {
         enabled:
-          !quarantine && productionOwnerConfigured(env) && env.COVE_RIGHTS_OWNER_ENABLED === "1",
+          !quarantine &&
+          productionPositiveConfigured(env) &&
+          !!productionPositiveReady(env, sql) &&
+          env.COVE_RIGHTS_OWNER_ENABLED === "1",
         liveConfigured:
           env.STRIPE_LIVEMODE === "true" &&
           /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY || "") &&
@@ -484,15 +493,22 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
     const env = this.env as Env;
     return (
       productionOwnerConfigured(env) &&
-      (!productionQuarantineConfigured(env) ||
-        !!productionQuarantineReady(env, this.ctx.storage.sql as AuthoritySql))
+      (!productionServingConfigured(env) ||
+        !!productionServingReady(env, this.ctx.storage.sql as AuthoritySql))
     );
   }
   protected override async ownerRuntimeAdmission(request: Request): Promise<boolean> {
     const env = this.env as Env;
+    const sql = this.ctx.storage.sql as AuthoritySql;
+    if (productionPositiveConfigured(env))
+      return (
+        !!productionPositiveReady(env, sql) &&
+        productionOwnerInternalRequest(request, env.COVE_RIGHTS_OWNER_SECRET!) &&
+        (quarantineNegativeCommand(request) || positiveCommerceCommand(request))
+      );
     if (!productionQuarantineConfigured(env)) return super.ownerRuntimeAdmission(request);
     return (
-      !!productionQuarantineReady(env, this.ctx.storage.sql as AuthoritySql) &&
+      !!productionQuarantineReady(env, sql) &&
       productionOwnerInternalRequest(request, env.COVE_RIGHTS_OWNER_SECRET!) &&
       quarantineNegativeCommand(request)
     );
@@ -518,14 +534,14 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
     // that the production positive-rights owner is disabled.
     if (route === "/__cove/legal-owner/attest-disabled") return super.fetch(request);
     if (!productionOwnerInternalRequest(request, env.COVE_RIGHTS_OWNER_SECRET!)) return refuse(401);
-    if (productionQuarantineConfigured(env)) {
+    if (productionServingConfigured(env)) {
       const storage = this.ctx.storage as unknown as Storage;
       createCurrentLegalOwnerServiceSchema(storage);
       if (route === QUARANTINE_STATUS)
-        return reply({ ready: !!productionQuarantineReady(env, storage.sql) });
+        return reply({ ready: !!productionServingReady(env, storage.sql) });
       if (
         !route.startsWith(CURRENT_LEGAL_BASELINE_PREFIX) &&
-        !productionQuarantineReady(env, storage.sql)
+        !productionServingReady(env, storage.sql)
       )
         return refuse();
       if (
@@ -568,6 +584,8 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
         }
       }
       if (quarantineNegativeCommand(request)) return super.fetch(request);
+      if (productionPositiveConfigured(env) && positiveCommerceCommand(request))
+        return super.fetch(request);
     }
     if (route === "/account/private-action") {
       try {
@@ -718,7 +736,9 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               return this.fetch(request);
             },
           };
-          if (productionQuarantineConfigured(env) && ["* * * * *", "*/5 * * * *"].includes(x.cron)) {
+          // Positive catalog ingestion has its own future enrollment; both
+          // serving modes keep it held.
+          if (productionServingConfigured(env) && ["* * * * *", "*/5 * * * *"].includes(x.cron)) {
             sql.exec(
               "CREATE TABLE IF NOT EXISTS cove_production_schedule_holds(cron TEXT NOT NULL,slot INTEGER NOT NULL,operation TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(cron,slot,operation)) WITHOUT ROWID",
             );
@@ -911,7 +931,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         ctx,
       );
     };
-    if (productionQuarantineConfigured(env)) {
+    if (productionServingConfigured(env)) {
       const status = await ownerCall(env, QUARANTINE_STATUS, {});
       if (status.status !== 200 || ((await status.json()) as { ready?: unknown }).ready !== true)
         return refuse();
@@ -1204,7 +1224,12 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         "POST /api/fore/sync/push",
         "POST /api/fore/sync/pull",
       ].includes(request.method + " " + path);
-      if (!customer && !recordingAudio && !quarantineBusinessRoute(request))
+      if (
+        !customer &&
+        !recordingAudio &&
+        !quarantineBusinessRoute(request) &&
+        !(productionPositiveConfigured(env) && positiveCommerceRoute(request))
+      )
         return quarantineUnavailable();
     } else if (!maintenanceBusinessRoute(request)) return refuse();
     // Original authenticated handler, original legal/commerce SQL fences,
@@ -1216,7 +1241,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), discoveryReads),
       this.ctx,
     );
-    if (discoveryReads && productionQuarantineConfigured(env) && response.ok &&
+    if (discoveryReads && productionServingConfigured(env) && response.ok &&
       new URL(request.url).pathname.startsWith("/api/fore/authors/")) {
       const data = await response.json() as {bibliography:CatalogBook[];upcoming:CatalogBook[]};
       const books = [...data.bibliography,...data.upcoming];
@@ -1229,7 +1254,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       return recoveryJson({...data,bibliography:visible(data.bibliography),upcoming:visible(data.upcoming)});
     }
     if (
-      productionQuarantineConfigured(env) &&
+      productionServingConfigured(env) &&
       request.method === "GET" &&
       new URL(request.url).pathname === "/api/fore/account"
     ) {
@@ -1257,7 +1282,7 @@ export class CoveCatalogShadowSource extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     const env = this.env;
     if (
-      !productionQuarantineConfigured(env) ||
+      !productionServingConfigured(env) ||
       env.COVE_CATALOG_SHADOW_SOURCE_ENABLED !== "1" ||
       !env.PRIMARY_DB
     ) return refuse();
@@ -1282,7 +1307,7 @@ export default {
       ].includes(route)
     ) {
       if (
-        (env.COVE_RIGHTS_OWNER_ENABLED !== "0" && !productionQuarantineConfigured(env)) ||
+        (env.COVE_RIGHTS_OWNER_ENABLED !== "0" && !productionServingConfigured(env)) ||
         env.COVE_RIGHTS_OWNER_TEST_EXPIRES_AT ||
         env.COVE_SSR_STAGING === "1" ||
         env.FORE_ENVIRONMENT !== "production"
@@ -1385,7 +1410,7 @@ export default {
       );
     }
     if (controller.cron === "* * * * *" && env.COVE_CATALOG_QUERY_REFRESH_ENABLED === "1") {
-      if (!productionQuarantineConfigured(env) || env.COVE_CATALOG_QUERY_DB_ID !== REFRESH_DB_ID ||
+      if (!productionServingConfigured(env) || env.COVE_CATALOG_QUERY_DB_ID !== REFRESH_DB_ID ||
         !env.PRIMARY_DB || !env.CATALOG_QUERY_DB || env.PRIMARY_DB === env.CATALOG_QUERY_DB)
         throw Error("catalog_refresh_not_enrolled");
       const result = await refreshCatalogQueryTick(env.PRIMARY_DB, env.CATALOG_QUERY_DB);
