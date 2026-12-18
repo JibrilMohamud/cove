@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier -- Owner-confirmed staged Stripe status transitions, never raw D1 fallback. */
+import {ownerCommerceCertified} from "./owner-commerce-certification";
 import type {CoveEnv} from "../features/fore/api.server";
 import {ApiError} from "../features/fore/service";
-import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";
 import {dispatchCanonicalOwnerCommand} from "./canonical-owner-command-gateway";
 
 type Status="processing"|"authorized"|"payment_failed"|"canceled";
@@ -9,9 +9,7 @@ export async function updateStageOwnerPaymentState(env:CoveEnv,command:{
   orderId:string;paymentIntentId:string;state:Status;failureCode:string|null;
 }){
   if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1"||
-     env.COVE_SSR_STAGING!=="1"||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1"||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID)||
+     !ownerCommerceCertified(env)||
      !/^[a-f0-9]{64}$/.test(env.COVE_RIGHTS_OWNER_SECRET||"")||
      !env.LEGAL_AUTHORITY?.getByName)
     throw new ApiError(503,"Stripe payment-state owner is not certified.");

@@ -43,6 +43,7 @@ import {
 } from "./current-legal-owner-baseline";
 import {
   bindProductionQuarantineBusinessDb,
+  bindProductionPositiveCommerceDb,
   bindRecoveryAudioScope,
   quarantineLegacyAudioRoute,
   productionOwnerConfigured,
@@ -266,6 +267,10 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false, workload =
     currency: "USD",
   });
   if (productionServingConfigured(env)) bindProductionQuarantineBusinessDb(db, env);
+  // Positive mode: the owner itself certifies its facade for owner-first
+  // commerce and routes the backend's commerce through owner commands.
+  const positive = productionPositiveConfigured(env);
+  if (positive) bindProductionPositiveCommerceDb(db, env);
   if (env.COVE_OPS_HTTP_BUFFER_ENABLED === "1" && env.OPS_HTTP_BUFFER)
     bindHttpAuditBuffer(db, env.OPS_HTTP_BUFFER);
   return {
@@ -274,6 +279,7 @@ function nativeBusinessEnv(env: Env, owner: Port, batchReads = false, workload =
     COVE_QA_SCHEDULE_OWNER_ENABLED: "0",
     COVE_PUBLICATION_COMMANDS_ENABLED: "0",
     COVE_QA_OWNER_UNBOUND_READ_ENABLED: "0",
+    COVE_LEGAL_CONSUMER_STAGE_ENABLED: positive ? "1" : "0",
   } as BackendEnv;
 }
 function ownerCall(env: Env, path: string, value: unknown) {

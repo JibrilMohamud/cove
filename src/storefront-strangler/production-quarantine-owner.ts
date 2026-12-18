@@ -1,4 +1,3 @@
-/* eslint-disable prettier/prettier -- explicit recovery route allowlist */
 import {
   maintenanceBusinessRoute,
   productionPersistenceEnrolled,
@@ -387,4 +386,19 @@ export function positiveCommerceRoute(request: Request) {
     (m === "GET" && /^\/orders\/[A-Za-z0-9_-]{1,160}$/.test(path)) ||
     (m === "POST" && /^\/orders\/[A-Za-z0-9_-]{1,160}\/cancel$/.test(path))
   );
+}
+
+const positiveCommerceDatabases = new WeakSet<object>();
+/** Owner-minted capability: this business facade belongs to an enrolled
+ * positive production owner with live legal authority. Only the owner's own
+ * native business environment can create it; request fields, bindings or
+ * configurable primary IDs cannot. */
+export function bindProductionPositiveCommerceDb<T extends object>(db: T, env: QuarantineEnv): T {
+  if (!productionPositiveConfigured(env) || !hasProductionQuarantineBusinessDb(db))
+    throw Error("production_positive_commerce_context_required");
+  positiveCommerceDatabases.add(db);
+  return db;
+}
+export function hasProductionPositiveCommerceDb(db: unknown): boolean {
+  return !!db && typeof db === "object" && positiveCommerceDatabases.has(db);
 }
