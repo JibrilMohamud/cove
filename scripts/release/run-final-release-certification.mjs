@@ -1,3 +1,8 @@
+import {
+  assessIngress,
+  assessPublicSamples,
+  targets,
+} from "../performance/certify-public-production.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -50,16 +55,27 @@ export function verifyFleet(proof, sha, runId) {
   assert.equal(proof.diagnosticsPassed, true);
   assert.equal(proof.browser.passed, true);
   assert.equal(proof.geography.passed, true);
-  for (const colo of ["ORD", "LAX", "DFW", "IAD"])
+  assert.equal(proof.geography.cohorts.length, targets.length);
+  for (const target of targets) {
+    const cohort = proof.geography.cohorts.find((c) => c.requested === target.colo);
+    const route = proof.geography.routes.find((r) => r?.colo === target.colo);
+    assert.ok(cohort?.passed === true && route && Number.isSafeInteger(route.asn));
     assert.ok(
-      proof.geography.cohorts.some(
-        (c) =>
-          c.passed === true &&
-          c.rows.length > 0 &&
-          c.rows.every((r) => r.colo === colo && r.requested === colo),
+      cohort.rows.every(
+        (r) =>
+          r.requested === target.colo &&
+          r.status === 200 &&
+          r.address === route.address &&
+          r.chargedDns === route.dns &&
+          /^[a-f0-9]{16}-[A-Z]{3}$/i.test(r.ray) &&
+          r.ray.endsWith("-" + target.colo),
       ),
-      "Missing verified ingress " + colo,
     );
+    assert.ok(
+      assessIngress({ ...target, asn: route.asn }, cohort.rows).passed,
+      "Missing verified ingress " + target.colo,
+    );
+  }
   assert.equal(proof.sustained.length, 2);
   for (const phase of proof.sustained) {
     assert.ok(
@@ -69,9 +85,22 @@ export function verifyFleet(proof, sha, runId) {
         phase.valid === 2000 &&
         phase.rows.length === 2000,
     );
-    for (const key of ["p95Ms", "p99Ms", "maxMs"])
-      assert.ok(Number.isFinite(phase[key]) && phase[key] >= 0);
-    assert.ok(phase.p95Ms < 600 && phase.p99Ms < 800 && phase.maxMs <= 1500);
+    assert.ok(
+      phase.rows.every(
+        (r, i) =>
+          r.slot === i &&
+          r.status === 200 &&
+          r.valid === true &&
+          r.htmlContentType === true &&
+          Number.isInteger(r.cards) &&
+          r.cards > 0 &&
+          Number.isFinite(r.launchDelayMs) &&
+          r.launchDelayMs >= 0,
+      ),
+    );
+    const measured = assessPublicSamples(phase.rows, 2000, { sustained: true });
+    assert.ok(measured.passed);
+    for (const key of ["p95Ms", "p99Ms", "maxMs"]) assert.equal(phase[key], measured[key]);
   }
 }
 export function canRunChildren(production) {

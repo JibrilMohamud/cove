@@ -8,7 +8,7 @@ import {
   canRunChildren,
 } from "./run-final-release-certification.mjs";
 import { assessProductionReadiness, readOwnerReadiness } from "./verify-final-production.mjs";
-import { assessPublicSamples } from "../performance/certify-public-production.mjs";
+import { assessPublicSamples, targets } from "../performance/certify-public-production.mjs";
 
 test("TEST children, writer exclusivity and complete quarantine cannot imply commercial readiness", () => {
   const readiness = assessProductionReadiness({
@@ -320,11 +320,19 @@ test("only the reviewed fleet run with both full phases and all four verified in
     offered: 2000,
     responses: 2000,
     valid: 2000,
-    rows: Array(2000),
+    rows: Array.from({ length: 2000 }, (_, slot) => ({
+      slot,
+      status: 200,
+      valid: true,
+      htmlContentType: true,
+      cards: 1,
+      launchDelayMs: 0,
+      ttfbMs: slot < 1900 ? 599 : slot < 1980 ? 799 : 1499,
+    })),
     passed: true,
     p95Ms: 599,
     p99Ms: 799,
-    maxMs: 1500,
+    maxMs: 1499,
   };
   const proof = {
     sha: "main-sha",
@@ -334,15 +342,38 @@ test("only the reviewed fleet run with both full phases and all four verified in
     browser: { passed: true },
     geography: {
       passed: true,
-      cohorts: ["ORD", "LAX", "IAD", "DFW"].map((colo) => ({
+      routes: targets.map((t) => ({ ...t, address: "192.0.2.1", dns: 4 })),
+      cohorts: targets.map(({ city, asn, colo }) => ({
+        requested: colo,
         passed: true,
-        rows: [{ requested: colo, colo }],
+        rows: Array.from({ length: 4 }, () => ({
+          requested: colo,
+          colo,
+          city,
+          asn,
+          country: "US",
+          ray: "0123456789abcdef-" + colo,
+          status: 200,
+          address: "192.0.2.1",
+          chargedDns: 4,
+          valid: true,
+          launchDelayMs: 0,
+          ttfbMs: 100,
+        })),
       })),
     },
     sustained: [phase, phase],
   };
   const check = (changes) => verifyFleet({ ...proof, ...changes }, "main-sha", 7);
   check({});
+  for (const rows of [
+    proof.geography.cohorts[0].rows.slice(1),
+    proof.geography.cohorts[0].rows.map((r) => ({ ...r, ttfbMs: 651 })),
+  ]) {
+    const geography = structuredClone(proof.geography);
+    geography.cohorts[0].rows = rows;
+    assert.throws(() => check({ geography }));
+  }
   for (const change of [
     { sha: "other" },
     { runId: "8" },
@@ -353,7 +384,9 @@ test("only the reviewed fleet run with both full phases and all four verified in
   for (const change of [
     { p95Ms: 600 },
     { p99Ms: 800 },
-    { maxMs: 1501 },
+    { maxMs: 1500 },
+    { rows: phase.rows.map((r, i) => (i ? r : { ...r, ttfbMs: 1500 })) },
+    { rows: phase.rows.map((r, i) => (i ? r : { ...r, slot: 1 })) },
     { valid: 1999 },
     { responses: 1999 },
     { passed: false },
