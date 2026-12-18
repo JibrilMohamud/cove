@@ -84,6 +84,10 @@ export async function releasePositiveOwner({
   bundle,
   pause = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = (x) => console.log(JSON.stringify(x)),
+  // The maintenance credential's expiry. Sealing, activation, rehearsal and
+  // any restore must all finish while it is still valid.
+  credentialExpiresAtMs = Infinity,
+  now = () => Date.now(),
 }) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const state = { schema: "cove.production-positive-owner-release.v1", sha, steps: [] };
@@ -237,11 +241,21 @@ export async function releasePositiveOwner({
     let r = await probe("public-domain-refresh", { force: true, seal: false });
     for (let i = 0; r.state !== "ready-to-seal"; i++) {
       assert.ok(i < 2000, "Public-domain preparation did not converge");
+      // Stop before sealing while a restore is still certainly possible.
+      // Preparation persists in the owner, so a rerun resumes from here.
+      assert.ok(
+        credentialExpiresAtMs - now() > 25 * 60 * 1000,
+        "Maintenance window exhausted before sealing; rerun with a fresh credential resumes preparation",
+      );
       if (i % 10 === 0) log({ event: "public_domain_prepare", ...r });
       r = await probe("public-domain-refresh", { force: false, seal: false });
     }
     state.prepared = r;
     save();
+    assert.ok(
+      credentialExpiresAtMs - now() > 25 * 60 * 1000,
+      "Maintenance window too short to seal",
+    );
     // Seal and switch modes back to back.
     sealed = await probe("public-domain-seal", { generation: r.generation });
     state.sealed = sealed;
@@ -323,5 +337,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     return result;
   };
   const bundle = readFileSync(".output/production-consolidation/owner.mjs", "utf8");
-  console.log(JSON.stringify(await releasePositiveOwner({ request, sha, directory, bundle })));
+  const credentialExpiresAtMs = Date.parse(process.env.COVE_MAINTENANCE_EXPIRES_ON || "");
+  assert.ok(Number.isFinite(credentialExpiresAtMs), "Verified maintenance expiry required");
+  console.log(
+    JSON.stringify(
+      await releasePositiveOwner({ request, sha, directory, bundle, credentialExpiresAtMs }),
+    ),
+  );
 }
