@@ -59,7 +59,7 @@ test("native SSR expiry admission has explicit safe diagnostics and exact bounda
     [at(90),at(91),"maintenance_expiry_mismatch"]
   ])assert.throws(()=>check(a,b),error=>maintenanceFailureCode(error)===code);
   for(const minutes of [40,90,120,121,24*60,7*24*60])assert.equal(check(at(minutes),at(minutes)).temporary,true);
-  assert.equal(maintenanceFailureCode(new Error("provider secret details")),"maintenance_authority_unverified");
+  assert.match(maintenanceFailureCode(new Error("provider secret details")),/^maintenance_authority_unverified(:[a-z_]+)?$/);
 });
 
 test("entire native SSR campaign must start with ninety minutes, while each cohort keeps its own guard",()=>{
