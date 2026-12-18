@@ -29,10 +29,11 @@ assert.match(checkoutOwner,/const stored=await env\.PRIMARY_DB\.prepare\(/);
 assert.match(checkoutOwner,/owner_checkout_quote_commit_unconfirmed/);
 assert.match(gateway,/"commerce.create-quote":\{path:"\/commercial\/checkout\/create-quote"/);
 assert.match(gateway,/case "commerce.create-quote":[\s\S]{0,1000}canonical_command_receipt_mismatch/);
-assert.match(port,/!isReviewedPaidQaPrimary\(env\.COVE_LEGAL_WRITER_PRIMARY_ID\)/);
-assert.match(port,/import \{isReviewedPaidQaPrimary\} from "\.\/reviewed-paid-qa-primary"/);
+// One shared predicate: reviewed QA primary under the staging write lock,
+// or the capability only an enrolled positive production owner mints.
+assert.match(port,/!ownerCommerceCertified\(env\)/);
+assert.match(port,/import \{ ?ownerCommerceCertified ?\} from "\.\/owner-commerce-certification"/);
 assert.doesNotMatch(port,/const QA_IDS|5e3a6b69|7c7ab994/);
-assert.match(port,/COVE_CANONICAL_LEGAL_WRITE_LOCK/);
 assert.match(port,/throw new ApiError\(503,"Canonical checkout quote could not be verified or persisted/);
 assert.doesNotMatch(port,/env\.DB\s*\.\s*prepare|env\.DB\s*\.\s*batch/);
-console.log("PASS: owner-enrolled checkout quote, tax and billing evidence have one QA owner path; production legacy untouched.");
+console.log("PASS: owner-enrolled checkout quote, tax and billing evidence have one certified owner path; production legacy untouched.");

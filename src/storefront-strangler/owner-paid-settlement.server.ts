@@ -1,13 +1,11 @@
 /* eslint-disable prettier/prettier -- A fixed domain command; no caller-side settlement fallback. */
+import {ownerCommerceCertified} from "./owner-commerce-certification";
 import type {CoveEnv} from "../features/fore/api.server";
 import {ApiError} from "../features/fore/service";
-import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";
 import {dispatchCanonicalOwnerCommand,CanonicalSettlementRefusal} from "./canonical-owner-command-gateway";
 
 function settlementPort(env:CoveEnv){
-  if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1"||env.COVE_SSR_STAGING!=="1"||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1"||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID)||
+  if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1"||!ownerCommerceCertified(env)||
      !env.LEGAL_AUTHORITY?.getByName)throw new ApiError(503,"Payment owner is not certified.");
   return env.LEGAL_AUTHORITY.getByName("cove-staged-legal-global-v1");
 }

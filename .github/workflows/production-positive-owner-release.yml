@@ -1,0 +1,60 @@
+name: Protected production positive owner release
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        type: string
+        required: true
+      confirm_lift_quarantine:
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cove-production-owner-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.reviewed_main_sha == github.sha &&
+      inputs.confirm_lift_quarantine == true
+    runs-on: ubuntu-latest
+    environment: cove-production-release-audit
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/release/release-positive-owner.test.mjs
+      - run: node --no-warnings scripts/test-current-legal-owner-public-domain.mjs
+      - name: Prove positive owner natively before touching production
+        run: |
+          npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs --production-positive'
+      - run: node scripts/release/build-production-consolidation.mjs
+      - name: Release positive owner (prepare, seal with activation, rehearse rollback)
+        env:
+          COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          git status --porcelain
+          node scripts/release/release-positive-owner.mjs "$RUNNER_TEMP/positive-release" | tee "$RUNNER_TEMP/result.json"
+          {
+            echo '### Positive owner release'
+            echo '```json'
+            tail -n 1 "$RUNNER_TEMP/result.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
