@@ -151,14 +151,34 @@ export function createCurrentLegalBaselineSchema(sql: AuthoritySql) {
 }
 export const PUBLIC_DOMAIN_ENVELOPE_KIND = "owner-public-domain-determination";
 /** The sealed, live public-domain generation bound to the current withdrawal
- * clock, or null. Any withdrawal or owner epoch change invalidates it. */
+ * clock, or null. Any withdrawal or owner epoch change invalidates it, so
+ * per-scope allowances (readCurrentLegalBaseline) are always exact. */
 export function currentPublicDomainBaseline(sql: AuthoritySql, nowMs = Date.now()) {
+  return publicDomainHead(sql, nowMs, true);
+}
+/** The sealed, unexpired public-domain generation regardless of later
+ * withdrawals. A withdrawal of one title must not take the whole catalog
+ * offline: serving re-reads live canonical facts per request, and the owner's
+ * scheduled refresh republishes a clock-bound generation. */
+export function currentPublicDomainServing(sql: AuthoritySql, nowMs = Date.now()) {
+  return publicDomainHead(sql, nowMs, false);
+}
+function publicDomainHead(sql: AuthoritySql, nowMs: number, clockBound: boolean) {
   if (!baselineInteger(nowMs)) return null;
   try {
     return (
       sql
-        .exec<{ generation: number; scopeCount: number; envelopeJson: string }>(
-          "SELECT g.generation,g.scope_count scopeCount,g.envelope_json envelopeJson FROM cove_public_domain_head h JOIN cove_baseline_generations g ON g.generation=h.generation JOIN cove_baseline_clock c ON c.singleton=1 AND c.owner_epoch=g.owner_epoch AND c.withdrawal_sequence=g.withdrawal_sequence WHERE h.singleton=1 AND g.state='sealed' AND g.observed_ms<=? AND g.valid_until_ms>?",
+        .exec<{
+          generation: number;
+          scopeCount: number;
+          validUntilMs: number;
+          envelopeJson: string;
+        }>(
+          "SELECT g.generation,g.scope_count scopeCount,g.valid_until_ms validUntilMs,g.envelope_json envelopeJson FROM cove_public_domain_head h JOIN cove_baseline_generations g ON g.generation=h.generation" +
+            (clockBound
+              ? " JOIN cove_baseline_clock c ON c.singleton=1 AND c.owner_epoch=g.owner_epoch AND c.withdrawal_sequence=g.withdrawal_sequence"
+              : "") +
+            " WHERE h.singleton=1 AND g.state='sealed' AND g.observed_ms<=? AND g.valid_until_ms>?",
           nowMs,
           nowMs,
         )
@@ -170,7 +190,11 @@ export function currentPublicDomainBaseline(sql: AuthoritySql, nowMs = Date.now(
             return false;
           }
         })
-        .map((r) => ({ generation: r.generation, scopeCount: r.scopeCount }))[0] || null
+        .map((r) => ({
+          generation: r.generation,
+          scopeCount: r.scopeCount,
+          validUntilMs: r.validUntilMs,
+        }))[0] || null
     );
   } catch {
     return null;
@@ -532,7 +556,7 @@ export function currentLegalBaselineQuarantineReady(sql: AuthoritySql) {
     .toArray()[0];
   if (!row || row.allows !== 0 || row.product_count < 1) return null;
   // Any live positive public-domain generation ends denial-only mode.
-  if (currentPublicDomainBaseline(sql)) return null;
+  if (currentPublicDomainServing(sql)) return null;
   try {
     const header: BaselineHeader = JSON.parse(row.header_json);
     if (

@@ -31,7 +31,9 @@ const root = mkdtempSync(join(tmpdir(), "cove-native-schedules-"));
 const raw = new DatabaseSync(":memory:");
 const primary = "969f1ea0-5f57-4f3a-aa25-9c74e58f5af3";
 const secret = "a".repeat(64);
-const quarantine = process.argv.includes("--production-quarantine");
+const positive = process.argv.includes("--production-positive");
+// Positive mode shares the whole production serving path with quarantine.
+const quarantine = positive || process.argv.includes("--production-quarantine");
 const production = quarantine || process.argv.includes("--production-maintenance");
 const productionPrimaryLabel = "4bd657ac-8789-403e-a28c-93aba8d0a989";
 const literary = "22222222-2222-4222-8222-222222222222";
@@ -172,7 +174,8 @@ try {
           COVE_RIGHTS_OWNER_ENABLED: quarantine ? "1" : "0",
           ...(quarantine
             ? {
-                COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: "1",
+                COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: positive ? "0" : "1",
+                COVE_PRODUCTION_POSITIVE_OWNER_ENABLED: positive ? "1" : "0",
                 COVE_PRODUCTION_STOREFRONT_READ_ENABLED: "1",
                 COVE_PRODUCTION_STOREFRONT_READ_TRANSPORT: "fetch-v2",
                 COVE_CATALOG_SHADOW_SERVING_ENABLED: "0",
@@ -301,6 +304,15 @@ try {
               }}`,
             },
             {
+              name: "readiness-client",
+              modules: true,
+              compatibilityDate: "2026-10-17",
+              serviceBindings: {
+                READINESS: { name: "owner", entrypoint: "CoveReleaseReadiness" },
+              },
+              script: `export default { async fetch(request,env) { return Response.json(await env.READINESS.inspect()) } }`,
+            },
+            {
               name: "catalog-shadow-reader-fixture",
               modules: true,
               script: "export default {fetch(){return new Response(null,{status:503})}}",
@@ -327,6 +339,13 @@ try {
       fixtureStatements
         .slice(at, at + 25)
         .map(({ sql, params }) => db.prepare(sql).bind(...params)),
+    );
+  // Production pins most ingested artifacts by digest (on-demand US titles
+  // stay unpinned and are served by the unchanged recovery path). The
+  // synthetic fixture pins none, so pin one to make a scope publishable.
+  if (positive)
+    await db.exec(
+      "UPDATE asset_versions SET sha256=lower(hex(randomblob(32))) WHERE id IN (SELECT id FROM asset_versions WHERE sha256 IS NULL ORDER BY id DESC LIMIT 1)",
     );
   if (isolatedAudio) {
     const audio = await mf.getD1Database("LEGACY_AUDIO_DB", "owner");
@@ -516,6 +535,38 @@ try {
       ).baselineAllowed,
       false,
     );
+    if (positive) {
+      // Denial-only publication never makes positive mode ready.
+      assert.equal(
+        (
+          await client.fetch("https://fixture.invalid/__cove/health", {
+            headers: { "x-cove-backend-token": backendToken },
+          })
+        ).status,
+        503,
+      );
+      let refresh = await invoke("public-domain-refresh", { force: true });
+      for (let i = 0; refresh.state !== "sealed" && i < 50; i++)
+        refresh = await invoke("public-domain-refresh", { force: false });
+      assert.equal(refresh.state, "sealed", JSON.stringify(refresh));
+      assert.ok(refresh.scopeCount > 0);
+      assert.equal(
+        (await invoke("public-domain-refresh", { force: false })).state,
+        "current",
+        "A live generation needs no renewal",
+      );
+      const ready = await (
+        await mf.getWorker("readiness-client")
+      ).fetch("https://fixture.invalid/readiness");
+      const readiness = await ready.json();
+      assert.equal(readiness.quarantine, false, JSON.stringify(readiness));
+      assert.equal(readiness.publicDomain?.sampleAllowed, true, JSON.stringify(readiness));
+      assert.equal(readiness.positiveAuthorityReady, true, JSON.stringify(readiness));
+      console.log(
+        "PASS: positive production owner: self-renewing public-domain generation, serving and readiness",
+        JSON.stringify({ scopes: refresh.scopeCount, generation: refresh.generation }),
+      );
+    }
     const shelfClient = await mf.getWorker("shelf-client");
     const readShelf = (name, digest = null) =>
       shelfClient.fetch("https://fixture.invalid/" + name, {

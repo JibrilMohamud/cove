@@ -2,7 +2,10 @@ import { publicDomainEdition } from "./public-domain-edition";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { handleDenialInventory } from "./current-legal-owner-denial-inventory";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
-import { handlePublicDomainPublication } from "./current-legal-owner-public-domain";
+import {
+  handlePublicDomainPublication,
+  refreshPublicDomainBaseline,
+} from "./current-legal-owner-public-domain";
 import {
   createCurrentLegalCaptureSchema,
   startCurrentLegalCapture,
@@ -65,9 +68,12 @@ export async function handleCurrentLegalOwnerService({
       nowMs,
     );
   if (
-    ["public-domain-begin", "public-domain-next", "public-domain-seal"].some(
-      (name) => route === CURRENT_LEGAL_BASELINE_PREFIX + name,
-    )
+    [
+      "public-domain-begin",
+      "public-domain-next",
+      "public-domain-seal",
+      "public-domain-withdraw",
+    ].some((name) => route === CURRENT_LEGAL_BASELINE_PREFIX + name)
   )
     return handlePublicDomainPublication(
       route.slice(CURRENT_LEGAL_BASELINE_PREFIX.length),
@@ -76,6 +82,15 @@ export async function handleCurrentLegalOwnerService({
       primaryId,
       nowMs,
     );
+  if (route === CURRENT_LEGAL_BASELINE_PREFIX + "public-domain-refresh") {
+    if (!baselineExact(raw, "force")) throw Error("public_domain_baseline_input");
+    return {
+      ...(await refreshPublicDomainBaseline(storage, db, primaryId, {
+        force: (raw as { force: unknown }).force === true,
+      })),
+      primaryId,
+    };
+  }
   if (route === CURRENT_LEGAL_BASELINE_PREFIX + "capture") {
     if (!baselineExact(raw, "challenge")) throw Error("baseline_capture_input");
     return {

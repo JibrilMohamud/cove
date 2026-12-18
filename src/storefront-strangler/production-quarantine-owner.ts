@@ -6,7 +6,7 @@ import {
 import {
   currentLegalBaselineQuarantineReady,
   currentLegalBaselineReady,
-  currentPublicDomainBaseline,
+  currentPublicDomainServing,
 } from "./current-legal-owner-baseline";
 import type { AuthoritySql } from "./legal-authority-core";
 import { hasPublicationOwner } from "./publication-owner-routing.server";
@@ -106,7 +106,7 @@ export function productionQuarantineReady(env: QuarantineEnv, sql: AuthoritySql)
  * independently signed head with at least one allowance is current. */
 export function productionPositiveReady(env: QuarantineEnv, sql: AuthoritySql) {
   if (!productionPositiveConfigured(env)) return null;
-  const pd = currentPublicDomainBaseline(sql);
+  const pd = currentPublicDomainServing(sql);
   if (pd && pd.scopeCount > 0) return { kind: "public-domain" as const, generation: pd.generation };
   const signed = currentLegalBaselineReady(sql);
   if (

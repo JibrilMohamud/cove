@@ -1,12 +1,18 @@
 import type { AuthoritySql } from "./legal-authority-core";
 import type { BaselineStorage } from "./current-legal-owner-capture";
-import { readCurrentLegalCapture } from "./current-legal-owner-capture";
+import {
+  readCurrentLegalCapture,
+  startCurrentLegalCapture,
+  advanceCurrentLegalCapture,
+} from "./current-legal-owner-capture";
+import type { CatalogDB } from "../features/fore/catalog-model.server";
 import {
   baselineClock,
   baselineDigest,
   baselineExact,
   baselineInteger,
   hashLegalBaseline,
+  currentPublicDomainBaseline,
   PUBLIC_DOMAIN_ENVELOPE_KIND,
 } from "./current-legal-owner-baseline";
 
@@ -250,5 +256,131 @@ export async function handlePublicDomainPublication(
       };
     });
   }
+  if (action === "public-domain-withdraw") {
+    // Rollback only: removes the head so denial-only mode is admissible
+    // again. It never grants anything and keeps the sealed history.
+    if (!baselineExact(raw, "generation")) fail("input");
+    const generation = (raw as { generation: number }).generation;
+    if (!baselineInteger(generation)) fail("generation");
+    return storage.transactionSync(() => {
+      const head = sql
+        .exec<{ generation: number }>(
+          "SELECT generation FROM cove_public_domain_head WHERE singleton=1",
+        )
+        .toArray()[0];
+      if (head && head.generation !== generation) fail("withdraw_generation");
+      sql.exec("DELETE FROM cove_public_domain_head WHERE singleton=1");
+      return { generation, withdrawn: true, authorizing: false };
+    });
+  }
   return fail("unknown_action");
+}
+
+/** Renew before expiry so serving never lapses. */
+export const PUBLIC_DOMAIN_RENEW_BEFORE_MS = 2 * 24 * 60 * 60 * 1000;
+const REFRESH_CAPTURE_MAX_AGE_MS = 20 * 60 * 60 * 1000;
+function refreshState(sql: AuthoritySql) {
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS cove_public_domain_refresh(singleton INTEGER PRIMARY KEY CHECK(singleton=1),capture_id TEXT NOT NULL,generation INTEGER,started_ms INTEGER NOT NULL)",
+  );
+  return sql
+    .exec<{ capture_id: string; generation: number | null; started_ms: number }>(
+      "SELECT capture_id,generation,started_ms FROM cove_public_domain_refresh WHERE singleton=1",
+    )
+    .toArray()[0];
+}
+const restartable = (e: unknown) =>
+  /baseline_capture_(stale|clock|concurrent)|public_domain_baseline_(capture_required|owner_clock_conflict|generation_highwater|clock|generation_not_pending|superseded)/.test(
+    String((e as Error)?.message),
+  );
+
+/**
+ * Resumable owner-side renewal of the public-domain generation: capture the
+ * canonical inventory, derive determinations, publish, seal. Each call does
+ * bounded work and persists progress, so the scheduler (or a release) simply
+ * calls it until it reports "current". A withdrawal mid-way restarts it.
+ */
+export async function refreshPublicDomainBaseline(
+  storage: BaselineStorage,
+  db: CatalogDB,
+  primaryId: string,
+  { budgetMs = 15000, force = false, now = () => Date.now() } = {},
+) {
+  const sql = storage.sql,
+    started = now();
+  let x: ReturnType<typeof refreshState> | undefined = refreshState(sql);
+  const live = currentPublicDomainBaseline(sql, started);
+  if (!x && !force && live && live.validUntilMs - started > PUBLIC_DOMAIN_RENEW_BEFORE_MS)
+    return { state: "current" as const, generation: live.generation, scopeCount: live.scopeCount };
+  const clear = () => sql.exec("DELETE FROM cove_public_domain_refresh WHERE singleton=1");
+  if (x && started - x.started_ms > REFRESH_CAPTURE_MAX_AGE_MS) {
+    clear();
+    x = undefined;
+  }
+  try {
+    if (!x) {
+      const challenge = await hashLegalBaseline({
+        schema: "cove.public-domain-refresh.v1",
+        primaryId,
+        started,
+      });
+      const c = await startCurrentLegalCapture(storage, challenge, started);
+      sql.exec("INSERT INTO cove_public_domain_refresh VALUES(1,?,NULL,?)", c.captureId, started);
+      x = refreshState(sql)!;
+    }
+    while (now() - started < budgetMs) {
+      if (x.generation === null) {
+        const c = readCurrentLegalCapture(sql, x.capture_id);
+        if (!c.complete) {
+          await advanceCurrentLegalCapture(storage, db, x.capture_id, c.nextIndex, now());
+          continue;
+        }
+        const b = await handlePublicDomainPublication(
+          "public-domain-begin",
+          { captureId: x.capture_id },
+          storage,
+          primaryId,
+          now(),
+        );
+        sql.exec(
+          "UPDATE cove_public_domain_refresh SET generation=? WHERE singleton=1",
+          (b as { generation: number }).generation,
+        );
+        x = refreshState(sql)!;
+        continue;
+      }
+      const n = (await handlePublicDomainPublication(
+        "public-domain-next",
+        { generation: x.generation },
+        storage,
+        primaryId,
+        now(),
+      )) as { done?: boolean };
+      if (!n.done) continue;
+      const sealed = (await handlePublicDomainPublication(
+        "public-domain-seal",
+        { generation: x.generation },
+        storage,
+        primaryId,
+        now(),
+      )) as { generation: number; publicDomainScopes: number };
+      clear();
+      return {
+        state: "sealed" as const,
+        generation: sealed.generation,
+        scopeCount: sealed.publicDomainScopes,
+      };
+    }
+    const c = readCurrentLegalCapture(sql, x.capture_id);
+    return {
+      state: "in-progress" as const,
+      captureComplete: c.complete,
+      captureProducts: c.productCount,
+      generation: x.generation,
+    };
+  } catch (error) {
+    if (!restartable(error)) throw error;
+    clear();
+    return { state: "restarted" as const, reason: String((error as Error).message) };
+  }
 }
