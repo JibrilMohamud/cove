@@ -91,7 +91,7 @@ export async function handleCurrentLegalOwnerService({
       ...(await refreshPublicDomainBaseline(storage, db, primaryId, {
         force: x.force,
         seal: x.seal,
-        budgetMs: 8000,
+        budgetMs: 20000,
       })),
       primaryId,
     };
