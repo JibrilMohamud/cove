@@ -21162,7 +21162,7 @@ export class CoveLegalAuthority extends DurableObject<LegalAuthorityEnv> {
         const expectedRef=input.kind==="transaction"
           ?input.orderId:input.orderId+"-"+input.refundId;
         if(tx.id!==input.taxTransactionId||tx.object!=="tax.transaction"||
-           tx.type!==input.kind||tx.livemode!==false||
+           tx.type!==input.kind||tx.livemode!==(env.STRIPE_LIVEMODE==="true")||
            tx.reference!==expectedRef||tx.currency!==order.currency.toLowerCase()||
            tx.metadata?.fore_order_id!==input.orderId||
            (input.kind==="reversal"&&(
