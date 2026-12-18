@@ -187,3 +187,12 @@ test("qualification binds independent DNS, TLS, source and observed ingress befo
   assert.equal(qualify({}, { ...probe, asn: 123 }), null);
   assert.equal(assessIngress(t, []).status, "INCONCLUSIVE");
 });
+
+test("unobserved ingress has no numeric latency", async () => {
+  const { assessIngress, targets } = await import("./certify-public-production.mjs");
+  const empty = assessIngress(targets[0], []);
+  assert.equal(empty.p75Ms, null);
+  assert.equal(empty.maxMs, null);
+  const errors = failedDiagnostics({ cohorts: [], geography: { cohorts: [empty] } });
+  assert.ok(errors.includes("Chicago INCONCLUSIVE, observed ingress none"));
+});

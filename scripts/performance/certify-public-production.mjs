@@ -21,10 +21,11 @@ const origin = "https://www.covereads.com";
 const pause = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 export function assessPublicSamples(rows, offered, { sustained = false } = {}) {
   const times = rows.map((x) => x.ttfbMs);
-  const maxMs = Math.max(...times),
-    p75Ms = percentile(times, 0.75),
-    p95Ms = percentile(times, 0.95),
-    p99Ms = percentile(times, 0.99);
+  const complete = times.length > 0 && times.every((t) => Number.isFinite(t) && t >= 0);
+  const maxMs = complete ? Math.max(...times) : null,
+    p75Ms = complete ? percentile(times, 0.75) : null,
+    p95Ms = complete ? percentile(times, 0.95) : null,
+    p99Ms = complete ? percentile(times, 0.99) : null;
   return {
     offered,
     responses: rows.length,
@@ -36,6 +37,7 @@ export function assessPublicSamples(rows, offered, { sustained = false } = {}) {
     passed:
       rows.length === offered &&
       offered > 0 &&
+      complete &&
       rows.every((x) => x.valid && x.launchDelayMs < 100) &&
       (sustained ? sustainedLatencyPass(maxMs, p95Ms, p99Ms) : cohortTimesPass(times)),
     rows,
@@ -118,9 +120,10 @@ export function geographicRequest(locations) {
   };
 }
 
-// Feasibility #20 source profiles. A source city alone cannot attest edge ingress.
+// Chicago AS36352 oscillated between ORD and CMH. Prefer AS32181.
+// A source city alone cannot attest edge ingress.
 export const targets = [
-  { city: "Chicago", colo: "ORD", asn: 36352, ip: 4 },
+  { city: "Chicago", colo: "ORD", asn: 32181, ip: 4 },
   { city: "Los Angeles", colo: "LAX", asn: 36352, ip: 6 },
   { city: "Ashburn", colo: "IAD", asn: 31898, ip: 4 },
   { city: "Dallas", colo: "DFW", asn: 36352, ip: 4 },
@@ -178,7 +181,7 @@ export function pinnedRequest(route) {
   req.target = route.address;
   return req;
 }
-async function geographic() {
+export async function geographic() {
   const endpoint = "https://api.globalping.io/v1/measurements",
     measurementIds = [],
     rounds = [],
@@ -221,14 +224,14 @@ async function geographic() {
     return { id, ...completed.results[0] };
   }
   const alternatives = {
-    ORD: [63949, 63473],
+    ORD: [31898, 36352, 63949, 63473],
     DFW: [63949, 20473],
     LAX: [35916, 25820],
     IAD: [14618, 213230],
   };
   const routes = await Promise.all(
     targets.map(async (target) => {
-      // Fixed network order from feasibility #20. No timing-based selection.
+      // Fixed network order before measuring pages. No timing-based selection.
       for (const asn of [target.asn, ...alternatives[target.colo]]) {
         const request = geographicRequest([{ country: "US", city: target.city, asn, limit: 1 }]);
         request.measurementOptions.ipVersion = target.ip;
@@ -241,7 +244,7 @@ async function geographic() {
             colo: target.colo,
             asn,
             qualified: !!route,
-            observed: result.headers?.["cf-ray"] || null,
+            observed: safeCloudflareRay(new Headers(result.headers || {})) || null,
           });
           if (route) return route;
         } catch (error) {
