@@ -7,6 +7,7 @@ import {
   type BaselineScope,
 } from "./current-legal-owner-baseline";
 import type { AuthoritySql } from "./legal-authority-core";
+import { publicDomainEdition } from "./public-domain-edition";
 export type OwnerProduct = {
   productId: string;
   editionId: string;
@@ -22,6 +23,10 @@ export type OwnerInventoryRow = BaselineScope & {
   policySha256: string | null;
   canonicalAllowed: boolean;
   outstandingHold: boolean;
+  /** "public-domain" only when the owner's own determination holds for this
+   * exact scope. Licensed scopes are null here: they need signed review. */
+  basis: "public-domain" | null;
+  basisSha256: string | null;
 };
 const scopeKey = (x: BaselineScope) =>
   JSON.stringify([x.productId, x.territory, x.format, x.channel]);
@@ -86,16 +91,19 @@ export async function currentCanonicalLegalFacts(
   });
   if (!unchanged()) return deny;
   const edition =
-    p.productId === "prd_gutenberg_105" && source(p) === "pg_us"
+    // Every Gutenberg-derived ebook gets the same territory-scoped
+    // public-domain determination; no title-specific allowlist.
+    scope.format === "ebook" && source(p)?.startsWith("pg_") && decision.allowed
       ? await db
           .prepare(
             `SELECT e.language, c.source_id sourceId, c.source_item_id sourceItemId,
-      g.id grantId, ge.id evidenceId, e.id editionId, 1 sourceApproved
+      g.id grantId, ge.id evidenceId, e.id editionId, ge.territory_code territory,
+      1 sourceApproved
       FROM editions e JOIN gutenberg_source_cache c ON c.id=?
       JOIN gutenberg_rights_evidence ge ON ge.id=c.rights_evidence_id AND ge.cache_id=c.id
       JOIN rights_grants g ON g.edition_id=e.id AND g.source_evidence_id=ge.id
       WHERE e.id=? AND g.id=? AND ge.id=? AND ge.source_id=c.source_id
-      AND ge.source_item_id=c.source_item_id AND ge.status='approved'
+      AND ge.source_item_id=c.source_item_id AND ge.status='approved' AND c.source_id=?
       AND ge.determination='public-domain' AND ge.territory_code=?
       AND c.copyright=0 AND c.rights_status='public-domain' AND c.commercial_use_status='approved'
       AND c.ingest_status='active' AND e.release_status='available'
@@ -109,6 +117,7 @@ export async function currentCanonicalLegalFacts(
             p.editionId,
             decision.grantId,
             decision.sourceEvidenceId,
+            source(p),
             scope.territory,
             p.productId,
             scope.territory,
@@ -252,6 +261,7 @@ export async function captureCanonicalLegalInventoryPage(
     };
     const facts = await currentCanonicalLegalFacts(db, sql, s, input.atMs);
     check();
+    const determination = publicDomainEdition(s, facts);
     rows.push({
       ...s,
       source: source(p) || "contract",
@@ -260,6 +270,8 @@ export async function captureCanonicalLegalInventoryPage(
       policySha256: facts.policySha256,
       canonicalAllowed: facts.canonicalAllowed,
       outstandingHold: facts.outstandingHold,
+      basis: determination ? determination.basis : null,
+      basisSha256: determination ? await hashLegalBaseline(determination) : null,
     });
   }
   const last = found.at(-1);

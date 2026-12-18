@@ -4,6 +4,9 @@ on:
     paths:
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "scripts/test-current-legal-owner-baseline.mjs"
+      - "scripts/test-current-legal-owner-public-domain.mjs"
+      - "src/storefront-strangler/public-domain-edition.ts"
+      - "scripts/release/public-domain-edition.test.mjs"
       - "scripts/release/prepare-current-legal-owner-publication*.mjs"
       - "scripts/release/current-legal-baseline.mjs"
       - "scripts/release/current-legal-baseline-generation.mjs"
@@ -17,6 +20,9 @@ on:
     paths:
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "scripts/test-current-legal-owner-baseline.mjs"
+      - "scripts/test-current-legal-owner-public-domain.mjs"
+      - "src/storefront-strangler/public-domain-edition.ts"
+      - "scripts/release/public-domain-edition.test.mjs"
       - "scripts/release/prepare-current-legal-owner-publication*.mjs"
       - "scripts/release/current-legal-baseline.mjs"
       - "scripts/release/current-legal-baseline-generation.mjs"
@@ -40,5 +46,7 @@ jobs:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
       - run: node scripts/test-current-legal-owner-baseline.mjs
+      - run: node scripts/test-current-legal-owner-public-domain.mjs
+      - run: node --test scripts/release/public-domain-edition.test.mjs
       - run: node --check scripts/release/compile-current-legal-baseline.local.mjs
       - run: node --test scripts/release/current-legal-baseline.test.mjs scripts/test-current-legal-scope-discovery.mjs

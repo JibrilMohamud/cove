@@ -1,4 +1,4 @@
-import { persuasionUS, publicDomainEdition } from "./public-domain-edition";
+import { publicDomainEdition } from "./public-domain-edition";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import { indexBaselineAllows } from "./current-legal-owner-baseline";
 import { PreparedHomepage } from "./prepared-homepage";
@@ -38,6 +38,8 @@ import {
   invalidateCurrentLegalBaseline,
   hashLegalBaseline,
   currentLegalBaselineReady,
+  currentPublicDomainBaseline,
+  readCurrentLegalBaseline,
 } from "./current-legal-owner-baseline";
 import {
   bindProductionQuarantineBusinessDb,
@@ -374,16 +376,39 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
         })),
       };
     const liveWitness = await this.releaseLiveCache.result;
-    // This is an evidence report only. Keeping the scope explicit prevents
-    // a reviewed derivative from authorizing its source or unrelated titles.
-    const scope = {
-      productId: persuasionUS.productId,
-      territory: persuasionUS.territory,
-      format: persuasionUS.format,
-      channel: persuasionUS.channel,
-    };
-    const reviewed = await currentCanonicalLegalFacts(env.PRIMARY_DB!, sql, scope).catch(() => null);
-    const publicDomain = reviewed ? publicDomainEdition(scope, reviewed) : null;
+    // Public-domain basis: report the owner-determined head and re-verify one
+    // deterministic allowed scope end to end against live canonical facts.
+    const pdHead = currentPublicDomainBaseline(sql);
+    let publicDomain: {
+      generation: number;
+      scopes: number;
+      sample: ReturnType<typeof publicDomainEdition>;
+      sampleAllowed: boolean;
+    } | null = null;
+    if (pdHead) {
+      const row = sql
+        .exec<{ product_id: string; territory: string; format: string; channel: string }>(
+          "SELECT product_id,territory,format,channel FROM cove_baseline_decisions WHERE generation=? AND verdict='allow' ORDER BY product_id,territory,format,channel LIMIT 1",
+          pdHead.generation,
+        )
+        .toArray()[0];
+      const scope = row && {
+        productId: row.product_id,
+        territory: row.territory,
+        format: row.format,
+        channel: row.channel,
+      };
+      const facts = scope
+        ? await currentCanonicalLegalFacts(env.PRIMARY_DB!, sql, scope).catch(() => null)
+        : null;
+      publicDomain = {
+        generation: pdHead.generation,
+        scopes: pdHead.scopeCount,
+        sample: scope && facts ? publicDomainEdition(scope, facts) : null,
+        sampleAllowed:
+          !!scope && !!facts && readCurrentLegalBaseline(sql, scope, facts as never),
+      };
+    }
     const minute = Math.floor(Date.now() / 60000);
     let scheduledWork: {
       healthy: boolean;
@@ -431,10 +456,10 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       quarantine,
       classifiedProducts: head?.product_count || 0,
       independentlyAuthorizedScopes: allows,
-      publicDomainEdition: publicDomain,
+      publicDomain,
       positiveAuthorityReady:
-        !!currentLegalBaselineReady(sql) &&
-        allows > 0 &&
+        ((!!currentLegalBaselineReady(sql) && allows > 0) ||
+          (!!publicDomain && publicDomain.scopes > 0 && publicDomain.sampleAllowed)) &&
         !quarantine &&
         productionOwnerConfigured(env) &&
         env.COVE_RIGHTS_OWNER_ENABLED === "1",

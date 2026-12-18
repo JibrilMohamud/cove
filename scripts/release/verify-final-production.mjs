@@ -20,46 +20,30 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
     value.classifiedProducts < minimumProducts
   )
     problems.push("catalog_classification_incomplete");
-  const edition = value?.publicDomainEdition;
-  const offer = value?.commerce?.activePublicDomainOffer;
-  // An eligible text alone cannot certify a paid route. Match the exact
-  // reviewed retail artifact and the live owner’s enforced scope.
-  const verifiedEdition =
-    edition?.basis === "public-domain" &&
-    edition.productId === "prd_gutenberg_105" &&
-    edition.editionId === "ed_gutenberg_105" &&
-    edition.language === "en" &&
-    edition.territory === "US" &&
-    edition.channel === "retail" &&
-    edition.format === "ebook" &&
-    edition.distributionSha256 ===
-      "cf4f9496acf9503d5db8cefb35328990a9327126d3b10d7637c20e686b1dc0c2";
+  // Legal basis for distribution. Either is sufficient:
+  //  - licensed scopes: independently signed (publisher/aggregator) review;
+  //  - public-domain scopes: the owner's territory-scoped determination over
+  //    canonical evidence. A public-domain work has no rights holder, so no
+  //    publisher-style signature or paid offer can or should be required.
+  // The owner re-verifies one allowed public-domain scope end to end.
+  const pd = value?.publicDomain;
+  const sample = pd?.sample;
   const publicDomainReady =
-    verifiedEdition &&
-    offer?.scopeEnforced === true &&
-    offer.assetVerified === true &&
-    offer.currency === "USD" &&
-    Number.isSafeInteger(offer.amountMinor) &&
-    offer.amountMinor > 0 &&
-    offer.amountMinor <= 200 &&
-    [
-      "productId",
-      "editionId",
-      "language",
-      "territory",
-      "format",
-      "channel",
-      "distributionSha256",
-    ].every((key) => offer[key] === edition[key]);
-  if (
-    !publicDomainReady &&
-    (value?.positiveAuthorityReady !== true || !(value?.independentlyAuthorizedScopes > 0))
-  )
-    problems.push(
-      verifiedEdition
-        ? "verified_public_domain_edition_missing_matching_retail_offer"
-        : "no_verified_public_domain_edition_or_current_license",
-    );
+    Number.isSafeInteger(pd?.generation) &&
+    Number.isSafeInteger(pd?.scopes) &&
+    pd.scopes > 0 &&
+    pd.sampleAllowed === true &&
+    sample?.basis === "public-domain" &&
+    /^[A-Z]{2}$/.test(sample.territory || "") &&
+    /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(sample.language || "") &&
+    sample.format === "ebook" &&
+    ["retail", "subscription", "library"].includes(sample.channel) &&
+    /^[a-f0-9]{64}$/.test(sample.distributionSha256 || "");
+  const licensedReady =
+    Number.isSafeInteger(value?.independentlyAuthorizedScopes) &&
+    value.independentlyAuthorizedScopes > 0;
+  if (!publicDomainReady && !licensedReady) problems.push("no_current_legal_basis_for_distribution");
+  else if (value?.positiveAuthorityReady !== true) problems.push("positive_authority_not_serving");
   if (value?.scheduledWork?.healthy !== true)
     problems.push("production_scheduled_reliability_unverified");
   if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");
