@@ -240,7 +240,7 @@ export async function releasePositiveOwner({
     // Prepare (quarantine keeps serving; nothing is sealed).
     let r = await probe("public-domain-refresh", { force: true, seal: false });
     for (let i = 0; r.state !== "ready-to-seal"; i++) {
-      assert.ok(i < 2000, "Public-domain preparation did not converge");
+      assert.ok(i < 6000, "Public-domain preparation did not converge");
       // Stop before sealing while a restore is still certainly possible.
       // Preparation persists in the owner, so a rerun resumes from here.
       assert.ok(
@@ -248,6 +248,8 @@ export async function releasePositiveOwner({
         "Maintenance window exhausted before sealing; rerun with a fresh credential resumes preparation",
       );
       if (i % 10 === 0) log({ event: "public_domain_prepare", ...r });
+      // Leave shared production D1 headroom for live traffic between slices.
+      await pause(r.throttled ? 15000 : 2000);
       r = await probe("public-domain-refresh", { force: false, seal: false });
     }
     state.prepared = r;

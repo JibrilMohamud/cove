@@ -680,7 +680,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
               this.ctx.storage as unknown as Storage,
               env.PRIMARY_DB!,
               env.COVE_RIGHTS_OWNER_PRIMARY_ID!,
-              { budgetMs: 20000 },
+              { budgetMs: 8000 },
             );
             if (result.state !== "current")
               console.log(JSON.stringify({ event: "public_domain_refresh", ...result }));
