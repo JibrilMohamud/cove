@@ -247,8 +247,10 @@ export async function releasePositiveOwner({
       bindings: positiveBindings(original, { positive: true }),
       modules: [owner],
     });
-  state.candidates = [await candidate(), await candidate()];
-  save();
+  // Upload each candidate immediately before its first activation: a version
+  // uploaded before any later deployment of the same Worker (e.g. a control
+  // owner) is rejected as stale ("depends on Durable Object migration").
+  state.candidates = [];
 
   let sealed = null;
   const restore = async (reason) => {
@@ -322,6 +324,8 @@ export async function releasePositiveOwner({
     sealed = await probe("public-domain-seal", { generation: r.generation });
     state.sealed = sealed;
     save();
+    state.candidates.push(await candidate());
+    save();
     await activate(OWNER, state.candidates[0]);
     await activate(VERIFIER, state.originalVerifier);
     const check = async (label) => {
@@ -340,6 +344,8 @@ export async function releasePositiveOwner({
     };
     state.readiness = await check("serving");
     // Provider rollback rehearsal between identical reviewed candidates.
+    state.candidates.push(await candidate());
+    save();
     await activate(OWNER, state.candidates[1]);
     await check("rollback-candidate");
     await activate(OWNER, state.candidates[0]);
