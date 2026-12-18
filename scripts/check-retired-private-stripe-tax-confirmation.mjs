@@ -26,8 +26,8 @@ assert.match(owner,/\bconst provider=await fetch\(\s*"https:\/\/api\.stripe\.com
 assert.ok(owner.includes('tx.object!=="tax.transaction"'));
 assert.ok(owner.includes("tx.reference!==expectedRef"));
 assert.ok(owner.includes("tx.reversal?.original_transaction!==order.stripe_tax_transaction_id"));
-assert.ok(owner.includes('tx.livemode!==false'));
+assert.ok(owner.includes('tx.livemode!==(env.STRIPE_LIVEMODE==="true")'),"Tax confirmation must follow the configured Stripe mode");
 assert.ok(owner.includes("AND succeeded_at IS NOT NULL"));
 assert.match(helper,/!ownerCommerceCertified\(env\)/);
 assert.ok(gateway.includes('case "commerce.confirm-tax":'));
-console.log("PASS: two protected Stripe Tax writes moved to independently verified private TEST owner; production still locked");
+console.log("PASS: two protected Stripe Tax writes moved to the independently verified owner; tax records must match the configured Stripe mode");
