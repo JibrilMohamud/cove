@@ -2,6 +2,7 @@ import { publicDomainEdition } from "./public-domain-edition";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { handleDenialInventory } from "./current-legal-owner-denial-inventory";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
+import { handlePublicDomainPublication } from "./current-legal-owner-public-domain";
 import {
   createCurrentLegalCaptureSchema,
   startCurrentLegalCapture,
@@ -59,6 +60,18 @@ export async function handleCurrentLegalOwnerService({
       route.slice(CURRENT_LEGAL_BASELINE_PREFIX.length),
       raw,
       db,
+      storage,
+      primaryId,
+      nowMs,
+    );
+  if (
+    ["public-domain-begin", "public-domain-next", "public-domain-seal"].some(
+      (name) => route === CURRENT_LEGAL_BASELINE_PREFIX + name,
+    )
+  )
+    return handlePublicDomainPublication(
+      route.slice(CURRENT_LEGAL_BASELINE_PREFIX.length),
+      raw,
       storage,
       primaryId,
       nowMs,

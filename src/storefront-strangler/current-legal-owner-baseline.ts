@@ -139,6 +139,42 @@ export function createCurrentLegalBaselineSchema(sql: AuthoritySql) {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),generation INTEGER NOT NULL)",
   );
+  // Independent head for owner-determined public-domain allowances. It has
+  // its own lifecycle so licensed (signed) generations and public-domain
+  // determinations compose instead of replacing each other.
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS cove_public_domain_head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),generation INTEGER NOT NULL)",
+  );
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS cove_public_domain_progress(generation INTEGER PRIMARY KEY,capture_id TEXT NOT NULL,cursor TEXT NOT NULL,row_count INTEGER NOT NULL)",
+  );
+}
+export const PUBLIC_DOMAIN_ENVELOPE_KIND = "owner-public-domain-determination";
+/** The sealed, live public-domain generation bound to the current withdrawal
+ * clock, or null. Any withdrawal or owner epoch change invalidates it. */
+export function currentPublicDomainBaseline(sql: AuthoritySql, nowMs = Date.now()) {
+  if (!baselineInteger(nowMs)) return null;
+  try {
+    return (
+      sql
+        .exec<{ generation: number; scopeCount: number; envelopeJson: string }>(
+          "SELECT g.generation,g.scope_count scopeCount,g.envelope_json envelopeJson FROM cove_public_domain_head h JOIN cove_baseline_generations g ON g.generation=h.generation JOIN cove_baseline_clock c ON c.singleton=1 AND c.owner_epoch=g.owner_epoch AND c.withdrawal_sequence=g.withdrawal_sequence WHERE h.singleton=1 AND g.state='sealed' AND g.observed_ms<=? AND g.valid_until_ms>?",
+          nowMs,
+          nowMs,
+        )
+        .toArray()
+        .filter((r) => {
+          try {
+            return JSON.parse(r.envelopeJson).kind === PUBLIC_DOMAIN_ENVELOPE_KIND;
+          } catch {
+            return false;
+          }
+        })
+        .map((r) => ({ generation: r.generation, scopeCount: r.scopeCount }))[0] || null
+    );
+  } catch {
+    return null;
+  }
 }
 export function baselineClock(sql: AuthoritySql) {
   const row = sql
@@ -458,22 +494,26 @@ export function readCurrentLegalBaseline(
     !["retail", "subscription", "library"].includes(scope.channel)
   )
     return false;
-  const head = currentLegalBaselineReady(sql, nowMs);
-  if (!head) return false;
-  return (
-    sql
-      .exec(
-        "SELECT 1 allowed FROM cove_baseline_decisions WHERE generation=? AND product_id=? AND territory=? AND format=? AND channel=? AND verdict='allow' AND artifact_sha=? AND policy_sha=? AND valid_until_ms>?",
-        head.generation,
-        scope.productId,
-        scope.territory,
-        scope.format,
-        scope.channel,
-        current.artifactSha256,
-        current.policySha256,
-        nowMs,
-      )
-      .toArray().length > 0
+  // Licensed scopes come from the independently signed head; public-domain
+  // scopes from the owner-determined head. Either suffices, and both are
+  // pinned to the exact current artifact and policy.
+  const heads = [currentLegalBaselineReady(sql, nowMs), currentPublicDomainBaseline(sql, nowMs)];
+  return heads.some(
+    (head) =>
+      !!head &&
+      sql
+        .exec(
+          "SELECT 1 allowed FROM cove_baseline_decisions WHERE generation=? AND product_id=? AND territory=? AND format=? AND channel=? AND verdict='allow' AND artifact_sha=? AND policy_sha=? AND valid_until_ms>?",
+          head.generation,
+          scope.productId,
+          scope.territory,
+          scope.format,
+          scope.channel,
+          current.artifactSha256,
+          current.policySha256,
+          nowMs,
+        )
+        .toArray().length > 0,
   );
 }
 /** Denial survives evidence expiry or withdrawal. It can never serve content;
@@ -491,6 +531,8 @@ export function currentLegalBaselineQuarantineReady(sql: AuthoritySql) {
     )
     .toArray()[0];
   if (!row || row.allows !== 0 || row.product_count < 1) return null;
+  // Any live positive public-domain generation ends denial-only mode.
+  if (currentPublicDomainBaseline(sql)) return null;
   try {
     const header: BaselineHeader = JSON.parse(row.header_json);
     if (
