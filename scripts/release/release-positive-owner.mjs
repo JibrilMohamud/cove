@@ -141,7 +141,31 @@ export async function releasePositiveOwner({
   state.originalOwner = await active(OWNER);
   state.originalVerifier = await active(VERIFIER);
   const original = await version(OWNER, state.originalOwner);
-  const verifierOriginal = await version(VERIFIER, state.originalVerifier);
+  let verifierOriginal = await version(VERIFIER, state.originalVerifier);
+  if (verifierOriginal.main_module !== "readiness.mjs") {
+    // An interrupted earlier release left its temporary control verifier.
+    // Return to the most recent readiness version from deployment history.
+    const history = await api("GET", "/workers/scripts/" + VERIFIER + "/deployments");
+    let readiness = null;
+    for (const d of history.deployments || []) {
+      const id = d.versions?.[0]?.version_id;
+      if (!id || d.versions.length !== 1) continue;
+      const v = await version(VERIFIER, id);
+      if (v.main_module === "readiness.mjs") {
+        readiness = v;
+        break;
+      }
+    }
+    assert.ok(readiness, "No earlier readiness verifier to recover");
+    log({
+      event: "positive_release_recover_verifier",
+      from: state.originalVerifier,
+      to: readiness.id,
+    });
+    await activate(VERIFIER, readiness.id);
+    state.originalVerifier = readiness.id;
+    verifierOriginal = readiness;
+  }
   assert.equal(
     field(original, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text,
     "1",
@@ -231,9 +255,25 @@ export async function releasePositiveOwner({
       control = null; // reopen on the quarantine control owner
       await probe("public-domain-withdraw", { generation: sealed.generation });
     }
-    await activate(OWNER, state.originalOwner);
-    await activate(VERIFIER, state.originalVerifier);
+    // Each step independently: one failure must not skip the other.
+    const failures = [];
+    for (const [name, id] of [
+      [OWNER, state.originalOwner],
+      [VERIFIER, state.originalVerifier],
+    ]) {
+      try {
+        await activate(name, id);
+      } catch (e) {
+        failures.push(name + ": " + String(e?.message || e));
+      }
+    }
+    if (failures.length) throw Error(failures.join("; "));
     state.restored = true;
+    log({
+      event: "positive_release_restored",
+      owner: state.originalOwner,
+      verifier: state.originalVerifier,
+    });
     save();
   };
   try {
@@ -247,9 +287,10 @@ export async function releasePositiveOwner({
         credentialExpiresAtMs - now() > 25 * 60 * 1000,
         "Maintenance window exhausted before sealing; rerun with a fresh credential resumes preparation",
       );
-      if (i % 10 === 0) log({ event: "public_domain_prepare", ...r });
+      if (i % 5 === 0) log({ event: "public_domain_prepare", ...r });
       // Leave shared production D1 headroom for live traffic between slices.
-      await pause(r.throttled ? 15000 : 2000);
+      // Back off only when D1 asks; otherwise go straight on.
+      await pause(r.throttled ? 10000 : 0);
       r = await probe("public-domain-refresh", { force: false, seal: false });
     }
     state.prepared = r;
@@ -289,6 +330,8 @@ export async function releasePositiveOwner({
   } catch (error) {
     await restore(String(error?.message || error)).catch((e) => {
       state.restoreFailed = String(e?.message || e);
+      log({ event: "positive_release_restore_failed", failure: state.restoreFailed });
+      console.error("RESTORE FAILED: " + state.restoreFailed);
       save();
     });
     throw error;

@@ -293,6 +293,38 @@ const d1Overloaded = (e: unknown) =>
   /overloaded|too many resources|D1_ERROR.*(?:reset|timeout)|storage operation exceeded|network connection lost/i.test(
     String((e as Error)?.message),
   );
+/** Progress for operators: phase, products, rights scopes checked so far,
+ * the current product position and an approximate completion percentage
+ * (scopes are roughly three sales channels per product and territory). */
+function captureProgress(sql: AuthoritySql, captureId: string) {
+  const c = readCurrentLegalCapture(sql, captureId);
+  const row = sql
+    .exec<{ cursor: string }>(
+      "SELECT cursor FROM cove_baseline_captures WHERE capture_id=?",
+      captureId,
+    )
+    .toArray()[0];
+  let position: string | null = null;
+  try {
+    position = c.phase === "scopes" && row?.cursor ? JSON.parse(row.cursor)[0] : null;
+  } catch {
+    position = null;
+  }
+  const expected = c.productCount * 3;
+  return {
+    captureComplete: c.complete,
+    capturePhase: c.phase,
+    captureProducts: c.productCount,
+    captureScopes: c.scopeCount,
+    capturePosition: position,
+    approxPercent:
+      c.phase === "products"
+        ? 0
+        : c.complete
+          ? 100
+          : Math.min(99, Math.round((c.scopeCount / Math.max(1, expected)) * 100)),
+  };
+}
 const restartable = (e: unknown) =>
   /baseline_capture_(stale|clock|concurrent)|public_domain_baseline_(capture_required|owner_clock_conflict|generation_highwater|clock|generation_not_pending|superseded)/.test(
     String((e as Error)?.message),
@@ -350,8 +382,7 @@ export async function refreshPublicDomainBaseline(
             return {
               state: "in-progress" as const,
               throttled: true,
-              captureComplete: false,
-              captureProducts: c.productCount,
+              ...captureProgress(sql, x.capture_id),
               generation: x.generation,
             };
           }
@@ -396,11 +427,9 @@ export async function refreshPublicDomainBaseline(
         scopeCount: sealed.publicDomainScopes,
       };
     }
-    const c = readCurrentLegalCapture(sql, x.capture_id);
     return {
       state: "in-progress" as const,
-      captureComplete: c.complete,
-      captureProducts: c.productCount,
+      ...captureProgress(sql, x.capture_id),
       generation: x.generation,
     };
   } catch (error) {
