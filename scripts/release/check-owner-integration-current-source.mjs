@@ -66,7 +66,14 @@ function reverseAudioErasureDelta(bytes){
   }
   return bytes;
 }
-const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(reverseAudioErasureDelta(bytes)))));
+// Reviewed delta: Stripe Tax confirmation follows the configured Stripe mode
+// (live in production) instead of hard-requiring sandbox records.
+function reverseStripeTaxModeDelta(bytes){
+  const fixed='tx.livemode!==(env.STRIPE_LIVEMODE==="true")',original="tx.livemode!==false";
+  assert.equal(bytes.split(fixed).length,2,"Expected exactly one Stripe Tax mode correction");
+  return bytes.replace(fixed,original);
+}
+const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(reverseAudioErasureDelta(reverseStripeTaxModeDelta(bytes))))));
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
   let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,bytes):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
