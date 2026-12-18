@@ -198,6 +198,34 @@ export async function currentCanonicalLegalFacts(
           .toArray().length > 0),
   };
 }
+// Within one clock-fenced capture page, identical read-only statements return
+// identical rows, so share them (and in-flight promises) across scopes. The
+// three channels and repeated territories otherwise re-read the same rows.
+function pageReadCache(db: CatalogDB): CatalogDB {
+  const memo = new Map<string, Promise<unknown>>();
+  const readOnly = (q: string) => /^\s*(SELECT|WITH)\b/i.test(q);
+  const wrap = (q: string, args: unknown[], raw: ReturnType<CatalogDB["prepare"]>) => {
+    const once = <T>(kind: string, run: () => Promise<T>): Promise<T> => {
+      if (!readOnly(q)) return run();
+      const key = kind + "\u0000" + q + "\u0000" + JSON.stringify(args);
+      let hit = memo.get(key) as Promise<T> | undefined;
+      if (!hit) {
+        hit = run();
+        memo.set(key, hit);
+        hit.catch(() => memo.delete(key));
+      }
+      return hit;
+    };
+    const stmt: ReturnType<CatalogDB["prepare"]> = {
+      bind: (...v: unknown[]) => wrap(q, v, raw.bind(...v)),
+      first: <T>() => once("first", () => raw.first<T>()),
+      all: <T>() => once("all", () => raw.all<T>()),
+      run: () => raw.run(),
+    };
+    return stmt;
+  };
+  return { prepare: (q: string) => wrap(q, [], db.prepare(q)), batch: (x) => db.batch(x) };
+}
 export async function captureCanonicalLegalInventoryPage(
   db: CatalogDB,
   sql: AuthoritySql,
@@ -255,6 +283,7 @@ export async function captureCanonicalLegalInventoryPage(
   // Bounded parallel fact reads: same per-scope checks and clock fence, in
   // the original deterministic order. The caller yields on D1 overload.
   const SCOPE_CONCURRENCY = 64;
+  const cached = pageReadCache(db);
   const built: OwnerInventoryRow[] = new Array(found.length);
   let next = 0;
   const worker = async () => {
@@ -267,7 +296,7 @@ export async function captureCanonicalLegalInventoryPage(
         format: p.format,
         channel: p.channel,
       };
-      const facts = await currentCanonicalLegalFacts(db, sql, s, input.atMs);
+      const facts = await currentCanonicalLegalFacts(cached, sql, s, input.atMs);
       check();
       const determination = publicDomainEdition(s, facts);
       built[i] = {
