@@ -1,15 +1,13 @@
 /* eslint-disable prettier/prettier -- Privately fenced checkout draft + preparation; never release to live customer routing. */
+import {ownerCommerceCertified} from "./owner-commerce-certification";
 import type {CoveEnv} from "../features/fore/api.server";
 import {ApiError} from "../features/fore/service";
-import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";
 import {dispatchCanonicalOwnerCommand} from "./canonical-owner-command-gateway";
 
 
 function privateCheckoutPort(env:CoveEnv){
   if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1"||
-     env.COVE_SSR_STAGING!=="1"||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1"||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID)||
+     !ownerCommerceCertified(env)||
      !/^[a-f0-9]{64}$/.test(env.COVE_RIGHTS_OWNER_SECRET||"")||
      !env.LEGAL_AUTHORITY?.getByName)
     throw new ApiError(503,"Canonical checkout owner is not certified.");

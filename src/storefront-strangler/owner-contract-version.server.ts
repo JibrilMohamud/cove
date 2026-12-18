@@ -1,16 +1,14 @@
 /* eslint-disable prettier/prettier -- QA-only owner-first contract versions, no direct-D1 fallback. */
+import {ownerCommerceCertified} from "./owner-commerce-certification";
 import type {CoveEnv} from "../features/fore/api.server";
 import type {CatalogDB} from "../features/fore/catalog-model.server";
 import {ApiError} from "../features/fore/service";
-import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";
 import {dispatchCanonicalOwnerCommand} from "./canonical-owner-command-gateway";
 import {ownerContractVersionSchema} from "./owner-contract-version-schema";
 export async function saveStageOwnerContractVersion(env:CoveEnv,db:CatalogDB,actorUserId:string,raw:unknown){
   if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1")
     throw new ApiError(503,"Distribution contract version writes require a certified canonical owner.");
-  if(env.COVE_SSR_STAGING!=="1"||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1"||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID)||
+  if(!ownerCommerceCertified(env)||
      !/^[a-f0-9]{64}$/.test(env.COVE_RIGHTS_OWNER_SECRET||"")||
      !env.LEGAL_AUTHORITY?.getByName)
     throw new ApiError(503,"Distribution contract owner is not certified.");
