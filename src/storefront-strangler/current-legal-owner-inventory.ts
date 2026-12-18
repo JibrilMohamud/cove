@@ -245,35 +245,47 @@ export async function captureCanonicalLegalInventoryPage(
     FROM products p JOIN rights_grants g ON g.edition_id=p.edition_id AND g.format=p.format JOIN rights_grant_territories t ON t.grant_id=g.id
     CROSS JOIN (SELECT 'retail' channel UNION ALL SELECT 'subscription' UNION ALL SELECT 'library') c
     WHERE p.format IN ('ebook','audiobook') AND length(t.territory_code)=2 AND t.territory_code<>'ZZ' AND (p.id,t.territory_code,p.format,c.channel)>(?,?,?,?)
-    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT 16`,
+    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT 48`,
     )
     .bind(...cursor)
     .all<OwnerProduct & { territory: string; channel: string }>();
   check();
   const found = page.results || [],
     rows: OwnerInventoryRow[] = [];
-  for (const p of found) {
-    const s = {
-      productId: p.productId,
-      territory: p.territory,
-      format: p.format,
-      channel: p.channel,
-    };
-    const facts = await currentCanonicalLegalFacts(db, sql, s, input.atMs);
-    check();
-    const determination = publicDomainEdition(s, facts);
-    rows.push({
-      ...s,
-      source: source(p) || "contract",
-      sourceItemId: p.sourceItemId,
-      artifactSha256: facts.artifactSha256,
-      policySha256: facts.policySha256,
-      canonicalAllowed: facts.canonicalAllowed,
-      outstandingHold: facts.outstandingHold,
-      basis: determination ? determination.basis : null,
-      basisSha256: determination ? await hashLegalBaseline(determination) : null,
-    });
-  }
+  // Bounded parallel fact reads: same per-scope checks and clock fence, in
+  // the original deterministic order. The caller yields on D1 overload.
+  const SCOPE_CONCURRENCY = 6;
+  const built: OwnerInventoryRow[] = new Array(found.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < found.length) {
+      const i = next++;
+      const p = found[i];
+      const s = {
+        productId: p.productId,
+        territory: p.territory,
+        format: p.format,
+        channel: p.channel,
+      };
+      const facts = await currentCanonicalLegalFacts(db, sql, s, input.atMs);
+      check();
+      const determination = publicDomainEdition(s, facts);
+      built[i] = {
+        ...s,
+        source: source(p) || "contract",
+        sourceItemId: p.sourceItemId,
+        artifactSha256: facts.artifactSha256,
+        policySha256: facts.policySha256,
+        canonicalAllowed: facts.canonicalAllowed,
+        outstandingHold: facts.outstandingHold,
+        basis: determination ? determination.basis : null,
+        basisSha256: determination ? await hashLegalBaseline(determination) : null,
+      };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SCOPE_CONCURRENCY, found.length) }, worker));
+  check();
+  rows.push(...built);
   const last = found.at(-1);
   return {
     kind: "scopes" as const,
