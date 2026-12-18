@@ -31,6 +31,11 @@ export function createCurrentLegalCaptureSchema(sql: AuthoritySql) {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_capture_scopes(capture_id TEXT NOT NULL,product_id TEXT NOT NULL,territory TEXT NOT NULL,format TEXT NOT NULL,channel TEXT NOT NULL,artifact_sha TEXT,policy_sha TEXT,canonical_allowed INTEGER NOT NULL,outstanding_hold INTEGER NOT NULL,PRIMARY KEY(capture_id,product_id,territory,format,channel)) WITHOUT ROWID",
   );
+  // Owner-determined legal basis per captured scope. Absent row = no
+  // owner-determinable basis (licensed scopes need signed review).
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS cove_baseline_capture_basis(capture_id TEXT NOT NULL,product_id TEXT NOT NULL,territory TEXT NOT NULL,format TEXT NOT NULL,channel TEXT NOT NULL,basis TEXT NOT NULL CHECK(basis='public-domain'),basis_sha TEXT NOT NULL,PRIMARY KEY(capture_id,product_id,territory,format,channel)) WITHOUT ROWID",
+  );
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_baseline_inventory(singleton INTEGER PRIMARY KEY CHECK(singleton=1),capture_id TEXT NOT NULL,inventory_sha TEXT NOT NULL,product_count INTEGER NOT NULL,owner_epoch INTEGER NOT NULL,withdrawal_sequence INTEGER NOT NULL,observed_ms INTEGER NOT NULL)",
   );
@@ -215,6 +220,19 @@ export async function advanceCurrentLegalCapture(
           r.canonicalAllowed ? 1 : 0,
           r.outstandingHold ? 1 : 0,
         );
+    if (page.kind === "scopes")
+      for (const r of page.rows)
+        if (r.basis === "public-domain" && baselineDigest(r.basisSha256))
+          sql.exec(
+            "INSERT INTO cove_baseline_capture_basis VALUES(?,?,?,?,?,?,?)",
+            id,
+            r.productId,
+            r.territory,
+            r.format,
+            r.channel,
+            r.basis,
+            r.basisSha256,
+          );
     sql.exec(
       "INSERT INTO cove_baseline_capture_pages VALUES(?,?,?,?,?)",
       id,

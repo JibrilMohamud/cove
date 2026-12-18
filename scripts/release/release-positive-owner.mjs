@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { codeModule } from "./production-owner-secret-transfer.mjs";
+import { assessProductionReadiness, readOwnerReadiness } from "./verify-final-production.mjs";
+
+// Lift the production quarantine: activate the positive owner mode in the
+// same moment the owner-determined public-domain generation is sealed.
+//
+//  1. Upload, from the reviewed build: a quarantine-mode owner with a
+//     temporary nonce-bound control entrypoint, two identical positive-mode
+//     owners (serving + rollback rehearsal), and a temporary verifier.
+//  2. Activate the control owner (still quarantine-serving) and prepare the
+//     public-domain generation without sealing it (capture, determine, page).
+//  3. Seal, then immediately activate the positive owner.
+//  4. Readiness must pass the exact certification assessment; rehearse the
+//     provider rollback to the second candidate and back.
+//  Any failure after sealing withdraws the head through the control owner and
+//  restores the original quarantine owner. Only flag bindings change; every
+//  other binding (including secrets) is inherited from the serving version.
+export const ACCOUNT = "d26430caa63ec55f6612e32f36aca5e9";
+export const OWNER = "cove-legal-authority-production";
+export const VERIFIER = "cove-production-owner-verifier";
+export const VERIFIER_URL = "https://cove-production-owner-verifier.cove-jibrilmohamud.workers.dev";
+const CONTROL_MS = 900000;
+const ACTIONS = [
+  "public-domain-refresh",
+  "public-domain-seal",
+  "public-domain-withdraw",
+  "quarantine-status",
+];
+
+export function controlModule() {
+  return `import {WorkerEntrypoint} from "cloudflare:workers";
+export * from "./owner.mjs";
+export {default} from "./owner.mjs";
+export class CoveReleaseControl extends WorkerEntrypoint {
+ admit(nonce){const e=this.env,end=Number(e.COVE_RELEASE_CONTROL_EXPIRES);if(e.FORE_ENVIRONMENT!=="production"||typeof nonce!=="string"||nonce.length!==64||nonce!==e.COVE_RELEASE_CONTROL_NONCE||!Number.isSafeInteger(end)||end<=Date.now()||end>Date.now()+${CONTROL_MS})throw Error("cutover_control_expired_or_unauthorized");}
+ async baseline(nonce,action,value){this.admit(nonce);if(!${JSON.stringify(ACTIONS)}.includes(action))throw Error("cutover_control_action");const path=action==="quarantine-status"?"/production/quarantine-status":"/legal-baseline/"+action;const r=await this.env.LEGAL_AUTHORITY.getByName("cove-staged-legal-global-v1").fetch(new Request("https://legal-authority.internal"+path,{method:"POST",headers:{authorization:"Bearer "+this.env.COVE_RIGHTS_OWNER_SECRET,"content-type":"application/json"},body:JSON.stringify(value??{})}));if(r.status!==200)throw Error("cutover_baseline_"+action+"_http_"+r.status);return r.json();}
+}
+`;
+}
+export function verifierModule() {
+  return `export default {async fetch(request,env){const end=Number(env.COVE_RELEASE_CONTROL_EXPIRES);if(request.method!=="POST"||new URL(request.url).pathname!=="/cutover"||new URL(request.url).search||request.headers.has("cookie"))return new Response(null,{status:404});if(request.headers.get("authorization")!=="Bearer "+env.COVE_RELEASE_CONTROL_NONCE||end<=Date.now()||end>Date.now()+${CONTROL_MS})return new Response(null,{status:401});try{const x=await request.json();return Response.json(await env.OWNER.baseline(env.COVE_RELEASE_CONTROL_NONCE,x.action,x.value),{headers:{"cache-control":"no-store"}});}catch(e){return Response.json({error:/^(cutover|public_domain|baseline)_[a-zA-Z0-9_-]{1,100}$/.test(e.message)?e.message:"cutover_control_failed"},{status:503,headers:{"cache-control":"no-store"}});}}};`;
+}
+
+const SETTINGS = [
+  "compatibility_date",
+  "compatibility_flags",
+  "limits",
+  "placement",
+  "usage_model",
+  "cache_options",
+];
+const field = (v, name) => v.bindings?.find((b) => b.name === name);
+
+/** Inherit every serving binding; set only the two mode flags. */
+export function positiveBindings(original, { positive }) {
+  assert.equal(field(original, "COVE_RIGHTS_OWNER_ENABLED")?.text, "1");
+  assert.equal(field(original, "FORE_ENVIRONMENT")?.text, "production");
+  assert.equal(
+    field(original, "LEGAL_AUTHORITY")?.namespace_id,
+    "83d7eadf3957436389a7b072120a9829",
+  );
+  const flags = {
+    COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED: positive ? "0" : "1",
+    COVE_PRODUCTION_POSITIVE_OWNER_ENABLED: positive ? "1" : "0",
+  };
+  return [
+    ...original.bindings
+      .filter((b) => !(b.name in flags))
+      .map((b) => ({ name: b.name, type: "inherit", version_id: original.id })),
+    ...Object.entries(flags).map(([name, text]) => ({ name, type: "plain_text", text })),
+  ];
+}
+
+export async function releasePositiveOwner({
+  request,
+  send = fetch,
+  sha,
+  directory,
+  bundle,
+  pause = (ms) => new Promise((r) => setTimeout(r, ms)),
+  log = (x) => console.log(JSON.stringify(x)),
+}) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const state = { schema: "cove.production-positive-owner-release.v1", sha, steps: [] };
+  const save = () =>
+    writeFileSync(directory + "/receipt.json", JSON.stringify(state, null, 2) + "\n", {
+      mode: 0o600,
+    });
+  const api = async (method, path, body, query) => {
+    const r = await request({
+      method,
+      path: "/accounts/" + ACCOUNT + path,
+      ...(body === undefined ? {} : { body }),
+      ...(query ? { query } : {}),
+    });
+    assert.equal(r.success, true, "Provider rejected " + method + " " + path);
+    return r.result;
+  };
+  const active = async (name) => {
+    const d = await api("GET", "/workers/scripts/" + name + "/deployments");
+    assert.equal(d.deployments[0].versions.length, 1, "Split deployment: " + name);
+    assert.equal(d.deployments[0].versions[0].percentage, 100);
+    return d.deployments[0].versions[0].version_id;
+  };
+  const version = (name, id) => api("GET", "/workers/workers/" + name + "/versions/" + id);
+  const activate = async (name, id) => {
+    try {
+      await api("POST", "/workers/scripts/" + name + "/deployments", {
+        strategy: "percentage",
+        versions: [{ version_id: id, percentage: 100 }],
+        annotations: { "workers/message": "Cove positive owner release " + sha },
+      });
+    } catch (error) {
+      if ((await active(name)) !== id) throw error;
+    }
+    assert.equal(await active(name), id, "Activation not observed: " + name);
+    state.steps.push({ script: name, version: id, at: new Date().toISOString() });
+    save();
+  };
+  const upload = async (name, body) =>
+    (
+      await api("POST", "/workers/workers/" + name + "/versions", {
+        ...body,
+        annotations: {
+          "workers/commit_sha": sha,
+          "workers/message": "Cove positive owner release " + sha,
+        },
+      })
+    ).id;
+
+  // Snapshot exactly what serves now.
+  state.originalOwner = await active(OWNER);
+  state.originalVerifier = await active(VERIFIER);
+  const original = await version(OWNER, state.originalOwner);
+  const verifierOriginal = await version(VERIFIER, state.originalVerifier);
+  assert.equal(
+    field(original, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text,
+    "1",
+    "Release starts from the reviewed quarantine owner",
+  );
+  assert.equal(verifierOriginal.main_module, "readiness.mjs", "Verifier must serve readiness");
+  assert.equal((await api("GET", "/workers/scripts/" + OWNER + "/subdomain")).enabled, false);
+  save();
+
+  const owner = codeModule("owner.mjs", bundle);
+  state.moduleSha256 = createHash("sha256").update(bundle).digest("hex");
+  const nonce = randomBytes(32).toString("hex");
+  let control;
+  const controlBindings = () => [
+    { name: "COVE_RELEASE_CONTROL_NONCE", type: "secret_text", text: nonce },
+    {
+      name: "COVE_RELEASE_CONTROL_EXPIRES",
+      type: "plain_text",
+      text: String(Date.now() + CONTROL_MS),
+    },
+  ];
+  // A fresh control pair (new expiry) each time the window runs low.
+  const openControl = async () => {
+    const bindings = controlBindings();
+    const ownerControl = await upload(OWNER, {
+      ...Object.fromEntries(
+        SETTINGS.filter((k) => original[k] !== undefined).map((k) => [k, original[k]]),
+      ),
+      main_module: "control.mjs",
+      bindings: [...positiveBindings(original, { positive: false }), ...bindings],
+      modules: [owner, codeModule("control.mjs", controlModule())],
+    });
+    const verifierControl = await upload(VERIFIER, {
+      compatibility_date: "2026-10-25",
+      main_module: "verifier.mjs",
+      bindings: [
+        ...bindings,
+        { name: "OWNER", type: "service", service: OWNER, entrypoint: "CoveReleaseControl" },
+      ],
+      modules: [codeModule("verifier.mjs", verifierModule())],
+    });
+    await activate(OWNER, ownerControl);
+    await activate(VERIFIER, verifierControl);
+    control = { ownerControl, until: Number(bindings[1].text) - 120000 };
+    state.controlOwner = ownerControl;
+    save();
+    await pause(15000);
+  };
+  const probe = async (action, value) => {
+    if (!control || Date.now() > control.until) await openControl();
+    for (let attempt = 0; ; attempt++) {
+      const r = await send(VERIFIER_URL + "/cutover", {
+        method: "POST",
+        headers: { authorization: "Bearer " + nonce, "content-type": "application/json" },
+        body: JSON.stringify({ action, value }),
+        signal: AbortSignal.timeout(120000),
+        redirect: "error",
+      });
+      const x = await r.json().catch(() => ({ error: "non_json_" + r.status }));
+      if (r.status === 200) return x;
+      // Version propagation can briefly route to the previous verifier.
+      if (attempt < 6 && (r.status === 401 || r.status === 404)) {
+        await pause(10000);
+        continue;
+      }
+      throw Error("Control " + action + " failed: " + JSON.stringify(x));
+    }
+  };
+
+  // Clean candidates (no control entrypoint, no nonce).
+  const candidate = () =>
+    upload(OWNER, {
+      ...Object.fromEntries(
+        SETTINGS.filter((k) => original[k] !== undefined).map((k) => [k, original[k]]),
+      ),
+      main_module: "owner.mjs",
+      bindings: positiveBindings(original, { positive: true }),
+      modules: [owner],
+    });
+  state.candidates = [await candidate(), await candidate()];
+  save();
+
+  let sealed = null;
+  const restore = async (reason) => {
+    log({ event: "positive_release_restore", reason });
+    if (sealed) {
+      control = null; // reopen on the quarantine control owner
+      await probe("public-domain-withdraw", { generation: sealed.generation });
+    }
+    await activate(OWNER, state.originalOwner);
+    await activate(VERIFIER, state.originalVerifier);
+    state.restored = true;
+    save();
+  };
+  try {
+    // Prepare (quarantine keeps serving; nothing is sealed).
+    let r = await probe("public-domain-refresh", { force: true, seal: false });
+    for (let i = 0; r.state !== "ready-to-seal"; i++) {
+      assert.ok(i < 2000, "Public-domain preparation did not converge");
+      if (i % 10 === 0) log({ event: "public_domain_prepare", ...r });
+      r = await probe("public-domain-refresh", { force: false, seal: false });
+    }
+    state.prepared = r;
+    save();
+    // Seal and switch modes back to back.
+    sealed = await probe("public-domain-seal", { generation: r.generation });
+    state.sealed = sealed;
+    save();
+    await activate(OWNER, state.candidates[0]);
+    await activate(VERIFIER, state.originalVerifier);
+    const check = async (label) => {
+      let last;
+      for (let i = 0; i < 12; i++) {
+        last = await readOwnerReadiness(VERIFIER_URL + "/readiness", send, pause)
+          .then((v) => assessProductionReadiness(v))
+          .catch((e) => ({ passed: false, problems: [String(e?.message || e)] }));
+        if (last.passed) break;
+        await pause(10000);
+      }
+      log({ event: "positive_release_readiness", label, problems: last.problems });
+      assert.equal(last.passed, true, label + ": " + last.problems.join(","));
+      assert.equal(last.readiness.quarantine, false);
+      return last.readiness;
+    };
+    state.readiness = await check("serving");
+    // Provider rollback rehearsal between identical reviewed candidates.
+    await activate(OWNER, state.candidates[1]);
+    await check("rollback-candidate");
+    await activate(OWNER, state.candidates[0]);
+    state.final = await check("final");
+    state.released = true;
+    save();
+  } catch (error) {
+    await restore(String(error?.message || error)).catch((e) => {
+      state.restoreFailed = String(e?.message || e);
+      save();
+    });
+    throw error;
+  }
+  return {
+    released: true,
+    sha,
+    ownerVersion: state.candidates[0],
+    rollbackOwnerVersion: state.candidates[1],
+    previousOwnerVersion: state.originalOwner,
+    moduleSha256: state.moduleSha256,
+    publicDomain: state.final.publicDomain,
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [directory] = process.argv.slice(2);
+  const token = process.env.COVE_CF_PROD_MAINTENANCE_TOKEN;
+  assert.ok(directory && token?.length > 20, "Usage: TOKEN env + release-positive-owner.mjs DIR");
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  assert.equal(
+    execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim(),
+    "",
+    "Release only a clean reviewed tree",
+  );
+  const request = async ({ method, path, body, query }) => {
+    const url = new URL("https://api.cloudflare.com/client/v4" + path);
+    for (const [k, v] of Object.entries(query || {})) url.searchParams.set(k, v);
+    const response = await fetch(url, {
+      method,
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(120000),
+    });
+    const result = await response.json();
+    if (!response.ok)
+      throw Error(
+        "Cloudflare " +
+          method +
+          " " +
+          path +
+          " HTTP " +
+          response.status +
+          ": " +
+          JSON.stringify(result.errors),
+      );
+    return result;
+  };
+  const bundle = readFileSync(".output/production-consolidation/owner.mjs", "utf8");
+  console.log(JSON.stringify(await releasePositiveOwner({ request, sha, directory, bundle })));
+}

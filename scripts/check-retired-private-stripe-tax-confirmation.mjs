@@ -28,6 +28,6 @@ assert.ok(owner.includes("tx.reference!==expectedRef"));
 assert.ok(owner.includes("tx.reversal?.original_transaction!==order.stripe_tax_transaction_id"));
 assert.ok(owner.includes('tx.livemode!==false'));
 assert.ok(owner.includes("AND succeeded_at IS NOT NULL"));
-assert.ok(helper.includes('env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1"'));
+assert.match(helper,/!ownerCommerceCertified\(env\)/);
 assert.ok(gateway.includes('case "commerce.confirm-tax":'));
 console.log("PASS: two protected Stripe Tax writes moved to independently verified private TEST owner; production still locked");

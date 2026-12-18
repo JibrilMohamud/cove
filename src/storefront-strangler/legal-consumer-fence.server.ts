@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier -- Owner proof is a customer-access trust boundary. */
+import {ownerCommerceCertified} from "./owner-commerce-certification";
 import {ownerUserIdPattern} from "./owner-user-id";
 import {ApiError} from "../features/fore/service";
-import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";
 
 export type StageLegalConsumerEnv={
   COVE_SSR_STAGING?:string;
@@ -33,9 +33,7 @@ export async function requireStagePaidEntitlementAccess(
   }
 ) {
   if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1")return;
-  if(env.COVE_SSR_STAGING!=="1" ||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1" ||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID) ||
+  if(!ownerCommerceCertified(env) ||
      !/^[a-f0-9]{64}$/.test(env.COVE_RIGHTS_OWNER_SECRET||"") ||
      !env.LEGAL_AUTHORITY?.getByName ||
      !input||typeof input.entitlementId!=="string"||
@@ -181,9 +179,7 @@ export async function requireStageLegalConsumerProof(
   currency:string
 ):Promise<void>{
   if(env.COVE_LEGAL_CONSUMER_STAGE_ENABLED!=="1")return;
-  if(env.COVE_SSR_STAGING!=="1"||
-     env.COVE_CANONICAL_LEGAL_WRITE_LOCK!=="1" ||
-     !isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID) ||
+  if(!ownerCommerceCertified(env) ||
      !/^[a-f0-9]{64}$/.test(env.COVE_RIGHTS_OWNER_SECRET||"") ||
      !env.LEGAL_AUTHORITY?.getByName ||
      !/^[A-Z]{2}$/.test(territory)||!/^[A-Z]{3}$/.test(currency))

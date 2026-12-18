@@ -109,13 +109,20 @@ try{
   const lockedModules=["src/storefront-strangler/legal-consumer-fence.server.ts","src/storefront-strangler/owner-paid-settlement.server.ts","src/storefront-strangler/owner-refund-accounting.server.ts","src/storefront-strangler/owner-refund-provider.server.ts","src/storefront-strangler/owner-refund-reservation.server.ts","src/storefront-strangler/owner-stripe-payment-status.server.ts","src/storefront-strangler/owner-stripe-webhook.server.ts","src/storefront-strangler/paid-order-revocation.server.ts","src/storefront-strangler/paid-settlement-publication.server.ts","src/storefront-strangler/owner-checkout-creation.server.ts","src/storefront-strangler/owner-checkout-payment.server.ts","src/storefront-strangler/owner-checkout-quote.server.ts","src/storefront-strangler/owner-checkout-reconciliation.server.ts","src/storefront-strangler/owner-commerce-admin.server.ts","src/storefront-strangler/owner-contract-version.server.ts"];
   for(const pathName of lockedModules){
     const code=readFileSync(pathName,"utf8");
-    assert.ok(code.includes('import {isReviewedPaidQaPrimary} from "./reviewed-paid-qa-primary";'),
-      "Owner-first consumer must use the shared audited QA primary allowlist: "+pathName);
-    assert.ok(code.includes("!isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID)"),
-      "Owner-first consumer must reject any unreviewed primary: "+pathName);
+    assert.match(code,/import \{ ?ownerCommerceCertified ?\} from "\.\/owner-commerce-certification";/,
+      "Owner-first consumer must use the shared certification predicate: "+pathName);
+    assert.ok(code.includes("!ownerCommerceCertified(env)"),
+      "Owner-first consumer must reject any uncertified primary: "+pathName);
+    assert.doesNotMatch(code,/isReviewedPaidQaPrimary|COVE_SSR_STAGING!=="1"/,
+      "No owner-first consumer may keep a diverging local predicate: "+pathName);
     assert.doesNotMatch(code,/const QA_(?:PRIMARY|DB)_IDS=new Set|5e3a6b69|7c7ab994|969f1ea0/,
       "No private payment service may keep a diverging hardcoded QA D1 list: "+pathName);
   }
+  // The one shared predicate: reviewed QA primary under staging write lock,
+  // or the capability only an enrolled positive production owner mints.
+  const certification=readFileSync("src/storefront-strangler/owner-commerce-certification.ts","utf8").replace(/\s+/g,"");
+  assert.ok(certification.includes('env.COVE_SSR_STAGING==="1"&&env.COVE_CANONICAL_LEGAL_WRITE_LOCK==="1"&&isReviewedPaidQaPrimary(env.COVE_LEGAL_WRITER_PRIMARY_ID))||hasProductionPositiveCommerceDb(env.DB)'),
+    "Owner commerce certification must stay QA-primary or positive-owner capability only");
   const listFile=path.join(dir,"reviewed-paid-qa-primary.mjs");
   await build({entryPoints:["src/storefront-strangler/reviewed-paid-qa-primary.ts"],
     outfile:listFile,bundle:true,format:"esm",platform:"node",target:"node22",logLevel:"silent"});
@@ -125,7 +132,7 @@ try{
     assert.equal(isReviewedPaidQaPrimary(id),true,"Only reviewed synthetic primaries allowed");
   for(const id of [PRODUCTION_D1,"00000000-0000-4000-8000-000000000000",null,undefined,""])
     assert.equal(isReviewedPaidQaPrimary(id),false,"No customer/unknown primary permitted");
-  console.log("PASS: all fifteen owner-first settlement, checkout, webhook, consumer, refund and contract gates share one exact QA-only D1 predicate");
+  console.log("PASS: all fifteen owner-first settlement, checkout, webhook, consumer, refund and contract gates share one certification predicate (reviewed QA primary or enrolled positive production owner capability)");
   console.log("PASS: dedicated separate-account paid QA primary reaches both safe owner stages; production and unknown D1 deny before all effects");
   console.log("PASS: real paid QA Worker rejects cross-run/buyer identities and denies attempt-scoped unpaid delivery");
 }finally{rmSync(dir,{recursive:true,force:true});}
