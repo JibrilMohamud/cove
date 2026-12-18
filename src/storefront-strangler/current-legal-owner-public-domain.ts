@@ -289,6 +289,10 @@ function refreshState(sql: AuthoritySql) {
     )
     .toArray()[0];
 }
+const d1Overloaded = (e: unknown) =>
+  /overloaded|too many resources|D1_ERROR.*(?:reset|timeout)|storage operation exceeded|network connection lost/i.test(
+    String((e as Error)?.message),
+  );
 const restartable = (e: unknown) =>
   /baseline_capture_(stale|clock|concurrent)|public_domain_baseline_(capture_required|owner_clock_conflict|generation_highwater|clock|generation_not_pending|superseded)/.test(
     String((e as Error)?.message),
@@ -337,7 +341,20 @@ export async function refreshPublicDomainBaseline(
       if (x.generation === null) {
         const c = readCurrentLegalCapture(sql, x.capture_id);
         if (!c.complete) {
-          await advanceCurrentLegalCapture(storage, db, x.capture_id, c.nextIndex, now());
+          try {
+            await advanceCurrentLegalCapture(storage, db, x.capture_id, c.nextIndex, now());
+          } catch (error) {
+            // Shared production D1 is protecting live traffic: yield and
+            // resume later from the persisted page instead of failing.
+            if (!d1Overloaded(error)) throw error;
+            return {
+              state: "in-progress" as const,
+              throttled: true,
+              captureComplete: false,
+              captureProducts: c.productCount,
+              generation: x.generation,
+            };
+          }
           continue;
         }
         const b = await handlePublicDomainPublication(
