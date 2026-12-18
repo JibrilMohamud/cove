@@ -176,3 +176,29 @@ test("a failure after sealing withdraws the generation and restores quarantine",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an exhausted maintenance window stops before sealing and restores", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider();
+    let t = 0;
+    await assert.rejects(
+      releasePositiveOwner({
+        ...p,
+        sha: "b".repeat(40),
+        directory: dir,
+        bundle: "export default {}",
+        pause: async () => {},
+        log: () => {},
+        credentialExpiresAtMs: 30 * 60 * 1000,
+        now: () => (t += 3 * 60 * 1000),
+      }),
+      /Maintenance window/,
+    );
+    assert.equal(p.isPdLive(), false, "never sealed");
+    assert.equal(p.active[OWNER], ORIGINAL);
+    assert.equal(p.active[VERIFIER], READINESS);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
