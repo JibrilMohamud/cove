@@ -33,7 +33,7 @@ export function assertProductionRecoverySourceBoundary() {
       );
   assert.match(owner, /productionOwnerInternalRequest\(request,env.COVE_RIGHTS_OWNER_SECRET!/);
   const admission = owner.indexOf(
-    "if(!route.startsWith(CURRENT_LEGAL_BASELINE_PREFIX)&&!productionQuarantineReady",
+    "if(!route.startsWith(CURRENT_LEGAL_BASELINE_PREFIX)&&!productionServingReady",
   );
   assert.ok(
     admission > 0 && admission < owner.indexOf("returnawaitrecoveryGrant(env,storage.sql,input)"),
