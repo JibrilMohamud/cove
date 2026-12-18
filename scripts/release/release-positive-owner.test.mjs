@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  releasePositiveOwner,
+  positiveBindings,
+  OWNER,
+  VERIFIER,
+  controlModule,
+} from "./release-positive-owner.mjs";
+
+const ORIGINAL = "00000000-0000-4000-8000-000000000001";
+const READINESS = "00000000-0000-4000-8000-000000000002";
+const ownerVersion = {
+  id: ORIGINAL,
+  main_module: "owner.mjs",
+  compatibility_date: "2026-10-25",
+  bindings: [
+    { name: "COVE_RIGHTS_OWNER_ENABLED", type: "plain_text", text: "1" },
+    { name: "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED", type: "plain_text", text: "1" },
+    { name: "FORE_ENVIRONMENT", type: "plain_text", text: "production" },
+    { name: "STRIPE_SECRET_KEY", type: "secret_text" },
+    {
+      name: "LEGAL_AUTHORITY",
+      type: "durable_object_namespace",
+      namespace_id: "83d7eadf3957436389a7b072120a9829",
+    },
+  ],
+};
+
+function provider({ failReadiness = false } = {}) {
+  const active = { [OWNER]: ORIGINAL, [VERIFIER]: READINESS };
+  const versions = {
+    [ORIGINAL]: ownerVersion,
+    [READINESS]: { id: READINESS, main_module: "readiness.mjs", bindings: [] },
+  };
+  const uploads = [];
+  let n = 10,
+    pdLive = false,
+    prepared = 0;
+  const request = async ({ method, path, body }) => {
+    const m = path.match(/\/workers\/(?:scripts|workers)\/([^/]+)\/(\w+)(?:\/([^/?]+))?/);
+    const [, script, kind, id] = m;
+    if (kind === "deployments" && method === "GET")
+      return {
+        success: true,
+        result: { deployments: [{ versions: [{ version_id: active[script], percentage: 100 }] }] },
+      };
+    if (kind === "deployments") {
+      active[script] = body.versions[0].version_id;
+      return { success: true, result: {} };
+    }
+    if (kind === "versions" && method === "POST") {
+      const vid = "00000000-0000-4000-8000-0000000000" + n++;
+      versions[vid] = { id: vid, ...body };
+      uploads.push({ script, ...body, id: vid });
+      return { success: true, result: { id: vid } };
+    }
+    if (kind === "versions") return { success: true, result: versions[id] };
+    if (kind === "subdomain") return { success: true, result: { enabled: false } };
+    throw Error("unexpected " + method + " " + path);
+  };
+  const flag = (name) => versions[active[OWNER]].bindings.find((b) => b.name === name)?.text;
+  const send = async (url, init) => {
+    if (url.endsWith("/cutover")) {
+      assert.equal(versions[active[VERIFIER]].main_module, "verifier.mjs");
+      const { action, value } = JSON.parse(init.body);
+      let result;
+      if (action === "public-domain-refresh") {
+        assert.equal(value.seal, false, "release never seals during preparation");
+        assert.equal(flag("COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED"), "1");
+        result =
+          ++prepared < 3 ? { state: "in-progress" } : { state: "ready-to-seal", generation: 9 };
+      } else if (action === "public-domain-seal") {
+        pdLive = true;
+        result = { generation: 9, publicDomainScopes: 68000 };
+      } else if (action === "public-domain-withdraw") {
+        pdLive = false;
+        result = { withdrawn: true };
+      }
+      return new Response(JSON.stringify(result), { status: 200 });
+    }
+    assert.ok(url.endsWith("/readiness"));
+    const positive = flag("COVE_PRODUCTION_POSITIVE_OWNER_ENABLED") === "1";
+    const ok = positive && pdLive && !failReadiness;
+    return new Response(
+      JSON.stringify({
+        schema: "cove.production-release-readiness.v1",
+        observedAtMs: Date.now(),
+        ownerEnabled: true,
+        physicalOwnerEnrolled: true,
+        classifiedProducts: 82247,
+        quarantine: !positive,
+        positiveAuthorityReady: ok,
+        publicDomain: {
+          generation: 9,
+          scopes: 68000,
+          sampleAllowed: ok,
+          sample: {
+            basis: "public-domain",
+            territory: "US",
+            language: "en",
+            format: "ebook",
+            channel: "retail",
+            distributionSha256: "a".repeat(64),
+          },
+        },
+        scheduledWork: { healthy: true },
+        commerce: { enabled: ok, liveConfigured: true },
+      }),
+      { status: 200 },
+    );
+  };
+  return { request, send, active, versions, uploads, isPdLive: () => pdLive };
+}
+
+test("only the mode flags change; everything else is inherited", () => {
+  const b = positiveBindings(ownerVersion, { positive: true });
+  assert.deepEqual(
+    b.filter((x) => x.type !== "inherit").map((x) => [x.name, x.text]),
+    [
+      ["COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED", "0"],
+      ["COVE_PRODUCTION_POSITIVE_OWNER_ENABLED", "1"],
+    ],
+  );
+  assert.ok(b.some((x) => x.name === "STRIPE_SECRET_KEY" && x.type === "inherit"));
+  assert.doesNotMatch(controlModule(), /capture|quarantine-publish|exec\(/);
+});
+
+test("prepares under quarantine, seals with activation, rehearses rollback", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider();
+    const result = await releasePositiveOwner({
+      ...p,
+      sha: "b".repeat(40),
+      directory: dir,
+      bundle: "export default {}",
+      pause: async () => {},
+      log: () => {},
+    });
+    assert.equal(result.released, true);
+    assert.equal(p.active[OWNER], result.ownerVersion);
+    assert.equal(p.active[VERIFIER], READINESS, "temporary control verifier removed");
+    assert.equal(p.versions[p.active[OWNER]].main_module, "owner.mjs");
+    assert.ok(
+      !p.versions[p.active[OWNER]].bindings.some((b) => b.name.startsWith("COVE_RELEASE_CONTROL")),
+    );
+    assert.equal(p.isPdLive(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failure after sealing withdraws the generation and restores quarantine", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ failReadiness: true });
+    await assert.rejects(
+      releasePositiveOwner({
+        ...p,
+        sha: "b".repeat(40),
+        directory: dir,
+        bundle: "export default {}",
+        pause: async () => {},
+        log: () => {},
+      }),
+      /serving/,
+    );
+    assert.equal(p.active[OWNER], ORIGINAL);
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(p.isPdLive(), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

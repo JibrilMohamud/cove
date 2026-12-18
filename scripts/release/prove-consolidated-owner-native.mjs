@@ -545,16 +545,34 @@ try {
         ).status,
         503,
       );
-      let refresh = await invoke("public-domain-refresh", { force: true });
-      for (let i = 0; refresh.state !== "sealed" && i < 50; i++)
-        refresh = await invoke("public-domain-refresh", { force: false });
-      assert.equal(refresh.state, "sealed", JSON.stringify(refresh));
-      assert.ok(refresh.scopeCount > 0);
+      // Release flow: prepare without sealing, then seal at activation.
+      let refresh = await invoke("public-domain-refresh", { force: true, seal: false });
+      for (let i = 0; refresh.state !== "ready-to-seal" && i < 50; i++)
+        refresh = await invoke("public-domain-refresh", { force: false, seal: false });
+      assert.equal(refresh.state, "ready-to-seal", JSON.stringify(refresh));
       assert.equal(
-        (await invoke("public-domain-refresh", { force: false })).state,
+        (
+          await client.fetch("https://fixture.invalid/__cove/health", {
+            headers: { "x-cove-backend-token": backendToken },
+          })
+        ).status,
+        503,
+        "An unsealed generation never serves",
+      );
+      const sealed = await invoke("public-domain-seal", { generation: refresh.generation });
+      assert.ok(sealed.publicDomainScopes > 0);
+      refresh = { generation: sealed.generation, scopeCount: sealed.publicDomainScopes };
+      assert.equal(
+        (await invoke("public-domain-refresh", { force: false, seal: true })).state,
         "current",
         "A live generation needs no renewal",
       );
+      // Scheduled renewal path (force) republishes end to end on its own.
+      let renewed = await invoke("public-domain-refresh", { force: true, seal: true });
+      for (let i = 0; renewed.state !== "sealed" && i < 50; i++)
+        renewed = await invoke("public-domain-refresh", { force: false, seal: true });
+      assert.equal(renewed.state, "sealed", JSON.stringify(renewed));
+      assert.ok(renewed.generation > refresh.generation);
       const ready = await (
         await mf.getWorker("readiness-client")
       ).fetch("https://fixture.invalid/readiness");
