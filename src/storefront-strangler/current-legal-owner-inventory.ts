@@ -245,7 +245,7 @@ export async function captureCanonicalLegalInventoryPage(
     FROM products p JOIN rights_grants g ON g.edition_id=p.edition_id AND g.format=p.format JOIN rights_grant_territories t ON t.grant_id=g.id
     CROSS JOIN (SELECT 'retail' channel UNION ALL SELECT 'subscription' UNION ALL SELECT 'library') c
     WHERE p.format IN ('ebook','audiobook') AND length(t.territory_code)=2 AND t.territory_code<>'ZZ' AND (p.id,t.territory_code,p.format,c.channel)>(?,?,?,?)
-    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT 256`,
+    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT 512`,
     )
     .bind(...cursor)
     .all<OwnerProduct & { territory: string; channel: string }>();
@@ -254,7 +254,7 @@ export async function captureCanonicalLegalInventoryPage(
     rows: OwnerInventoryRow[] = [];
   // Bounded parallel fact reads: same per-scope checks and clock fence, in
   // the original deterministic order. The caller yields on D1 overload.
-  const SCOPE_CONCURRENCY = 32;
+  const SCOPE_CONCURRENCY = 64;
   const built: OwnerInventoryRow[] = new Array(found.length);
   let next = 0;
   const worker = async () => {
