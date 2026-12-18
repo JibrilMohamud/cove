@@ -122,6 +122,8 @@ export async function releasePositiveOwner({
     } catch (error) {
       if ((await active(name)) !== id) throw error;
     }
+    // The deployments list is eventually consistent right after a POST.
+    for (let seen = 0; seen < 12 && (await active(name)) !== id; seen++) await pause(5000);
     assert.equal(await active(name), id, "Activation not observed: " + name);
     state.steps.push({ script: name, version: id, at: new Date().toISOString() });
     save();
