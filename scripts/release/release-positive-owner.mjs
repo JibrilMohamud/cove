@@ -284,7 +284,11 @@ export async function releasePositiveOwner({
         return await probe("public-domain-refresh", value);
       } catch (error) {
         if (failures >= 8 || !/http_5\d\d|non_json_5\d\d/.test(String(error?.message))) throw error;
-        log({ event: "public_domain_prepare_retry", failures: failures + 1, reason: String(error.message).slice(0, 200) });
+        log({
+          event: "public_domain_prepare_retry",
+          failures: failures + 1,
+          reason: String(error.message).slice(0, 200),
+        });
         await pause(15000);
       }
     }
