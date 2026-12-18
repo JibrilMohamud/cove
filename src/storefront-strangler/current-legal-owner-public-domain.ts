@@ -304,12 +304,17 @@ export async function refreshPublicDomainBaseline(
   storage: BaselineStorage,
   db: CatalogDB,
   primaryId: string,
-  { budgetMs = 15000, force = false, now = () => Date.now() } = {},
+  { budgetMs = 15000, force = false, seal = true, now = () => Date.now() } = {},
 ) {
   const sql = storage.sql,
     started = now();
   let x: ReturnType<typeof refreshState> | undefined = refreshState(sql);
   const live = currentPublicDomainBaseline(sql, started);
+  // A release may seal the prepared generation itself; that finishes it.
+  if (x && x.generation !== null && live && live.generation >= x.generation) {
+    sql.exec("DELETE FROM cove_public_domain_refresh WHERE singleton=1");
+    x = undefined;
+  }
   if (!x && !force && live && live.validUntilMs - started > PUBLIC_DOMAIN_RENEW_BEFORE_MS)
     return { state: "current" as const, generation: live.generation, scopeCount: live.scopeCount };
   const clear = () => sql.exec("DELETE FROM cove_public_domain_refresh WHERE singleton=1");
@@ -357,6 +362,9 @@ export async function refreshPublicDomainBaseline(
         now(),
       )) as { done?: boolean };
       if (!n.done) continue;
+      // A release seals separately, in the same moment it activates the
+      // positive owner, so denial-only serving never lapses beforehand.
+      if (!seal) return { state: "ready-to-seal" as const, generation: x.generation };
       const sealed = (await handlePublicDomainPublication(
         "public-domain-seal",
         { generation: x.generation },

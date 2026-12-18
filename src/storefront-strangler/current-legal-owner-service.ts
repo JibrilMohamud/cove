@@ -83,10 +83,15 @@ export async function handleCurrentLegalOwnerService({
       nowMs,
     );
   if (route === CURRENT_LEGAL_BASELINE_PREFIX + "public-domain-refresh") {
-    if (!baselineExact(raw, "force")) throw Error("public_domain_baseline_input");
+    if (!baselineExact(raw, "force|seal")) throw Error("public_domain_baseline_input");
+    const x = raw as { force: unknown; seal: unknown };
+    if (typeof x.force !== "boolean" || typeof x.seal !== "boolean")
+      throw Error("public_domain_baseline_input");
     return {
       ...(await refreshPublicDomainBaseline(storage, db, primaryId, {
-        force: (raw as { force: unknown }).force === true,
+        force: x.force,
+        seal: x.seal,
+        budgetMs: 25000,
       })),
       primaryId,
     };
