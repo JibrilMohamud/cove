@@ -32,11 +32,11 @@ jobs:
           fetch-depth: 1
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: "3.12"
       - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/release/release-positive-owner.test.mjs
