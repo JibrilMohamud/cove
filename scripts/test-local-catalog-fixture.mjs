@@ -742,3 +742,11 @@ export async function seedLocalBlockedProductionFeed(db) {
 export async function revokeLocalRecoveryRights(db, editionId) {
   await db.prepare("UPDATE rights_grants SET decision='deny' WHERE edition_id=?").bind(editionId).run();
 }
+// Production pins most ingested artifacts by digest (on-demand US titles stay
+// unpinned and are served by the recovery path). The fixture pins none; pin
+// one so an owner-determined public-domain scope is publishable.
+export async function pinOneLocalArtifactDigest(db) {
+  await db.exec(
+    "UPDATE asset_versions SET sha256=lower(hex(randomblob(32))) WHERE id IN (SELECT id FROM asset_versions WHERE sha256 IS NULL ORDER BY id DESC LIMIT 1)",
+  );
+}

@@ -11,7 +11,12 @@ const { publicDomainEdition: decide } = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
 const sha = "c2944825e550ed06052bfba620f7efc43a449a81d0f248220951ec96e048aef7";
-const scope = { productId: "prd_gutenberg_1342", territory: "AU", format: "ebook", channel: "retail" };
+const scope = {
+  productId: "prd_gutenberg_1342",
+  territory: "AU",
+  format: "ebook",
+  channel: "retail",
+};
 const edition = {
   editionId: "ed_gutenberg_1342",
   sourceId: "pg_au",
@@ -46,7 +51,10 @@ test("any canonical public-domain edition is eligible in its evidenced territory
   for (const channel of ["subscription", "library"])
     assert.equal(decide({ ...scope, channel }, facts)?.channel, channel);
   for (const language of ["fr", "pt-BR", "grc"])
-    assert.equal(decide(scope, { ...facts, edition: { ...edition, language } })?.language, language);
+    assert.equal(
+      decide(scope, { ...facts, edition: { ...edition, language } })?.language,
+      language,
+    );
 });
 
 test("territory scoping: evidence for one territory never covers another", () => {
@@ -91,14 +99,21 @@ test("release accepts a public-domain basis or a licensed basis; no paid offer i
     scheduledWork: { healthy: true },
     positiveAuthorityReady: true,
     independentlyAuthorizedScopes: 0,
-    publicDomain: { generation: 7, scopes: 240000, sample: decide(scope, facts), sampleAllowed: true },
+    publicDomain: {
+      generation: 7,
+      scopes: 240000,
+      sample: decide(scope, facts),
+      sampleAllowed: true,
+    },
     commerce: { enabled: true, liveConfigured: true },
   };
   const check = (x) => assessProductionReadiness({ ...base, ...x });
   assert.equal(check({}).passed, true);
   // Licensed-only (future publisher/aggregator) basis also qualifies.
   assert.equal(check({ publicDomain: null, independentlyAuthorizedScopes: 3 }).passed, true);
-  assert.deepEqual(check({ publicDomain: null }).problems, ["no_current_legal_basis_for_distribution"]);
+  assert.deepEqual(check({ publicDomain: null }).problems, [
+    "no_current_legal_basis_for_distribution",
+  ]);
   for (const publicDomain of [
     { ...base.publicDomain, scopes: 0 },
     { ...base.publicDomain, sampleAllowed: false },
@@ -110,7 +125,9 @@ test("release accepts a public-domain basis or a licensed basis; no paid offer i
   assert.deepEqual(check({ positiveAuthorityReady: false }).problems, [
     "positive_authority_not_serving",
   ]);
-  assert.ok(check({ commerce: { enabled: false, liveConfigured: true } }).problems.includes(
-    "production_commerce_routes_not_enrolled",
-  ));
+  assert.ok(
+    check({ commerce: { enabled: false, liveConfigured: true } }).problems.includes(
+      "production_commerce_routes_not_enrolled",
+    ),
+  );
 });

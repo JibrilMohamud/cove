@@ -32,9 +32,7 @@ test("TEST children, writer exclusivity and complete quarantine cannot imply com
     finalDeploymentVerified: true,
   };
   assert.equal(finalVerdict(report).ready, false);
-  assert.ok(
-    finalVerdict(report).problems.includes("no_current_legal_basis_for_distribution"),
-  );
+  assert.ok(finalVerdict(report).problems.includes("no_current_legal_basis_for_distribution"));
 });
 test("commerce launch readiness does not require a LIVE payment or refund", () => {
   const readiness = {

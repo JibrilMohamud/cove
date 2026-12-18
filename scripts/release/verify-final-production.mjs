@@ -42,7 +42,8 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
   const licensedReady =
     Number.isSafeInteger(value?.independentlyAuthorizedScopes) &&
     value.independentlyAuthorizedScopes > 0;
-  if (!publicDomainReady && !licensedReady) problems.push("no_current_legal_basis_for_distribution");
+  if (!publicDomainReady && !licensedReady)
+    problems.push("no_current_legal_basis_for_distribution");
   else if (value?.positiveAuthorityReady !== true) problems.push("positive_authority_not_serving");
   if (value?.scheduledWork?.healthy !== true)
     problems.push("production_scheduled_reliability_unverified");

@@ -23,6 +23,7 @@ import {
   seedLocalProductionMaintenanceQueues,
   seedLocalBlockedProductionFeed,
   revokeLocalRecoveryRights,
+  pinOneLocalArtifactDigest,
 } from "../test-local-catalog-fixture.mjs";
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(
   process.env.COVE_MINIFLARE_MODULE || "miniflare",
@@ -340,13 +341,7 @@ try {
         .slice(at, at + 25)
         .map(({ sql, params }) => db.prepare(sql).bind(...params)),
     );
-  // Production pins most ingested artifacts by digest (on-demand US titles
-  // stay unpinned and are served by the unchanged recovery path). The
-  // synthetic fixture pins none, so pin one to make a scope publishable.
-  if (positive)
-    await db.exec(
-      "UPDATE asset_versions SET sha256=lower(hex(randomblob(32))) WHERE id IN (SELECT id FROM asset_versions WHERE sha256 IS NULL ORDER BY id DESC LIMIT 1)",
-    );
+  if (positive) await pinOneLocalArtifactDigest(db);
   if (isolatedAudio) {
     const audio = await mf.getD1Database("LEGACY_AUDIO_DB", "owner");
     await audio.exec(compactSql(readFileSync("infra/legacy-audio/0001_audio_domain.sql", "utf8")));
