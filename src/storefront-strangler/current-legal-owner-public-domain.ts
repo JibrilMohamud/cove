@@ -402,6 +402,25 @@ export async function refreshPublicDomainBaseline(
         x = refreshState(sql)!;
         continue;
       }
+      // A generation already sealed (then withdrawn by a release rollback) is
+      // complete and verified; re-sealing it is idempotent, so reuse it
+      // instead of recapturing the whole catalog.
+      if (header(sql, x.generation).state === "sealed") {
+        if (!seal) return { state: "ready-to-seal" as const, generation: x.generation };
+        const again = (await handlePublicDomainPublication(
+          "public-domain-seal",
+          { generation: x.generation },
+          storage,
+          primaryId,
+          now(),
+        )) as { generation: number; publicDomainScopes: number };
+        clear();
+        return {
+          state: "sealed" as const,
+          generation: again.generation,
+          scopeCount: again.publicDomainScopes,
+        };
+      }
       const n = (await handlePublicDomainPublication(
         "public-domain-next",
         { generation: x.generation },
