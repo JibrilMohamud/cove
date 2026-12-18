@@ -1,4 +1,5 @@
 import { publicDomainEdition } from "./public-domain-edition";
+import { refreshPublicDomainBaseline } from "./current-legal-owner-public-domain";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import { indexBaselineAllows } from "./current-legal-owner-baseline";
 import { PreparedHomepage } from "./prepared-homepage";
@@ -669,6 +670,28 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
             completed: true,
             taskCount: claim.task_count,
           });
+        }
+        // Keep the owner-determined public-domain generation renewed (expiry,
+        // withdrawals, newly ingested titles). Bounded work per tick; never
+        // fails the schedule.
+        if (productionPositiveConfigured(env) && x.cron === "*/10 * * * *") {
+          try {
+            const result = await refreshPublicDomainBaseline(
+              this.ctx.storage as unknown as Storage,
+              env.PRIMARY_DB!,
+              env.COVE_RIGHTS_OWNER_PRIMARY_ID!,
+              { budgetMs: 20000 },
+            );
+            if (result.state !== "current")
+              console.log(JSON.stringify({ event: "public_domain_refresh", ...result }));
+          } catch (error) {
+            console.error(
+              JSON.stringify({
+                event: "public_domain_refresh_failed",
+                failure: bootstrapFailureKind(error),
+              }),
+            );
+          }
         }
         const tasks: Promise<unknown>[] = [];
         let failed = false;

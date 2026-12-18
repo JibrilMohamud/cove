@@ -246,7 +246,13 @@ export * from ${JSON.stringify(process.cwd() + "/src/storefront-strangler/curren
   assert.equal(allowed("prd_publisher_9", "US"), true, "licensed via signed head");
   assert.equal(allowed("prd_gutenberg_1", "US"), true, "public domain unaffected");
 
-  // Any withdrawal invalidates both heads immediately.
+  // A fresh, live generation needs no renewal work (and touches no catalog).
+  const current = await legal.refreshPublicDomainBaseline(storage, null, primaryId, {
+    now: () => now + 1,
+  });
+  assert.deepEqual(current, { state: "current", generation: 2, scopeCount: 2 });
+
+  // Any withdrawal invalidates both heads' allowances immediately.
   legal.invalidateCurrentLegalBaseline(sql, "withdraw-us-1");
   assert.equal(allowed("prd_gutenberg_1", "US"), false);
   assert.equal(allowed("prd_publisher_9", "US"), false);
@@ -262,6 +268,29 @@ export * from ${JSON.stringify(process.cwd() + "/src/storefront-strangler/curren
     /capture_required/,
     "a stale capture cannot republish after a withdrawal",
   );
+  // ...but one title's withdrawal does not take the whole catalog offline:
+  // the serving gate stays up until the scheduled refresh republishes.
+  assert.equal(legal.currentPublicDomainServing(sql, now + 1)?.generation, 2);
+  assert.equal(legal.currentLegalBaselineQuarantineReady(sql), null);
+  // Rollback withdraw removes the head (exact generation only).
+  await assert.rejects(
+    legal.handlePublicDomainPublication(
+      "public-domain-withdraw",
+      { generation: 7 },
+      storage,
+      primaryId,
+      now,
+    ),
+    /withdraw_generation/,
+  );
+  await legal.handlePublicDomainPublication(
+    "public-domain-withdraw",
+    { generation: 2 },
+    storage,
+    primaryId,
+    now,
+  );
+  assert.equal(legal.currentPublicDomainServing(sql, now + 1), null);
   console.log(
     "PASS: owner-determined public-domain publication (no signatures, territory-exact, composable, fail-closed)",
   );
