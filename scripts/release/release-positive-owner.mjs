@@ -276,9 +276,26 @@ export async function releasePositiveOwner({
     });
     save();
   };
+  // Unsealed preparation is resumable and idempotent, so a transient owner
+  // failure (surfaced as a bare 503) is retried instead of ending the run.
+  const prepare = async (value) => {
+    for (let failures = 0; ; failures++) {
+      try {
+        return await probe("public-domain-refresh", value);
+      } catch (error) {
+        if (failures >= 8 || !/http_5\d\d|non_json_5\d\d/.test(String(error?.message))) throw error;
+        log({
+          event: "public_domain_prepare_retry",
+          failures: failures + 1,
+          reason: String(error.message).slice(0, 200),
+        });
+        await pause(15000);
+      }
+    }
+  };
   try {
     // Prepare (quarantine keeps serving; nothing is sealed).
-    let r = await probe("public-domain-refresh", { force: true, seal: false });
+    let r = await prepare({ force: true, seal: false });
     for (let i = 0; r.state !== "ready-to-seal"; i++) {
       assert.ok(i < 6000, "Public-domain preparation did not converge");
       // Stop before sealing while a restore is still certainly possible.
@@ -291,7 +308,7 @@ export async function releasePositiveOwner({
       // Leave shared production D1 headroom for live traffic between slices.
       // Back off only when D1 asks; otherwise go straight on.
       await pause(r.throttled ? 10000 : 0);
-      r = await probe("public-domain-refresh", { force: false, seal: false });
+      r = await prepare({ force: false, seal: false });
     }
     state.prepared = r;
     save();
