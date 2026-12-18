@@ -43,11 +43,14 @@ const MIN_REMAINING_MS=40*60*1000;
 class MaintenanceExpiryError extends Error {
   constructor(code){super(code);this.name="MaintenanceExpiryError";}
 }
+// Names the failing step (never values) so an operator can fix the credential.
+let stage="policy_shape";
 export function maintenanceFailureCode(error){
-  return error instanceof MaintenanceExpiryError?error.message:"maintenance_authority_unverified";
+  return error instanceof MaintenanceExpiryError?error.message:"maintenance_authority_unverified:"+stage;
 }
 export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.ok(Object.hasOwn(profiles,profile),"Unknown maintenance profile");
+  stage="token_must_be_active";
   assert.match(verified?.id||"",idPattern);
   assert.equal(verified.status,"active");
   assert.equal(details?.id,verified.id);
@@ -68,6 +71,7 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   }
   // A provider token can carry multiple policies; no companion grant, deny
   // exception, account-wide selector or additional Worker is accepted.
+  stage="exactly_one_policy_individual_workers_editor";
   assert.equal(details.policies?.length,1);
   const p=details.policies[0];
   assert.equal(p.effect,"allow");
@@ -75,6 +79,7 @@ export function checkMaintenancePolicy(verified,details,profile,now=Date.now()){
   assert.equal(p.permission_groups[0].id,editor);
   assert.equal(p.permission_groups[0].name,"Individual Workers Editor");
   assert.deepEqual(Object.keys(p.resources||{}),[accountKey]);
+  stage="resources_exactly_the_profile_workers";
   const resource=p.resources[accountKey];
   assert.ok(resource&&typeof resource==="object"&&!Array.isArray(resource));
   const expected=profiles[profile].map(workerKey).sort();
@@ -118,14 +123,17 @@ export async function verifyMaintenance(profile,env=process.env,send=fetch,now=D
     const response=await send("https://api.cloudflare.com/client/v4/accounts/"+account+path,{
       method:"GET",headers:{authorization:"Bearer "+token},redirect:"error",signal:AbortSignal.timeout(20000)
     });
-    if(!response.ok)throw new MaintenanceExpiryError(response.status===401||response.status===403?"maintenance_credential_rejected":"maintenance_provider_unavailable");
+    if(!response.ok)throw new MaintenanceExpiryError((response.status===401||response.status===403?"maintenance_credential_rejected":"maintenance_provider_unavailable")+":"+stage+":"+response.status);
     const body=await response.json();
     if(body.success!==true||!body.result)throw Error("Maintenance authorization metadata incomplete");
     return body.result;
   }
+  stage="verify_maintenance_token_against_account";
   const verified=await get("/tokens/verify",write);
   assert.match(verified?.id||"",idPattern);
+  stage="lookup_token_in_account_inventory";
   const details=await get("/tokens/"+verified.id,read);
+  stage="policy_shape";
   return checkMaintenancePolicy(verified,details,profile,now);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
