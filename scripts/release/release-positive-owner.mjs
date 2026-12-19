@@ -331,7 +331,16 @@ export async function releasePositiveOwner({
     assert.ok(Array.isArray(records) && records.length > 0, "Empty territory manifest");
     let cleared = 0;
     let unchanged = 0;
+    // Opening (or renewing) the control session uploads versions and waits
+    // for propagation. Do that, and a first untimed owner call that builds
+    // the schema and index, outside the per-page budget.
+    const ready = async () => {
+      if (control && Date.now() <= control.until - 60000) return;
+      if (control) control.until = 0;
+      await retrying("territory-extension-status", {});
+    };
     for (let i = 0; i < records.length; i += TERRITORY_PAGE) {
+      await ready();
       const started = now();
       const r = await probe("territory-extension-apply", {
         catalogSha256,
