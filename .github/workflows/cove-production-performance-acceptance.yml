@@ -250,26 +250,35 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 24
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        runner: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     env:
-      COVE_CAPACITY_SHARD: ${{ matrix.shard }}
+      COVE_CAPACITY_RUNNER: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
-      - name: Verify actual egress and one valid storefront response
+      - name: Verify actual egress, enrolled territory and one valid storefront response
         id: ready
         run: node scripts/performance/public-production-capacity-fleet.mjs ready
-      - uses: actions/upload-artifact@v4
+      - if: steps.ready.outputs.eligible == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          name: cove-capacity-ready-${{ github.run_attempt }}-${{ matrix.shard }}-${{ steps.ready.outputs.egress }}
+          name: cove-capacity-ready-${{ github.run_attempt }}-${{ matrix.runner }}-${{ steps.ready.outputs.egress }}
           path: artifacts/capacity/ready.json
           if-no-files-found: error
           retention-days: 30
+      - if: steps.ready.outputs.eligible == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cove-capacity-ineligible-${{ github.run_attempt }}-${{ matrix.runner }}
+          path: artifacts/capacity/ineligible.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Two synchronized phases below each source's public limit
+        if: steps.ready.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/performance/public-production-capacity-fleet.mjs run
@@ -277,7 +286,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cove-capacity-result-${{ github.run_attempt }}-${{ matrix.shard }}
+          name: cove-capacity-result-${{ github.run_attempt }}-${{ matrix.runner }}
           path: artifacts/capacity/
           if-no-files-found: warn
           retention-days: 30

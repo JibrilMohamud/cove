@@ -15,6 +15,12 @@ import { assessPublicSamples, sample } from "./certify-public-production.mjs";
 import { RELEASE_PERFORMANCE_POLICY } from "./canonical-stage-thresholds.mjs";
 
 export const FLEET_SIZE = 16;
+// Hosted runners are placed by GitHub, not by us. Cove serves cleared
+// titles only where rights are recorded (US, AU), so a runner Cloudflare
+// geolocates elsewhere legitimately receives an empty storefront. Start
+// spare runners and enlist only clients inside an enrolled territory.
+export const FLEET_RUNNERS = 24;
+export const ENROLLED_TERRITORIES = ["US", "AU"];
 export const PER_PHASE = 125;
 export const PHASE_GAP_MS = 90000;
 const origin = "https://www.covereads.com";
@@ -35,13 +41,13 @@ function identity(env = process.env) {
   return { sha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT };
 }
 
-function shardNumber() {
-  const shard = Number(process.env.COVE_CAPACITY_SHARD);
-  assert.ok(Number.isInteger(shard) && shard >= 0 && shard < FLEET_SIZE);
-  return shard;
+function runnerNumber() {
+  const runner = Number(process.env.COVE_CAPACITY_RUNNER);
+  assert.ok(Number.isInteger(runner) && runner >= 0 && runner < FLEET_RUNNERS);
+  return runner;
 }
 
-async function egressDigest(run) {
+async function egress(run) {
   // Cloudflare observes the real request address. No IP override, proxy,
   // forged visitor identity or exemption from the public rate limit.
   const response = await fetch(origin + "/cdn-cgi/trace", {
@@ -52,34 +58,58 @@ async function egressDigest(run) {
   const body = await response.text();
   const address = /^ip=([^\r\n]+)$/m.exec(body)?.[1];
   assert.ok(isIP(address || ""), "Cloudflare did not report a valid egress IP");
-  return sha256(run.runId + ":" + run.attempt + ":" + address);
+  const territory = /^loc=([A-Z]{2})$/m.exec(body)?.[1] || "XX";
+  return { digest: sha256(run.runId + ":" + run.attempt + ":" + address), territory };
+}
+
+async function egressDigest(run) {
+  return (await egress(run)).digest;
 }
 
 export function planFleet(artifacts, attempt) {
-  const prefix = "cove-capacity-ready-" + attempt + "-";
-  const entries = artifacts.filter((artifact) => artifact.name.startsWith(prefix));
-  if (entries.length < FLEET_SIZE) return null;
-  assert.equal(entries.length, FLEET_SIZE, "Unexpected number of fleet readiness artifacts");
-  const members = entries.map((artifact) => {
-    const match = /^(\d+)-([a-f0-9]{64})$/.exec(artifact.name.slice(prefix.length));
+  const readyPrefix = "cove-capacity-ready-" + attempt + "-";
+  const outsidePrefix = "cove-capacity-ineligible-" + attempt + "-";
+  const runners = new Map();
+  for (const artifact of artifacts) {
+    let match, eligible;
+    if (artifact.name.startsWith(readyPrefix)) {
+      match = /^(\d+)-([a-f0-9]{64})$/.exec(artifact.name.slice(readyPrefix.length));
+      eligible = true;
+    } else if (artifact.name.startsWith(outsidePrefix)) {
+      match = /^(\d+)$/.exec(artifact.name.slice(outsidePrefix.length));
+      eligible = false;
+    } else continue;
     assert.ok(match && !artifact.expired, "Invalid or expired readiness artifact");
-    const shard = Number(match[1]);
+    const runner = Number(match[1]);
+    assert.ok(runner < FLEET_RUNNERS && !runners.has(runner), "Unexpected fleet runner " + runner);
     const createdAt = Date.parse(artifact.created_at);
     assert.ok(Number.isFinite(createdAt));
-    return { shard, egress: match[2], createdAt };
-  });
-  members.sort((a, b) => a.shard - b.shard);
+    runners.set(runner, { runner, eligible, egress: match[2], createdAt });
+  }
+  // Wait until every runner has reported so all clients derive one plan.
+  if (runners.size < FLEET_RUNNERS) return null;
+  const eligible = [...runners.values()]
+    .filter((r) => r.eligible)
+    .sort((a, b) => a.runner - b.runner);
   assert.ok(
-    members.every((member, index) => member.shard === index),
-    "Fleet shard missing",
+    eligible.length >= FLEET_SIZE,
+    "Only " +
+      eligible.length +
+      " of " +
+      FLEET_RUNNERS +
+      " hosted clients resolved to an enrolled territory",
   );
+  const members = eligible
+    .slice(0, FLEET_SIZE)
+    .map(({ runner, egress, createdAt }, shard) => ({ shard, runner, egress, createdAt }));
   assert.equal(
     new Set(members.map((member) => member.egress)).size,
     FLEET_SIZE,
     "Hosted clients share an egress IP; no sustained load is authorized",
   );
-  const first = Math.max(...members.map((member) => member.createdAt)) + 45000;
-  return { members, phaseStarts: [first, first + PHASE_GAP_MS] };
+  const readyAt = Math.max(...[...runners.values()].map((r) => r.createdAt));
+  const first = readyAt + 45000;
+  return { members, readyAt, phaseStarts: [first, first + PHASE_GAP_MS] };
 }
 
 export function scheduledAt(start, shard, index) {
@@ -108,21 +138,30 @@ async function waitForFleet(run) {
     }
     await pause(10000);
   }
-  throw Error("All 16 independent hosted clients did not become ready; no sustained load started");
+  throw Error("Not every hosted client reported readiness; no sustained load started");
 }
 
 async function prepare() {
   const run = identity();
-  const shard = shardNumber();
+  const runner = runnerNumber();
   mkdirSync(capacityDir, { recursive: true });
-  const egress = await egressDigest(run);
+  const { digest, territory } = await egress(run);
+  const eligible = ENROLLED_TERRITORIES.includes(territory);
+  if (!eligible) {
+    // Outside every enrolled territory the storefront is correctly empty.
+    // Record why and send no load from this client.
+    save(join(capacityDir, "ineligible.json"), { ...run, runner, territory });
+    console.log(JSON.stringify({ runner, territory, enlisted: false }));
+    appendFileSync(process.env.GITHUB_OUTPUT, "eligible=false\n");
+    return;
+  }
   // Confirm this actual runner receives valid storefront HTML before it
   // can join the synchronized cohort. One request per client.
   const probe = await sample();
-  save(join(capacityDir, "ready.json"), { ...run, shard, egress, probe });
-  console.log(JSON.stringify({ shard, probe }));
+  save(join(capacityDir, "ready.json"), { ...run, runner, territory, egress: digest, probe });
+  console.log(JSON.stringify({ runner, territory, probe }));
   assert.ok(assessPublicSamples([probe], 1).passed, "Client preflight storefront failed");
-  appendFileSync(process.env.GITHUB_OUTPUT, "egress=" + egress + "\n");
+  appendFileSync(process.env.GITHUB_OUTPUT, "eligible=true\negress=" + digest + "\n");
 }
 
 async function waitUntil(target) {
@@ -131,13 +170,19 @@ async function waitUntil(target) {
 
 async function runShard() {
   const run = identity();
-  const shard = shardNumber();
+  const runner = runnerNumber();
   const ready = read(join(capacityDir, "ready.json"));
-  assert.equal(ready.shard, shard);
+  assert.equal(ready.runner, runner);
   for (const [key, value] of Object.entries(run)) assert.equal(ready[key], value);
   const plan = await waitForFleet(run);
-  assert.equal(plan.members[shard].egress, ready.egress);
-  const report = { ...run, shard, egress: ready.egress, plan, phases: [] };
+  const member = plan.members.find((m) => m.runner === runner);
+  if (!member) {
+    console.log(JSON.stringify({ runner, enlisted: false, reason: "standby" }));
+    return;
+  }
+  const shard = member.shard;
+  assert.equal(member.egress, ready.egress);
+  const report = { ...run, shard, runner, egress: ready.egress, plan, phases: [] };
   const persist = () => save(join(capacityDir, "shard.json"), report);
   persist();
   for (const start of plan.phaseStarts) {
@@ -170,14 +215,17 @@ export function aggregateFleet(shards, run) {
   const plan = sorted[0].plan;
   assert.ok(Array.isArray(plan?.members) && plan.members.length === FLEET_SIZE);
   assert.ok(plan.members.every((member, index) => member.shard === index));
+  assert.equal(new Set(plan.members.map((member) => member.runner)).size, FLEET_SIZE);
   assert.equal(new Set(plan.members.map((member) => member.egress)).size, FLEET_SIZE);
   assert.ok(plan.members.every((member) => /^[a-f0-9]{64}$/.test(member.egress)));
-  const first = Math.max(...plan.members.map((member) => member.createdAt)) + 45000;
+  assert.ok(plan.members.every((member) => member.createdAt <= plan.readyAt));
+  const first = plan.readyAt + 45000;
   assert.deepEqual(plan.phaseStarts, [first, first + PHASE_GAP_MS]);
   for (const [index, shard] of sorted.entries()) {
     assert.equal(shard.shard, index);
     for (const [key, value] of Object.entries(run)) assert.equal(shard[key], value);
     assert.equal(shard.egress, plan.members[index].egress);
+    assert.equal(shard.runner, plan.members[index].runner);
     assert.deepEqual(shard.plan, plan);
     assert.equal(shard.phases.length, 2);
     for (const phase of shard.phases) assert.equal(phase.length, PER_PHASE);
@@ -245,7 +293,10 @@ function aggregate() {
         (report.failedDiagnostics.join("; ") || "no capacity receipts were downloaded"),
     );
     const names = readdirSync(root).filter((name) => name.startsWith(prefix));
-    const shards = names.map((name) => read(join(root, name, "shard.json")));
+    // Ineligible and standby clients send no load and write no shard.json.
+    const shards = names
+      .filter((name) => existsSync(join(root, name, "shard.json")))
+      .map((name) => read(join(root, name, "shard.json")));
     report.sustained = aggregateFleet(shards, run);
     report.passed =
       report.diagnosticsPassed === true &&
