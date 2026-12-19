@@ -155,21 +155,27 @@ export async function customerCheck(browser, credentials, record, identityEviden
       b = await device("outsider");
     assert(a.account.user.id !== b.account.user.id);
     record("independent logins");
-    const catalog = await a.call("/catalog?search=Austen&limit=24");
+    // Every completed run keeps one public-domain edition in a QA library, so
+    // draw from several public-domain authors rather than one short list.
     const used = new Set([...a.account.library, ...b.account.library].map((x) => x.productId));
     let book;
-    for (const row of catalog.results.slice(0, 10)) {
-      if (used.has(row.productId)) continue;
-      const detail = await a.call("/books/" + encodeURIComponent(row.id) + "/detail");
-      if (
-        detail.book?.readingAvailability?.state === "stored" &&
-        detail.commerce?.canReadFull &&
-        detail.book.downloadable &&
-        detail.book.offer?.type === "public-domain" &&
-        !used.has(detail.book.productId)
-      ) {
-        book = detail.book;
-        break;
+    let lookups = 0;
+    search: for (const author of ["Austen", "Dickens", "Twain", "Doyle", "Wilde", "Melville"]) {
+      const catalog = await a.call("/catalog?search=" + author + "&limit=24");
+      for (const row of catalog.results) {
+        if (used.has(row.productId)) continue;
+        if (++lookups > 40) break search;
+        const detail = await a.call("/books/" + encodeURIComponent(row.id) + "/detail");
+        if (
+          detail.book?.readingAvailability?.state === "stored" &&
+          detail.commerce?.canReadFull &&
+          detail.book.downloadable &&
+          detail.book.offer?.type === "public-domain" &&
+          !used.has(detail.book.productId)
+        ) {
+          book = detail.book;
+          break search;
+        }
       }
     }
     assert(book, "No unused downloadable public-domain QA edition");
@@ -438,7 +444,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       "Production reader check failed after",
       report.completed.length,
       "steps",
-      /^(POST|GET|PATCH|PUT) [a-z]+ HTTP \d{3}$/.test(error.message) ? error.message : error.name,
+      // Only this script's own fixed messages (letters and spaces) are printed;
+      // never data, identifiers or provider text.
+      /^(POST|GET|PATCH|PUT) [a-z]+ HTTP \d{3}$/.test(error.message) ||
+        /^[A-Za-z][A-Za-z ,.'-]{2,119}$/.test(error.message)
+        ? error.message
+        : error.name,
     );
     process.exitCode = 1;
   } finally {
