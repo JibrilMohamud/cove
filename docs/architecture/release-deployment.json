@@ -99,10 +99,10 @@
   },
   "frontend": {
     "script": "cove-app-production",
-    "version": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d",
-    "buildRunId": 50223558405,
-    "rollbackVersion": "3d2ff88f-8cd9-4a78-987b-07a26000477b",
+    "version": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
+    "buildRunId": 50422548891,
+    "rollbackVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
     "publicSmokeVerified": true,
     "primaryBound": false
   },
@@ -1903,14 +1903,14 @@
   },
   "directShelfEnrollment": {
     "ownerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
-    "frontendVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d",
+    "frontendVersion": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
     "authorityNamespace": "83d7eadf3957436389a7b072120a9829",
     "localizationRevisionFlag": "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED",
     "anonymousCountries": ["US", "AU"],
     "entrypoint": "storefrontV1",
     "protocol": "direct-v1",
-    "productionJourneyRunId": 50223417871,
+    "productionJourneyRunId": 50423419552,
     "verifiedIdentitySamples": 9,
     "providerCalls": 0,
     "primaryGateReadsPerSample": 1,
@@ -1936,29 +1936,29 @@
     "runtimeSettingsIdentical": true,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
-    "frontendVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "frontendDeploymentId": "d61d3b64-da24-4f6d-ae7d-5d13d2c6d0bf",
-    "frontendDeployedAt": "2026-12-18T04:25:50.861088Z",
+    "frontendVersion": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "frontendDeploymentId": "b81cb973-6534-4c46-93e6-66a84b7d1c58",
+    "frontendDeployedAt": "2026-12-19T01:10:33.018976Z",
     "frontendCandidate": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50223558405,
-      "artifactId": 17194089240,
-      "artifactDigest": "sha256:3281500d2d8d8c85609cad1beb2f40a088273e0c97f654518cf36a62c0e86b9a"
+      "runId": 50422548891,
+      "artifactId": 17281249776,
+      "artifactDigest": "sha256:f71c92538ac0d1d0493b788e49db31fb4d5f0e286df96f5e6a10485ccab93b84"
     },
     "nativeAcceptance": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50218331837,
-      "artifactId": 17194575259,
-      "artifactDigest": "sha256:33513a3a1d0dc84af7bd920d2362fceeb1ae2920dd9a128f933d2056b9a44ea5"
+      "runId": 50407907317,
+      "artifactId": 17277302715,
+      "artifactDigest": "sha256:c34fa88e9ebfee9d20a5badfc16b60adefa98aecf53dc5dcf0bbc60f806d6e74"
     },
     "readerJourneys": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50223417871,
-      "artifactId": 17193769190,
-      "artifactDigest": "sha256:c207fb47c34d1ccaabc71215881049778c886e7f5f1ffc387c0c83276c2bcd23"
+      "runId": 50423419552,
+      "artifactId": 17282234740,
+      "artifactDigest": "sha256:dc901e782fa954eadddab0e39049f88aafa4f6fdf7f694a3c762ccf0a3908679"
     },
     "catalogMigration": {
       "path": "infra/catalog-query/0009_language_category_summary.sql",
