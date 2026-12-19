@@ -30,15 +30,24 @@ const ownerVersion = {
   ],
 };
 
-function provider({ failReadiness = false } = {}) {
+const positiveOwnerVersion = {
+  ...ownerVersion,
+  bindings: [
+    ...ownerVersion.bindings.filter((b) => b.name !== "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED"),
+    { name: "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED", type: "plain_text", text: "0" },
+    { name: "COVE_PRODUCTION_POSITIVE_OWNER_ENABLED", type: "plain_text", text: "1" },
+  ],
+};
+
+function provider({ failReadiness = false, servingPositive = false } = {}) {
   const active = { [OWNER]: ORIGINAL, [VERIFIER]: READINESS };
   const versions = {
-    [ORIGINAL]: ownerVersion,
+    [ORIGINAL]: servingPositive ? positiveOwnerVersion : ownerVersion,
     [READINESS]: { id: READINESS, main_module: "readiness.mjs", bindings: [] },
   };
   const uploads = [];
   let n = 10,
-    pdLive = false,
+    pdLive = servingPositive,
     prepared = 0;
   const request = async ({ method, path, body }) => {
     const m = path.match(/\/workers\/(?:scripts|workers)\/([^/]+)\/(\w+)(?:\/([^/?]+))?/);
@@ -198,6 +207,62 @@ test("an exhausted maintenance window stops before sealing and restores", async 
     assert.equal(p.isPdLive(), false, "never sealed");
     assert.equal(p.active[OWNER], ORIGINAL);
     assert.equal(p.active[VERIFIER], READINESS);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a serving positive owner takes a code refresh without control or reseal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ servingPositive: true });
+    const result = await releasePositiveOwner({
+      ...p,
+      send: async (url, init) => {
+        assert.ok(!url.endsWith("/cutover"), "refresh never opens the control path");
+        return p.send(url, init);
+      },
+      sha: "c".repeat(40),
+      directory: dir,
+      bundle: "export default { refreshed: true }",
+      pause: async () => {},
+      log: () => {},
+    });
+    assert.equal(result.mode, "positive-refresh");
+    assert.equal(p.active[OWNER], result.ownerVersion);
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(result.previousOwnerVersion, ORIGINAL);
+    assert.deepEqual(
+      p.uploads.map((u) => [u.script, u.main_module]),
+      [
+        [OWNER, "owner.mjs"],
+        [OWNER, "owner.mjs"],
+      ],
+    );
+    assert.equal(p.isPdLive(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed positive refresh restores the serving positive owner", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ servingPositive: true, failReadiness: true });
+    await assert.rejects(
+      releasePositiveOwner({
+        ...p,
+        sha: "c".repeat(40),
+        directory: dir,
+        bundle: "export default {}",
+        pause: async () => {},
+        log: () => {},
+      }),
+      /serving/,
+    );
+    assert.equal(p.active[OWNER], ORIGINAL);
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(p.isPdLive(), true, "the sealed generation is never withdrawn by a refresh");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

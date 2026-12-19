@@ -58,3 +58,23 @@ test("capacity evidence retains numeric owner D1 time without arbitrary identifi
     "cove_backend_owner_d1;dur=981.3, cove_backend_owner_sql;dur=4.2",
   );
 });
+
+test("an idle market reads at once; only reads behind an in-flight read batch", async () => {
+  const w = new HomepageReadWindow();
+  const m = {};
+  const began = performance.now();
+  const gate = Promise.withResolvers();
+  const first = w.read(m, async () => {
+    const at = performance.now() - began;
+    await gate.promise;
+    return at;
+  });
+  await new Promise((r) => setTimeout(r, 1));
+  const queued = performance.now();
+  const second = w.read(m, async () => performance.now() - queued);
+  gate.resolve();
+  assert.ok((await first) < 15, "idle read is not delayed by the batching window");
+  assert.ok((await second) >= 20, "a read behind an in-flight read waits for the batch");
+  const idle = performance.now();
+  assert.ok((await w.read(m, async () => performance.now() - idle)) < 15, "idle again");
+});

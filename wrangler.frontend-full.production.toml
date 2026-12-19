@@ -1,0 +1,63 @@
+# Full application behind the public edge Worker (cove-app-production).
+# Reachable only through the edge's COVE_APP_FULL service binding: no
+# workers.dev URL, no previews, no routes or custom domains. Same bindings
+# and shared rate-limit namespace as the edge; no D1, R2 or owner credentials.
+name = "cove-app-full-production"
+account_id = "d26430caa63ec55f6612e32f36aca5e9"
+main = ".output/server/index.mjs"
+no_bundle = true
+find_additional_modules = true
+minify = false
+compatibility_date = "2026-10-17"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[[rules]]
+type = "ESModule"
+globs = ["**/*.mjs"]
+fallthrough = true
+
+[assets]
+directory = "./.output/public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[ratelimits]]
+name = "COVE_STOREFRONT_READ_LIMITER"
+namespace_id = "731904"
+[ratelimits.simple]
+limit = 180
+period = 60
+
+[[services]]
+binding = "COVE_FIRST_PAINT_OWNER"
+service = "cove-legal-authority-production"
+entrypoint = "CoveStorefrontReadEntrypoint"
+
+[[services]]
+binding = "COVE_FRONTEND_OWNER"
+service = "cove-legal-authority-production"
+entrypoint = "CoveFrontendEntrypoint"
+
+# No owner secret or database credential. The existing singleton performs
+# live primary checks and local vetoes in the same invocation.
+[[durable_objects.bindings]]
+name = "COVE_SHELF_AUTHORITY"
+class_name = "CoveLegalAuthority"
+script_name = "cove-legal-authority-production"
+
+[vars]
+COVE_NATIVE_FRONTEND = "1"
+COVE_NATIVE_THIN_FIRST_PAINT = "1"
+COVE_EDGE_FIRST_PAINT = "1"
+COVE_OWNER_FIRST_PAINT_RPC = "1"
+COVE_OWNER_FIRST_PAINT_TRANSPORT = "fetch"
+FORE_PUBLIC_URL = "https://www.covereads.com"
+FORE_ENVIRONMENT = "production"
+FORE_DEFAULT_TERRITORY = "US"
+FORE_AUTH_MODE = "supabase"
+
+[observability]
+enabled = true
+head_sampling_rate = 0.1
