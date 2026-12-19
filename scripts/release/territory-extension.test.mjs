@@ -237,3 +237,48 @@ test("serving: an extended country needs the US row, its own clearance and no fe
   s.db.exec("UPDATE cove_baseline_clock SET withdrawal_sequence=5");
   assert.deepEqual(ids("GB", true), []);
 });
+
+test("a page applies in bounded time against a production-sized store and skips unchanged titles", async () => {
+  const s = storage();
+  ext.createTerritoryExtensionSchema(s.sql);
+  // Production holds ~78k titles across 21 extended countries (~1M rows).
+  // Without a source index each title's replace scanned all of them while
+  // holding the owner's single thread for ~25 s per page.
+  const countries = shelf.EXTENDED_TERRITORIES;
+  const insert = s.db.prepare("INSERT INTO cove_territory_extensions VALUES(?,?)");
+  s.db.exec("BEGIN");
+  for (let id = 100000; id < 148000; id++) for (const t of countries) insert.run(t, String(id));
+  s.db.exec("COMMIT");
+  const plan = s.db
+    .prepare("EXPLAIN QUERY PLAN DELETE FROM cove_territory_extensions WHERE source_id=?")
+    .all("1")
+    .map((r) => r.detail)
+    .join(" ");
+  assert.match(plan, /USING (?:COVERING )?INDEX cove_territory_extensions_source/);
+  const records = Array.from({ length: 200 }, (_, i) => ({
+    sourceId: String(100000 + i),
+    recordSha256: hash("e"),
+    contributors: [person("Old Author", 1850)],
+  }));
+  const apply = (catalog) =>
+    ext.applyTerritoryExtensions(
+      s.sql,
+      (fn) => s.transactionSync(fn),
+      { catalogSha256: hash(catalog), records },
+      at2026,
+    );
+  let started = performance.now();
+  const first = await apply("c");
+  assert.ok(performance.now() - started < 1500, "page took " + (performance.now() - started));
+  assert.deepEqual([first.records, first.cleared, first.unchanged], [200, 200, 0]);
+  // A newer catalog dump with the same title facts rewrites nothing.
+  started = performance.now();
+  const again = await apply("d");
+  assert.ok(performance.now() - started < 1500);
+  assert.deepEqual([again.records, again.cleared, again.unchanged], [200, 200, 200]);
+  assert.equal(
+    s.db.prepare("SELECT COUNT(*) n FROM cove_territory_extensions WHERE source_id='100000'").get()
+      .n,
+    countries.length,
+  );
+});

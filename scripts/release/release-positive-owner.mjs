@@ -35,6 +35,9 @@ const ACTIONS = [
 ];
 // Records per owner call; each page is validated and applied atomically.
 export const TERRITORY_PAGE = 200;
+// One page runs synchronously on the owner's single thread, so a slow page
+// delays scheduled work and customer requests. Stop and restore instead.
+export const TERRITORY_PAGE_BUDGET_MS = 5000;
 
 export function controlModule() {
   return `import {WorkerEntrypoint} from "cloudflare:workers";
@@ -327,19 +330,33 @@ export async function releasePositiveOwner({
     assert.match(catalogSha256, /^[a-f0-9]{64}$/);
     assert.ok(Array.isArray(records) && records.length > 0, "Empty territory manifest");
     let cleared = 0;
+    let unchanged = 0;
     for (let i = 0; i < records.length; i += TERRITORY_PAGE) {
-      const r = await retrying("territory-extension-apply", {
+      const started = now();
+      const r = await probe("territory-extension-apply", {
         catalogSha256,
         records: records.slice(i, i + TERRITORY_PAGE),
       });
+      const pageMs = now() - started;
+      assert.ok(
+        pageMs <= TERRITORY_PAGE_BUDGET_MS,
+        "territory_extension_page_too_slow: " + pageMs + "ms at record " + i,
+      );
       assert.equal(r.records, Math.min(TERRITORY_PAGE, records.length - i));
       cleared += r.cleared;
+      unchanged += r.unchanged || 0;
       if ((i / TERRITORY_PAGE) % 50 === 0)
         log({ event: "territory_extension_apply", applied: i + r.records, of: records.length });
     }
     const status = await retrying("territory-extension-status", {});
     assert.ok(status.titles >= records.length, "Territory facts not retained");
-    state.territoryExtension = { catalogSha256, records: records.length, cleared, status };
+    state.territoryExtension = {
+      catalogSha256,
+      records: records.length,
+      cleared,
+      unchanged,
+      status,
+    };
     log({ event: "territory_extension_applied", ...state.territoryExtension });
     save();
   };
