@@ -15,30 +15,33 @@ const all = [...CLEARABLE_TERRITORIES, "001"];
 const author = (death, name = "Jane Austen") => ({ name, role: "aut", death });
 
 test("every storefront market except the US has a rule; the US stays Gutenberg-determined", () => {
-  assert.deepEqual([...CLEARABLE_TERRITORIES], [
-    "AE",
-    "AT",
-    "AU",
-    "BE",
-    "BR",
-    "CA",
-    "CH",
-    "DE",
-    "ES",
-    "FR",
-    "GB",
-    "IE",
-    "IN",
-    "IT",
-    "JP",
-    "KR",
-    "MX",
-    "NL",
-    "NZ",
-    "SA",
-    "SG",
-    "ZA",
-  ]);
+  assert.deepEqual(
+    [...CLEARABLE_TERRITORIES],
+    [
+      "AE",
+      "AT",
+      "AU",
+      "BE",
+      "BR",
+      "CA",
+      "CH",
+      "DE",
+      "ES",
+      "FR",
+      "GB",
+      "IE",
+      "IN",
+      "IT",
+      "JP",
+      "KR",
+      "MX",
+      "NL",
+      "NZ",
+      "SA",
+      "SG",
+      "ZA",
+    ],
+  );
   assert.equal(TERRITORY_RULES.US, undefined);
 });
 
