@@ -135,6 +135,18 @@ search?.addEventListener("input", () => {
 search?.addEventListener("keydown", (event) => {
   if (event.key === "Escape") hideSuggestions();
 });
+// Navigation targets come from rendered attributes; only same-origin http(s)
+// paths are followed, rebuilt from the parsed URL rather than the raw text.
+function sameOriginPath(raw) {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw, location.origin);
+    if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) return null;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
+}
 for (const button of document.querySelectorAll("[data-thin-save-id]")) {
   button.addEventListener("click", async () => {
     const bookId = button.getAttribute("data-thin-save-id");
@@ -157,7 +169,7 @@ for (const button of document.querySelectorAll("[data-thin-save-id]")) {
       }
       throw new Error("Save requires the full edition flow");
     } catch {
-      location.assign(href || "/library");
+      location.assign(sameOriginPath(href) || "/library");
     } finally {
       button.disabled = false;
     }
@@ -165,8 +177,8 @@ for (const button of document.querySelectorAll("[data-thin-save-id]")) {
 }
 for (const button of document.querySelectorAll("[data-thin-href]")) {
   button.addEventListener("click", () => {
-    const href = button.getAttribute("data-thin-href");
-    if (href && href.startsWith("/") && !href.startsWith("//")) location.assign(href);
+    const path = sameOriginPath(button.getAttribute("data-thin-href"));
+    if (path) location.assign(path);
   });
 }
 const advancedFilters = document.querySelector(".thin-advanced-facets");
