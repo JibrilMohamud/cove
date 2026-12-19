@@ -46,7 +46,10 @@ let origin = `https://${name}.${detachedCatalog.subdomain}.workers.dev`;
 const createdWorkers = [];
 const configPath = "wrangler.strangler-real-preview-run.jsonc";
 const config = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8"));
-assert.equal(config.d1_databases[0].database_id, "e4cbb0ef-6288-4fa1-9dbb-fb42fe01d4f3");
+// The stage template now lives in the detached QA account
+// (infra/detached-staging-resources.json maps e4cbb0ef -> ee57db5e).
+assert.equal(config.account_id, account);
+assert.equal(config.d1_databases[0].database_id, "ee57db5e-4e89-4c41-8b56-37d973473098");
 config.account_id = account;
 config.d1_databases[0].database_id = dbId;
 config.d1_databases[0].database_name = isolatedDbName;
