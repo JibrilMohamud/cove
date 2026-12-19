@@ -1,6 +1,11 @@
 import { publicDomainEdition } from "./public-domain-edition";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 import { handleDenialInventory } from "./current-legal-owner-denial-inventory";
+import {
+  applyTerritoryExtensions,
+  createTerritoryExtensionSchema,
+  territoryExtensionStatus,
+} from "./territory-extension";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import {
   handlePublicDomainPublication,
@@ -34,6 +39,7 @@ export const CURRENT_LEGAL_BASELINE_PREFIX = "/legal-baseline/";
 export function createCurrentLegalOwnerServiceSchema(storage: BaselineStorage) {
   createCurrentLegalBaselineSchema(storage.sql);
   createCurrentLegalCaptureSchema(storage.sql);
+  createTerritoryExtensionSchema(storage.sql);
 }
 export async function handleCurrentLegalOwnerService({
   route,
@@ -82,6 +88,15 @@ export async function handleCurrentLegalOwnerService({
       primaryId,
       nowMs,
     );
+  if (route === CURRENT_LEGAL_BASELINE_PREFIX + "territory-extension-apply")
+    return {
+      ...(await applyTerritoryExtensions(sql, (fn) => storage.transactionSync(fn), raw, nowMs)),
+      primaryId,
+    };
+  if (route === CURRENT_LEGAL_BASELINE_PREFIX + "territory-extension-status") {
+    if (!baselineExact(raw, "")) throw Error("territory_extension_input");
+    return { ...territoryExtensionStatus(sql), primaryId };
+  }
   if (route === CURRENT_LEGAL_BASELINE_PREFIX + "public-domain-refresh") {
     if (!baselineExact(raw, "force|seal")) throw Error("public_domain_baseline_input");
     const x = raw as { force: unknown; seal: unknown };

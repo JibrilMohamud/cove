@@ -435,10 +435,12 @@ try {
   // The real seeded, rights-checked synthetic HTML is reused for interaction
   // testing in Chromium rather than testing a disconnected hand-written page.
   fs.mkdirSync("artifacts", { recursive: true });
-  fs.writeFileSync(
-    "artifacts/strangler-fixture.html",
-    renderStranglerStorefront(firstBootstrap, "http://127.0.0.1", true),
-  );
+  const fixtureHtml = renderStranglerStorefront(firstBootstrap, "http://127.0.0.1", true);
+  // Attribute-sourced navigation follows only a parsed same-origin path.
+  assert.match(fixtureHtml, /function sameOriginPath\(raw\)/);
+  assert.match(fixtureHtml, /url\.origin !== location\.origin/);
+  assert.doesNotMatch(fixtureHtml, /location\.assign\((?:href|button\.getAttribute)/);
+  fs.writeFileSync("artifacts/strangler-fixture.html", fixtureHtml);
 
   const phaseOrigin = "https://cove-storefront-phase-staging.cove-jibrilmohamud.workers.dev";
   const phaseRequest = new Request(phaseOrigin, {

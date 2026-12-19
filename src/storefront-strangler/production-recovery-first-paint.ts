@@ -1,4 +1,5 @@
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
+import { isShelfTerritory } from "./territory-shelf";
 import {
   resolveStorefrontContext,
   type StorefrontContext,
@@ -54,8 +55,7 @@ export async function productionRecoveryFirstPaint(
   const catalogStarted = performance.now();
   let context: StorefrontContext;
   let data: StorefrontBootstrap["catalog"];
-  const combined =
-    (country === "US" || country === "AU") && /^[a-f0-9]{32}$/.test(correlation || "");
+  const combined = isShelfTerritory(country) && /^[a-f0-9]{32}$/.test(correlation || "");
   if (combined) {
     const authorized = await recoveryOwnerHomepage(env, country, {
       language: request.headers.get("accept-language") || "",
@@ -102,7 +102,7 @@ export async function productionRecoveryFirstPaint(
         includeUiMessages,
       ),
       (async () => {
-        if (country === "US" || country === "AU") return recoveryOwnerHomepage(env, country);
+        if (isShelfTerritory(country)) return recoveryOwnerHomepage(env, country);
         const metadata = await quarantineCatalogPresentationResponse(catalogRequest, env, true);
         return recoveryCatalog(env, catalogRequest, metadata);
       })(),
@@ -130,14 +130,17 @@ export function homepageBootstrap(
 ) {
   // Metadata stays browseable; delivery capabilities only come from owner rows.
   // Empty territories receive a complete storefront, never a generic 451 page.
-  const results = data.results.filter(
-    (book) =>
-      book.sourceName === "gutenberg" &&
-      book.offer?.type === "public-domain" &&
-      book.offer.amountMinor === 0 &&
-      book.offer.currency === context.currency &&
-      ["stored", "on-demand"].includes(book.readingAvailability?.state || ""),
-  );
+  const results = data.results
+    .filter(
+      (book) =>
+        book.sourceName === "gutenberg" &&
+        book.offer?.type === "public-domain" &&
+        book.offer.amountMinor === 0 &&
+        ["stored", "on-demand"].includes(book.readingAvailability?.state || ""),
+    )
+    // A public-domain offer is free in every market: show it in the visitor's
+    // storefront currency rather than hiding it on a currency mismatch.
+    .map((book) => ({ ...book, offer: { ...book.offer!, currency: context.currency } }));
   const bootstrap = {
     context,
     page: {

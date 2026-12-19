@@ -584,48 +584,48 @@
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 518,
+      "line": 543,
       "table": "asset_versions",
       "operation": "UPDATE",
       "domain": "source_catalog",
       "functionName": "reconcileStoredUsEpub",
       "sqlSha256": "f87ba2df7187ac13551e1be5b772f48541ffedcf5b106bb85e1ca0df5d50d58f",
       "literal": true,
-      "siteId": "edb2e179b166aa0fe94f54006e1e4f54de4ec7b3d531244a43f607da13bfe4a5",
+      "siteId": "1e6b2f406db85eeb93245d81f25da6d46a0e3b1f4e92d9028dce2aa8b4bf7045",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-us-epub-reconciliation",
-      "reason": "The fresh read now requires an available, unsuppressed document. Writer bodies and SQL are byte-identical. Owner-only compare-and-swap of the existing US public-domain EPUB v1 hash and size. Full archive validation, exact earlier recorded source digest, current product/edition/asset and evidence binding, and before/after withdrawal checks. No grant or new writer."
+      "reason": "Worldwide clearance re-review: writer bodies and SQL are byte-identical and repair still requires a literal US request scope. Writer bodies and SQL are byte-identical. Owner-only compare-and-swap of the existing US public-domain EPUB v1 hash and size. Full archive validation, exact earlier recorded source digest, current product/edition/asset and evidence binding, and before/after withdrawal checks. No grant or new writer."
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 525,
+      "line": 550,
       "table": "gutenberg_source_cache",
       "operation": "UPDATE",
       "domain": "source_catalog",
       "functionName": "reconcileStoredUsEpub",
       "sqlSha256": "8219940117a8c477a731cdd1ccb300a236df5745187bd23ff3256fe64ce2d386",
       "literal": true,
-      "siteId": "11191eb23f784a6efdd5a76883f449912eb9f2467d6458206169cc2483bf4f51",
+      "siteId": "f3c4da89875524d3ae315ae766f09ff1a211587b6f7647babf040ea5cf110a10",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-us-epub-reconciliation",
-      "reason": "Rechecked paged author reads and generation-bound shelf reuse. Writer bodies and SQL are byte-identical. Same owner-owned atomic batch, marking only the exact validated ingestion complete after the asset hash matches. No rights status, offer, territory or entitlement mutation. This is source review, not a deployment certification."
+      "reason": "Worldwide clearance re-review: writer bodies and SQL are byte-identical and repair still requires a literal US request scope. Writer bodies and SQL are byte-identical. Same owner-owned atomic batch, marking only the exact validated ingestion complete after the asset hash matches. No rights status, offer, territory or entitlement mutation. This is source review, not a deployment certification."
     },
     {
       "file": "src/storefront-strangler/production-existing-free-recovery.ts",
-      "line": 624,
+      "line": 649,
       "table": "entitlements",
       "operation": "INSERT INTO",
       "domain": "customer_permission",
       "functionName": "recoveryGrant",
       "sqlSha256": "63dfe9469995696dc34a02b519cc8d9dd2c5527aca810ec74ae69ddbd1e4f167",
       "literal": true,
-      "siteId": "3d956542eb77408b646305271e99f92a1ac81704ff1ffbd8da7c40e6f05c8654",
+      "siteId": "2f4de46ab95f4c8f52c8f50d9826ca7d14af6ca99fcf4752fcfd1c1a3fb79937",
       "disposition": "private-production-owner-executor",
       "productionOwnerGuarded": false,
       "commandFamily": "existing-source-backed-free-library",
-      "reason": "Rechecked paged author reads and generation-bound shelf reuse. Writer bodies and SQL are byte-identical. Recovered unchanged free-library INSERT from serving owner version 43d5f2dd. Internal authenticated DO-only command after persisted quarantine readiness, current source-backed territorial evidence and two-sided withdrawal checks. Explicit prior revocations remain vetoes. No new physical writer; source review alone is not deployment evidence."
+      "reason": "Worldwide clearance re-review: SQL byte-identical; the evidence bind is the rights territory (US for extended markets), while both surrounding recoveryFreeRows reads apply the requested country's owner-held term determination, country/US/global fences and market withdrawal. Writer bodies and SQL are byte-identical. Recovered unchanged free-library INSERT from serving owner version 43d5f2dd. Internal authenticated DO-only command after persisted quarantine readiness, current source-backed territorial evidence and two-sided withdrawal checks. Explicit prior revocations remain vetoes. No new physical writer; source review alone is not deployment evidence."
     },
     {
       "file": "src/storefront-strangler/publication-materialization-command.ts",

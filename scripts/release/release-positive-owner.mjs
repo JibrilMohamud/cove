@@ -30,7 +30,11 @@ const ACTIONS = [
   "public-domain-seal",
   "public-domain-withdraw",
   "quarantine-status",
+  "territory-extension-apply",
+  "territory-extension-status",
 ];
+// Records per owner call; each page is validated and applied atomically.
+export const TERRITORY_PAGE = 200;
 
 export function controlModule() {
   return `import {WorkerEntrypoint} from "cloudflare:workers";
@@ -43,7 +47,7 @@ export class CoveReleaseControl extends WorkerEntrypoint {
 `;
 }
 export function verifierModule() {
-  return `export default {async fetch(request,env){const end=Number(env.COVE_RELEASE_CONTROL_EXPIRES);if(request.method!=="POST"||new URL(request.url).pathname!=="/cutover"||new URL(request.url).search||request.headers.has("cookie"))return new Response(null,{status:404});if(request.headers.get("authorization")!=="Bearer "+env.COVE_RELEASE_CONTROL_NONCE||end<=Date.now()||end>Date.now()+${CONTROL_MS})return new Response(null,{status:401});try{const x=await request.json();return Response.json(await env.OWNER.baseline(env.COVE_RELEASE_CONTROL_NONCE,x.action,x.value),{headers:{"cache-control":"no-store"}});}catch(e){return Response.json({error:/^(cutover|public_domain|baseline)_[a-zA-Z0-9_-]{1,100}$/.test(e.message)?e.message:"cutover_control_failed"},{status:503,headers:{"cache-control":"no-store"}});}}};`;
+  return `export default {async fetch(request,env){const end=Number(env.COVE_RELEASE_CONTROL_EXPIRES);if(request.method!=="POST"||new URL(request.url).pathname!=="/cutover"||new URL(request.url).search||request.headers.has("cookie"))return new Response(null,{status:404});if(request.headers.get("authorization")!=="Bearer "+env.COVE_RELEASE_CONTROL_NONCE||end<=Date.now()||end>Date.now()+${CONTROL_MS})return new Response(null,{status:401});try{const x=await request.json();return Response.json(await env.OWNER.baseline(env.COVE_RELEASE_CONTROL_NONCE,x.action,x.value),{headers:{"cache-control":"no-store"}});}catch(e){return Response.json({error:/^(cutover|public_domain|baseline|territory_extension)_[a-zA-Z0-9_-]{1,100}$/.test(e.message)?e.message:"cutover_control_failed"},{status:503,headers:{"cache-control":"no-store"}});}}};`;
 }
 
 const SETTINGS = [
@@ -88,6 +92,9 @@ export async function releasePositiveOwner({
   // any restore must all finish while it is still valid.
   credentialExpiresAtMs = Infinity,
   now = () => Date.now(),
+  // Optional Gutenberg catalog facts that extend US determinations to other
+  // countries (build-territory-manifest.mjs). The owner decides countries.
+  territoryManifest = null,
 }) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const state = { schema: "cove.production-positive-owner-release.v1", sha, steps: [] };
@@ -202,7 +209,8 @@ export async function releasePositiveOwner({
         SETTINGS.filter((k) => original[k] !== undefined).map((k) => [k, original[k]]),
       ),
       main_module: "control.mjs",
-      bindings: [...positiveBindings(original, { positive: false }), ...bindings],
+      // A serving positive owner keeps serving positively under control.
+      bindings: [...positiveBindings(original, { positive: refresh }), ...bindings],
       modules: [owner, codeModule("control.mjs", controlModule())],
     });
     const verifierControl = await upload(VERIFIER, {
@@ -302,12 +310,49 @@ export async function releasePositiveOwner({
       }
     }
   };
+  // Unsealed, resumable owner calls are retried on a bare transient 5xx.
+  const retrying = async (action, value) => {
+    for (let failures = 0; ; failures++) {
+      try {
+        return await probe(action, value);
+      } catch (error) {
+        if (failures >= 8 || !/http_5\d\d|non_json_5\d\d/.test(String(error?.message))) throw error;
+        log({ event: action + "_retry", failures: failures + 1 });
+        await pause(15000);
+      }
+    }
+  };
+  const applyTerritories = async () => {
+    const { catalogSha256, records } = territoryManifest;
+    assert.match(catalogSha256, /^[a-f0-9]{64}$/);
+    assert.ok(Array.isArray(records) && records.length > 0, "Empty territory manifest");
+    let cleared = 0;
+    for (let i = 0; i < records.length; i += TERRITORY_PAGE) {
+      const r = await retrying("territory-extension-apply", {
+        catalogSha256,
+        records: records.slice(i, i + TERRITORY_PAGE),
+      });
+      assert.equal(r.records, Math.min(TERRITORY_PAGE, records.length - i));
+      cleared += r.cleared;
+      if ((i / TERRITORY_PAGE) % 50 === 0)
+        log({ event: "territory_extension_apply", applied: i + r.records, of: records.length });
+    }
+    const status = await retrying("territory-extension-status", {});
+    assert.ok(status.titles >= records.length, "Territory facts not retained");
+    state.territoryExtension = { catalogSha256, records: records.length, cleared, status };
+    log({ event: "territory_extension_applied", ...state.territoryExtension });
+    save();
+  };
   try {
     if (!refresh) await prepareAndSeal();
+    // Applied through the control owner, running the reviewed bundle, before
+    // the clean candidates take over. Serving continues in the current mode.
+    if (territoryManifest) await applyTerritories();
     state.candidates.push(await candidate());
     save();
     await activate(OWNER, state.candidates[0]);
-    if (!refresh) await activate(VERIFIER, state.originalVerifier);
+    // Any control session replaced the readiness verifier: restore it.
+    if (!refresh || control) await activate(VERIFIER, state.originalVerifier);
     const check = async (label) => {
       let last;
       for (let i = 0; i < 12; i++) {
@@ -350,6 +395,7 @@ export async function releasePositiveOwner({
     previousOwnerVersion: state.originalOwner,
     moduleSha256: state.moduleSha256,
     publicDomain: state.final.publicDomain,
+    ...(state.territoryExtension ? { territoryExtension: state.territoryExtension } : {}),
   };
   async function prepareAndSeal() {
     // Prepare (quarantine keeps serving; nothing is sealed).
@@ -420,7 +466,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   assert.ok(Number.isFinite(credentialExpiresAtMs), "Verified maintenance expiry required");
   console.log(
     JSON.stringify(
-      await releasePositiveOwner({ request, sha, directory, bundle, credentialExpiresAtMs }),
+      await releasePositiveOwner({
+        request,
+        sha,
+        directory,
+        bundle,
+        credentialExpiresAtMs,
+        territoryManifest: process.env.COVE_TERRITORY_MANIFEST
+          ? JSON.parse(readFileSync(process.env.COVE_TERRITORY_MANIFEST, "utf8"))
+          : null,
+      }),
     ),
   );
 }

@@ -267,3 +267,56 @@ test("a failed positive refresh restores the serving positive owner", async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a refresh applies territory facts through a control owner that keeps serving positively", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ servingPositive: true });
+    const pages = [];
+    const records = Array.from({ length: 450 }, (_, i) => ({
+      sourceId: String(i + 1),
+      recordSha256: "b".repeat(64),
+      contributors: [{ name: "A", role: "aut", death: 1800 }],
+    }));
+    const result = await releasePositiveOwner({
+      ...p,
+      send: async (url, init) => {
+        if (url.endsWith("/cutover")) {
+          const { action, value } = JSON.parse(init.body);
+          assert.ok(action.startsWith("territory-extension-"), action);
+          // Never a quarantine blip: the control owner serves positively.
+          const owner = p.versions[p.active[OWNER]];
+          assert.equal(owner.main_module, "control.mjs");
+          const flag = (n) => owner.bindings.find((b) => b.name === n)?.text;
+          assert.equal(flag("COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED"), "0");
+          assert.equal(flag("COVE_PRODUCTION_POSITIVE_OWNER_ENABLED"), "1");
+          assert.equal(p.versions[p.active[VERIFIER]].main_module, "verifier.mjs");
+          if (action === "territory-extension-apply") {
+            assert.deepEqual(Object.keys(value).sort(), ["catalogSha256", "records"]);
+            pages.push(value.records.length);
+            return Response.json({ records: value.records.length, cleared: value.records.length });
+          }
+          return Response.json({ titles: 450, undecidable: 0, territories: { GB: 450 } });
+        }
+        return p.send(url, init);
+      },
+      sha: "c".repeat(40),
+      directory: dir,
+      bundle: "export default { refreshed: true }",
+      pause: async () => {},
+      log: () => {},
+      territoryManifest: { catalogSha256: "d".repeat(64), records },
+    });
+    assert.deepEqual(pages, [200, 200, 50]);
+    assert.equal(result.mode, "positive-refresh");
+    assert.equal(result.territoryExtension.records, 450);
+    assert.equal(result.territoryExtension.cleared, 450);
+    // Clean candidates serve and the readiness verifier is back.
+    assert.equal(p.active[OWNER], result.ownerVersion);
+    assert.equal(p.versions[result.ownerVersion].main_module, "owner.mjs");
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(p.isPdLive(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

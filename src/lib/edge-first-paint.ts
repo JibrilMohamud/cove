@@ -1,4 +1,5 @@
 import { shelfSource } from "./shelf-version";
+import { isShelfTerritory } from "../storefront-strangler/territory-shelf";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
 import { sanitizedStorefrontBackendTiming } from "../features/fore/storefront-hedged-fetch";
 import { renderErrorPage } from "./error-page";
@@ -83,7 +84,7 @@ export async function maybeEdgeFirstPaint(request: Request, env: Env): Promise<R
     !/^[A-Za-z0-9,;=*. _-]*$/.test(language) ||
     env.COVE_OWNER_FIRST_PAINT_RPC !== "1" ||
     env.COVE_OWNER_FIRST_PAINT_TRANSPORT !== "fetch" ||
-    (!(["US", "AU"].includes(country) && env.COVE_SHELF_AUTHORITY) &&
+    (!(isShelfTerritory(country) && env.COVE_SHELF_AUTHORITY) &&
       typeof env.COVE_FIRST_PAINT_OWNER?.fetch !== "function") ||
     typeof env.COVE_STOREFRONT_READ_LIMITER?.limit !== "function"
   )
@@ -101,7 +102,7 @@ export async function maybeEdgeFirstPaint(request: Request, env: Env): Promise<R
     if (verdict?.success !== true) return error(verdict?.success === false ? 429 : 503);
     const serviceStarted = performance.now();
     const intent = JSON.stringify({ nonce, country, ip, language, digest: cached?.digest ?? null });
-    let direct = (country === "US" || country === "AU") && env.COVE_SHELF_AUTHORITY;
+    let direct = isShelfTerritory(country) && env.COVE_SHELF_AUTHORITY;
     let response: Response | undefined;
     if (direct) {
       try {

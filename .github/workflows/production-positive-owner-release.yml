@@ -40,11 +40,28 @@ jobs:
       - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/release/release-positive-owner.test.mjs
+      - run: node --test scripts/release/territory-term-rules.test.mjs scripts/release/territory-extension.test.mjs scripts/release/build-territory-manifest.test.mjs
       - run: node --no-warnings scripts/test-current-legal-owner-public-domain.mjs
       - name: Prove positive owner natively before touching production
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs --production-positive'
       - run: node scripts/release/build-production-consolidation.mjs
+      - name: Extract per-title contributor facts from Project Gutenberg's official bulk catalog
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rdf"
+          curl -fsSL --retry 3 --max-time 900 -o "$RUNNER_TEMP/rdf-files.tar.bz2" \
+            https://www.gutenberg.org/cache/epub/feeds/rdf-files.tar.bz2
+          tar -xjf "$RUNNER_TEMP/rdf-files.tar.bz2" -C "$RUNNER_TEMP/rdf"
+          node scripts/release/build-territory-manifest.mjs "$RUNNER_TEMP/rdf" \
+            "$RUNNER_TEMP/rdf-files.tar.bz2" "$RUNNER_TEMP/territory-manifest.json" | tee "$RUNNER_TEMP/territory-facts.json"
+          {
+            echo '### Gutenberg territory facts'
+            echo '```json'
+            cat "$RUNNER_TEMP/territory-facts.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "COVE_TERRITORY_MANIFEST=$RUNNER_TEMP/territory-manifest.json" >> "$GITHUB_ENV"
       - name: Independently verify temporary exact-Worker production maintenance authorization
         env:
           COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
