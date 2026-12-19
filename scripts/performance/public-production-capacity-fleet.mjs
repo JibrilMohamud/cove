@@ -66,7 +66,18 @@ async function egressDigest(run) {
   return (await egress(run)).digest;
 }
 
-export function planFleet(artifacts, attempt) {
+// GitHub may not start every matrix job at once (account concurrency, other
+// workflows). The plan therefore never waits for every runner: it takes the
+// first FLEET_SIZE eligible reports in upload order, once the last of them
+// is old enough that every client's artifact listing includes it.
+export const PLAN_SETTLE_MS = 30000;
+export const START_MARGIN_MS = 45000;
+export function phaseStartsFor(readyAt) {
+  const first = readyAt + PLAN_SETTLE_MS + START_MARGIN_MS;
+  return [first, first + PHASE_GAP_MS];
+}
+
+export function planFleet(artifacts, attempt, nowMs = Date.now()) {
   const readyPrefix = "cove-capacity-ready-" + attempt + "-";
   const outsidePrefix = "cove-capacity-ineligible-" + attempt + "-";
   const runners = new Map();
@@ -86,30 +97,33 @@ export function planFleet(artifacts, attempt) {
     assert.ok(Number.isFinite(createdAt));
     runners.set(runner, { runner, eligible, egress: match[2], createdAt });
   }
-  // Wait until every runner has reported so all clients derive one plan.
-  if (runners.size < FLEET_RUNNERS) return null;
-  const eligible = [...runners.values()]
+  // Upload order, ties by runner. A later client sharing an earlier client's
+  // egress IP is skipped: every member must be an independent source.
+  const order = [...runners.values()]
     .filter((r) => r.eligible)
-    .sort((a, b) => a.runner - b.runner);
-  assert.ok(
-    eligible.length >= FLEET_SIZE,
-    "Only " +
-      eligible.length +
-      " of " +
-      FLEET_RUNNERS +
-      " hosted clients resolved to an enrolled territory",
-  );
-  const members = eligible
-    .slice(0, FLEET_SIZE)
+    .sort((a, b) => a.createdAt - b.createdAt || a.runner - b.runner);
+  const seen = new Set();
+  const distinct = order.filter((r) => !seen.has(r.egress) && seen.add(r.egress));
+  if (distinct.length < FLEET_SIZE) {
+    assert.ok(
+      runners.size < FLEET_RUNNERS,
+      "Only " +
+        distinct.length +
+        " of " +
+        FLEET_RUNNERS +
+        " hosted clients resolved to an enrolled territory with a distinct egress",
+    );
+    return null;
+  }
+  const chosen = distinct.slice(0, FLEET_SIZE);
+  const readyAt = chosen[FLEET_SIZE - 1].createdAt;
+  // Wait until listings are settled past the cutoff so every client derives
+  // the same members; anything uploaded later stands by.
+  if (nowMs - readyAt < PLAN_SETTLE_MS) return null;
+  const members = chosen
+    .sort((a, b) => a.runner - b.runner)
     .map(({ runner, egress, createdAt }, shard) => ({ shard, runner, egress, createdAt }));
-  assert.equal(
-    new Set(members.map((member) => member.egress)).size,
-    FLEET_SIZE,
-    "Hosted clients share an egress IP; no sustained load is authorized",
-  );
-  const readyAt = Math.max(...[...runners.values()].map((r) => r.createdAt));
-  const first = readyAt + 45000;
-  return { members, readyAt, phaseStarts: [first, first + PHASE_GAP_MS] };
+  return { members, readyAt, phaseStarts: phaseStartsFor(readyAt) };
 }
 
 export function scheduledAt(start, shard, index) {
@@ -132,13 +146,10 @@ async function waitForFleet(run) {
     assert.equal(response.status, 200, "Fleet readiness inventory failed");
     const value = await response.json();
     const plan = planFleet(value.artifacts, run.attempt);
-    if (plan) {
-      assert.ok(plan.phaseStarts[0] - Date.now() >= 10000, "Fleet synchronization too late");
-      return plan;
-    }
+    if (plan) return plan;
     await pause(10000);
   }
-  throw Error("Not every hosted client reported readiness; no sustained load started");
+  throw Error("Too few eligible hosted clients reported readiness; no sustained load started");
 }
 
 async function prepare() {
@@ -180,6 +191,8 @@ async function runShard() {
     console.log(JSON.stringify({ runner, enlisted: false, reason: "standby" }));
     return;
   }
+  // Only a member must still be ahead of the synchronized start.
+  assert.ok(plan.phaseStarts[0] - Date.now() >= 10000, "Fleet synchronization too late");
   const shard = member.shard;
   assert.equal(member.egress, ready.egress);
   const report = { ...run, shard, runner, egress: ready.egress, plan, phases: [] };
@@ -219,8 +232,8 @@ export function aggregateFleet(shards, run) {
   assert.equal(new Set(plan.members.map((member) => member.egress)).size, FLEET_SIZE);
   assert.ok(plan.members.every((member) => /^[a-f0-9]{64}$/.test(member.egress)));
   assert.ok(plan.members.every((member) => member.createdAt <= plan.readyAt));
-  const first = plan.readyAt + 45000;
-  assert.deepEqual(plan.phaseStarts, [first, first + PHASE_GAP_MS]);
+  assert.ok(plan.members.some((member) => member.createdAt === plan.readyAt));
+  assert.deepEqual(plan.phaseStarts, phaseStartsFor(plan.readyAt));
   for (const [index, shard] of sorted.entries()) {
     assert.equal(shard.shard, index);
     for (const [key, value] of Object.entries(run)) assert.equal(shard[key], value);

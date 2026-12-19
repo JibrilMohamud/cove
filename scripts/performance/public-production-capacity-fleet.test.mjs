@@ -48,37 +48,97 @@ test("HTTP 200 without server cards is not successful; HTTP 503 is retained", as
   }
 });
 
-test("incomplete or shared-egress fleets cannot start", () => {
-  assert.equal(planFleet(ready.slice(0, -1), "1"), null);
-  const shared = ready.map((artifact, index) => ({
-    ...artifact,
-    name: "cove-capacity-ready-1-" + index + "-" + "a".repeat(64),
-  }));
-  assert.throws(() => planFleet(shared, "1"), /share an egress/);
-  assert.equal(planFleet(ready, "2"), null);
+const at = (iso) => Date.parse(iso);
+const report = (runner, iso, egress = runner.toString(16).padStart(64, "0")) => ({
+  name: "cove-capacity-ready-1-" + runner + "-" + egress,
+  expired: false,
+  created_at: iso,
+});
+const outsideReport = (runner, iso) => ({
+  name: "cove-capacity-ineligible-1-" + runner,
+  expired: false,
+  created_at: iso,
 });
 
-test("only clients inside an enrolled territory are enlisted, lowest runners first", () => {
-  const plan = planFleet(ready, "1");
+test("a quorum of eligible clients plans without waiting for clients GitHub has not started", () => {
+  // Run #28: 2, 4 and 20 only started after others finished (job concurrency
+  // cap), 18 and 23 reported late, 13 was in Canada. Waiting for all 24
+  // timed out every client before any load was sent.
+  const early = [0, 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 21, 22].map((r, i) =>
+    report(r, "2026-12-19T08:52:" + String(28 + (i % 12)).padStart(2, "0") + "Z"),
+  );
+  const inventory = [...early, outsideReport(13, "2026-12-19T08:52:29Z")];
+  // Not yet settled 30 s after the sixteenth eligible upload: no plan.
+  assert.equal(planFleet(inventory, "1", at("2026-12-19T08:52:50Z")), null);
+  const plan = planFleet(inventory, "1", at("2026-12-19T08:53:20Z"));
   assert.equal(plan.members.length, FLEET_SIZE);
+  assert.ok(plan.members.every((m) => m.createdAt <= plan.readyAt));
+  assert.deepEqual(plan.phaseStarts, [plan.readyAt + 75000, plan.readyAt + 165000]);
+  assert.ok(plan.phaseStarts[0] > at("2026-12-19T08:53:20Z") + 10000);
+  // Late clients (18, 23, then 2, 20, 4) see the identical plan and stand by.
+  const later = [
+    ...inventory,
+    report(18, "2026-12-19T08:53:39Z"),
+    report(23, "2026-12-19T08:55:13Z"),
+    report(2, "2026-12-19T08:58:42Z"),
+    report(20, "2026-12-19T08:58:41Z"),
+    report(4, "2026-12-19T08:58:49Z"),
+  ];
+  assert.deepEqual(planFleet(later.reverse(), "1", at("2026-12-19T08:59:00Z")), plan);
+  for (const r of [2, 4, 18, 20, 23, 13]) assert.ok(!plan.members.some((m) => m.runner === r));
+  // Shards are assigned by runner order among members.
   assert.deepEqual(
     plan.members.map((m) => m.shard),
     Array.from({ length: FLEET_SIZE }, (_, i) => i),
   );
-  assert.ok(plan.members.every((m) => !outside.has(m.runner)));
+  assert.deepEqual(
+    plan.members.map((m) => m.runner),
+    [...plan.members.map((m) => m.runner)].sort((a, b) => a - b),
+  );
+});
+
+test("members are the earliest eligible uploads, ties broken by runner", () => {
+  const inventory = Array.from({ length: FLEET_RUNNERS }, (_, r) =>
+    outside.has(r) ? outsideReport(r, created) : report(r, created),
+  );
+  const plan = planFleet(inventory, "1");
   assert.deepEqual(
     plan.members.map((m) => m.runner),
     [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 18],
   );
-  // The same inventory in any order yields the same plan for every client.
-  assert.deepEqual(planFleet([...ready].reverse(), "1"), plan);
-  const late = ready.map((a, i) => (i === 23 ? { ...a, created_at: "2026-01-01T00:01:00Z" } : a));
-  assert.equal(planFleet(late, "1").readyAt, Date.parse("2026-01-01T00:01:00Z"));
-  const scarce = ready.map((a, i) =>
-    i < 9 ? { ...a, name: "cove-capacity-ineligible-1-" + i } : a,
+  assert.deepEqual(planFleet([...inventory].reverse(), "1"), plan);
+  // An earlier upload displaces a lower-numbered later one.
+  const shifted = inventory.map((a, i) =>
+    i === 0 ? { ...a, created_at: "2026-01-01T00:01:00Z" } : a,
+  );
+  const next = planFleet(shifted, "1");
+  assert.ok(!next.members.some((m) => m.runner === 0));
+  assert.ok(next.members.some((m) => m.runner === 19));
+  assert.equal(next.readyAt, Date.parse(created));
+  assert.equal(planFleet(inventory, "2"), null, "another attempt's artifacts are ignored");
+  assert.throws(() => planFleet([...inventory, inventory[0]], "1"), /Unexpected fleet runner/);
+});
+
+test("shared egress IPs never yield two members; too few independent clients cannot start", () => {
+  const shared = "a".repeat(64);
+  const inventory = Array.from({ length: FLEET_RUNNERS }, (_, r) =>
+    report(r, created, r < 4 ? shared : undefined),
+  );
+  const plan = planFleet(inventory, "1");
+  assert.equal(new Set(plan.members.map((m) => m.egress)).size, FLEET_SIZE);
+  assert.deepEqual(
+    plan.members.filter((m) => m.egress === shared).map((m) => m.runner),
+    [0],
+  );
+  const allShared = inventory.map((a, r) => report(r, created, shared));
+  assert.throws(() => planFleet(allShared, "1"), /Only 1 of 24 hosted clients/);
+  // Still waiting while some clients have not reported.
+  assert.equal(planFleet(allShared.slice(0, 20), "1"), null);
+  const scarce = Array.from({ length: FLEET_RUNNERS }, (_, r) =>
+    r < 11 ? outsideReport(r, created) : report(r, created),
   );
   assert.throws(() => planFleet(scarce, "1"), /Only 13 of 24 hosted clients/);
-  assert.throws(() => planFleet([...ready, ready[0]], "1"), /Unexpected fleet runner/);
+  assert.equal(planFleet(scarce.slice(0, 23), "1"), null);
 });
 
 function fixture() {
