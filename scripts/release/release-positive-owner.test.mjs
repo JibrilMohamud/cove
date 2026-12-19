@@ -273,6 +273,9 @@ test("a refresh applies territory facts through a control owner that keeps servi
   try {
     const p = provider({ servingPositive: true });
     const pages = [];
+    // Real waits advance the release clock: opening control includes a 15 s
+    // propagation pause that must never count against a page's budget.
+    let clock = 0;
     const records = Array.from({ length: 450 }, (_, i) => ({
       sourceId: String(i + 1),
       recordSha256: "b".repeat(64),
@@ -294,6 +297,7 @@ test("a refresh applies territory facts through a control owner that keeps servi
           if (action === "territory-extension-apply") {
             assert.deepEqual(Object.keys(value).sort(), ["catalogSha256", "records"]);
             pages.push(value.records.length);
+            clock += 300;
             return Response.json({ records: value.records.length, cleared: value.records.length });
           }
           return Response.json({ titles: 450, undecidable: 0, territories: { GB: 450 } });
@@ -303,7 +307,10 @@ test("a refresh applies territory facts through a control owner that keeps servi
       sha: "c".repeat(40),
       directory: dir,
       bundle: "export default { refreshed: true }",
-      pause: async () => {},
+      now: () => clock,
+      pause: async (ms) => {
+        clock += ms;
+      },
       log: () => {},
       territoryManifest: { catalogSha256: "d".repeat(64), records },
     });
