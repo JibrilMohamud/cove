@@ -16,6 +16,13 @@ import {
   requireNoPrimaryD1PreviewBinding,
   requireMinimumRealCatalogSnapshot,
 } from "./real-catalog-snapshot-safety.mjs";
+import { realCatalogPreviewConfig } from "./real-catalog-preview-config.mjs";
+import {
+  LIVE_ORIGIN,
+  alignLiveShelf,
+  catalogLinks,
+  requireLiveAvailability,
+} from "./real-catalog-live-reference.mjs";
 
 import {
   loadVisualCoverFixtures,
@@ -45,66 +52,25 @@ let name = namePrefix + "-1";
 let origin = `https://${name}.${detachedCatalog.subdomain}.workers.dev`;
 const createdWorkers = [];
 const configPath = "wrangler.strangler-real-preview-run.jsonc";
-const config = JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8"));
-// The stage template now lives in the detached QA account
-// (infra/detached-staging-resources.json maps e4cbb0ef -> ee57db5e).
-assert.equal(config.account_id, account);
-assert.equal(config.d1_databases[0].database_id, "ee57db5e-4e89-4c41-8b56-37d973473098");
-config.account_id = account;
-config.d1_databases[0].database_id = dbId;
-config.d1_databases[0].database_name = isolatedDbName;
-config.vars.COVE_STRANGLER_MODE = "isolated-real-catalog";
-config.vars.COVE_STRANGLER_DATABASE_ID = dbId;
-assert.equal(config.workers_dev, false);
-assert.equal(config.vars.COVE_STRANGLER_EXPERIENCE, "1");
-config.name = name;
-config.workers_dev = true;
-config.preview_urls = false;
-// The isolated fixture may contain legal metadata. Do not enable Cloudflare
-// Workers Logs for this disposable performance Worker or attach tail consumers.
-config.observability = { enabled: false };
-// All protected commerce, account, and reader delegation is separately
-// exercised with a fake CORE by the same-SHA local integration suite.
-config.services = [];
-// Keep the preview edge-local; forced remote placement adds a serving hop.
-delete config.placement;
-config.vars.FORE_PUBLIC_URL = origin;
+const v2 = process.env.COVE_REAL_ACCEPTANCE_V2 === "1";
+const config = realCatalogPreviewConfig(
+  JSON.parse(fs.readFileSync("wrangler.storefront-strangler.stage.jsonc", "utf8")),
+  {
+    account,
+    dbId,
+    dbName: isolatedDbName,
+    name,
+    origin,
+    v2,
+    runId: process.env.GITHUB_RUN_ID,
+    sha: process.env.GITHUB_SHA,
+    namespace: detachedCatalog.namespace,
+  },
+);
 // Measure the guarded real-data optimization rather than silently testing
 // the unoptimized main path. All statements remain read-only; no 100-RPS
 // campaign is offered against production D1.
-const v2 = process.env.COVE_REAL_ACCEPTANCE_V2 === "1";
 const visualFixtures = v2 ? loadVisualCoverFixtures() : null;
-// Reviewed, immutable screenshots from the last verified visual-parity pass,
-// GitHub Actions run 39922882111 (24 matching edition cards). This pins only
-// the visual design reference; live D1 catalog/rights and real browser LCP are
-// still queried below. A mismatched/missing fixture fails closed.
-const approvedGoldenSha256 = {
-  mobile: "ef0214c40ec039eafb207bd96f3cf21724aa3dd12dc431899930a27e640d6b49",
-  desktop: "32f02dbf2c43015b87d18cff2c10ddd2b5b35e119d55fcd8179633bc15843c73",
-};
-function visualReference(kind, liveScreenshot) {
-  if (!v2) return liveScreenshot;
-  const buffer = fs.readFileSync(`artifacts/strangler-acceptance/reference/live-${kind}.png`);
-  assert.equal(
-    createHash("sha256").update(buffer).digest("hex"),
-    approvedGoldenSha256[kind],
-    "Approved frozen visual baseline changed; review and pin a new reference",
-  );
-  return buffer;
-}
-if (v2) {
-  config.vars.COVE_GEO_PROBE_ENABLED = "1";
-  config.vars.COVE_GEO_PROBE_RELEASE_SHA = process.env.GITHUB_SHA;
-  config.vars.COVE_STRANGLER_READ_MODEL = "2";
-  config.vars.COVE_PRESENTATION_PREFIX = `campaign/${process.env.GITHUB_RUN_ID}/real/`;
-  config.r2_buckets = [
-    { binding: "PRESENTATION", bucket_name: "cove-strangler-private-presentation-stage" },
-  ];
-  // Isolated experiment only; no customer gateway has this binding/flag.
-  config.kv_namespaces = [{ binding: "PRESENTATION_KV", id: detachedCatalog.namespace }];
-  config.vars.COVE_PRESENTATION_KV_ACCELERATE = "1";
-}
-config.vars.COVE_SSR_DIAGNOSTICS = "1";
 const configString = JSON.stringify(config, null, 2);
 requireNoPrimaryD1PreviewBinding(config, dbId);
 assert.ok(!config.routes && !config.route && !config.queues);
@@ -350,9 +316,9 @@ async function pixelMismatch(page, baseline, candidate) {
     [baseline.toString("base64"), candidate.toString("base64")],
   );
 }
-// In production, Vercel continues to own all /covers and /api assets.
-// Route stage-only browser requests through that public origin to compare
-// equivalent customer resource loading; never forward the stage bearer.
+// Production serves /covers and public /api assets. Route stage-only browser
+// requests through that public origin to compare equivalent customer resource
+// loading; never forward the stage bearer.
 async function stageBrowserRoute(route, pinnedVisual = false) {
   const resource = new URL(route.request().url());
   const fixture =
@@ -368,7 +334,7 @@ async function stageBrowserRoute(route, pinnedVisual = false) {
       resource.pathname.startsWith(prefix),
     ) || resource.pathname.startsWith("/api/fore/");
   if (route.request().method() === "GET" && forwardedAsset) {
-    const publicUrl = "https://cove-puce-theta.vercel.app" + resource.pathname + resource.search;
+    const publicUrl = LIVE_ORIGIN + resource.pathname + resource.search;
     const response = await route.fetch({
       url: publicUrl,
       headers: { accept: route.request().headers()["accept"] || "*/*" },
@@ -580,7 +546,7 @@ try {
     const mobileDiagnostics = observeBrowserFailures(candidate);
     await candidate.route("**/*", (route) => stageBrowserRoute(route, true));
     const live = await auditCtx.newPage();
-    const liveResponse = await live.goto("https://cove-puce-theta.vercel.app/", {
+    const liveResponse = await live.goto(LIVE_ORIGIN + "/", {
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
@@ -600,15 +566,12 @@ try {
       settleCatalog(live),
       settleCatalog(candidate),
     ]);
-    // The live Vercel baseline sometimes stalls on "Finding books…" even
+    // The live baseline sometimes stalls on "Finding books…" even
     // though the staged page is already fully painted. Never compare against
     // the live loading skeleton, but do not waive a candidate mismatch.
     // Retry ONLY an incomplete reference navigation, with a hard bound.
     let liveBaselineReloads = 0;
-    while (
-      (!liveCatalogPaint.count || (!v2 && !liveCatalogPaint.settled)) &&
-      liveBaselineReloads < 2
-    ) {
+    while (!liveCatalogPaint.settled && liveBaselineReloads < 2) {
       liveBaselineReloads++;
       console.log(
         "LIVE_BASELINE_UNSETTLED",
@@ -622,6 +585,13 @@ try {
       "MOBILE_CATALOG_PAINT",
       JSON.stringify({ liveCatalogPaint, stageCatalogPaint, liveBaselineReloads }),
     );
+    // Identity first, from each page's own shelf, before any alignment.
+    const liveLinks = await catalogLinks(live);
+    const stageLinks = await catalogLinks(candidate);
+    const liveAvailability = await requireLiveAvailability(stageLinks);
+    // Compare the shell, CSS and card rendering on identical book content.
+    const mobileShelf = await alignLiveShelf(live, candidate);
+    liveCatalogPaint = await settleCatalog(live);
     fs.mkdirSync("artifacts/strangler-acceptance", { recursive: true });
     const baselineScreenshot = await live.screenshot({
       path: "artifacts/strangler-acceptance/live-mobile.png",
@@ -629,20 +599,10 @@ try {
     const stageScreenshot = await candidate.screenshot({
       path: "artifacts/strangler-acceptance/real-catalog-preview-mobile.png",
     });
-    const mobileComparable = stageCatalogPaint.settled && (v2 || liveCatalogPaint.settled);
+    const mobileComparable = stageCatalogPaint.settled && liveCatalogPaint.settled;
     const mismatchPercent = mobileComparable
-      ? await pixelMismatch(
-          candidate,
-          visualReference("mobile", baselineScreenshot),
-          stageScreenshot,
-        )
+      ? await pixelMismatch(candidate, baselineScreenshot, stageScreenshot)
       : null;
-    const links = async (page) =>
-      page
-        .locator("article.book-card a[href^='/edition/']")
-        .evaluateAll((els) => [...new Set(els.map((el) => el.getAttribute("href")))]);
-    const liveLinks = await links(live);
-    const stageLinks = await links(candidate);
     const covers = await candidate.locator("article.book-card img").evaluateAll((images) => ({
       total: images.length,
       loaded: images.filter((image) => image.complete && image.naturalWidth > 0).length,
@@ -650,7 +610,9 @@ try {
     evidence.realCatalogParity = {
       mismatchPercent,
       comparableMobileState: mobileComparable,
-      visualReference: v2 ? "checksum-pinned-approved-2026-10-23" : "live-vercel",
+      visualReference: "live-production-storefront-aligned-shelf",
+      liveOrigin: LIVE_ORIGIN,
+      liveShelfIdentical: mobileShelf.identicalShelf,
       candidateCoverSource: v2 ? "edition-bound-checksummed-canonical-covers" : "public-origin",
       productionAssetDeliveryCertified: false,
       liveReferenceSettled: liveCatalogPaint.settled,
@@ -659,13 +621,15 @@ try {
       liveEditionCount: liveLinks.length,
       stageEditionCount: stageLinks.length,
       matchedEditionCount: stageLinks.filter((x) => liveLinks.includes(x)).length,
+      liveAvailableEditionCount: liveAvailability.available,
+      liveUnavailableEditions: liveAvailability.unavailable,
       authenticatedCheckout: "not tested",
       protectedReader: "not tested",
     };
     if (v2) {
       assert.equal(stageLinks.length, 24, "Frozen visual fixture expects all 24 staged editions");
       assert.equal(
-        evidence.realCatalogParity.matchedEditionCount,
+        liveAvailability.available,
         stageLinks.length,
         "Every staged real-catalog edition must remain available in the live catalog",
       );
@@ -681,7 +645,7 @@ try {
     await desktopCandidate.route("**/*", (route) => stageBrowserRoute(route, true));
     const desktopLive = await desktopContext.newPage();
     const [desktopBaselineResponse, desktopStageResponse] = await Promise.all([
-      desktopLive.goto("https://cove-puce-theta.vercel.app/", {
+      desktopLive.goto(LIVE_ORIGIN + "/", {
         waitUntil: "domcontentloaded",
         timeout: 30000,
       }),
@@ -737,7 +701,7 @@ try {
     // not a stable design baseline. Retry only that incomplete reference;
     // never retry, suppress, or alter an incorrect staged candidate.
     let desktopBaselineReloads = 0;
-    while (!v2 && !desktopLivePaint.settled && desktopBaselineReloads < 2) {
+    while (!desktopLivePaint.settled && desktopBaselineReloads < 2) {
       desktopBaselineReloads++;
       console.log(
         "DESKTOP_LIVE_BASELINE_UNSETTLED",
@@ -752,19 +716,19 @@ try {
       "DESKTOP_CATALOG_PAINT",
       JSON.stringify({ desktopLivePaint, desktopStagePaint, desktopBaselineReloads }),
     );
+    evidence.realCatalogParity.liveDesktopShelfIdentical = (
+      await alignLiveShelf(desktopLive, desktopCandidate)
+    ).identicalShelf;
+    desktopLivePaint = await settleCatalog(desktopLive);
     const desktopBaseline = await desktopLive.screenshot({
       path: "artifacts/strangler-acceptance/live-desktop.png",
     });
     const desktopStage = await desktopCandidate.screenshot({
       path: "artifacts/strangler-acceptance/real-catalog-preview-desktop.png",
     });
-    const desktopComparable = desktopStagePaint.settled && (v2 || desktopLivePaint.settled);
+    const desktopComparable = desktopStagePaint.settled && desktopLivePaint.settled;
     evidence.realCatalogParity.desktopMismatchPercent = desktopComparable
-      ? await pixelMismatch(
-          desktopCandidate,
-          visualReference("desktop", desktopBaseline),
-          desktopStage,
-        )
+      ? await pixelMismatch(desktopCandidate, desktopBaseline, desktopStage)
       : null;
     evidence.realCatalogParity.comparableDesktopState = desktopComparable;
     evidence.realCatalogParity.liveDesktopReferenceSettled = desktopLivePaint.settled;

@@ -10,7 +10,10 @@ const requirements = [
       'COVE_REAL_ACCEPTANCE_V2: "1"',
       "strangler-real-catalog-acceptance.mjs",
       "real-data-parity-",
-      "sha256sum -c -",
+      // Visual parity is measured against live production with the shelf
+      // aligned; the contract test pins that reference and its availability.
+      "real-catalog-live-reference.test.mjs",
+      "real-catalog-preview-runtime.test.mjs",
     ],
   },
   {
@@ -51,6 +54,9 @@ for (const { file, names, protections } of requirements) {
     assert.match(data, /environment: cove-production-release-audit/);
     assert.match(data, /inputs\.reviewed_main_sha == github\.sha/);
     assert.match(data, /inputs\.confirm_real_catalog_readonly == true/);
+    // Never return to a retired reference: the deleted Vercel origin or the
+    // frozen pre-redesign golden screenshots.
+    assert.doesNotMatch(data, /cove-puce-theta|ci\/approved-real-catalog-visual/);
     assert.match(data, /github\.event_name == 'workflow_dispatch'/);
   } else if (file === ".github/workflows/continuous-publication-qa.yml") {
     // Publication QA deploys isolated Workers; require reviewed main,
@@ -130,10 +136,18 @@ assert.ok(evidence.includes("item.p95Ms < 600"));
 assert.ok(evidence.includes("item.p99Ms < 800"));
 assert.ok(evidence.includes("item.maxMs < 1500"));
 assert.ok(evidence.includes('item.name !== "100-rps-20s"'));
-const realCatalog = readFileSync(
+const realCatalogScript = readFileSync(
   "scripts/performance/strangler-real-catalog-acceptance.mjs",
   "utf8",
 );
+// The preview Worker config is derived by one shared pure module so the
+// offline runtime test exercises exactly what the protected job deploys.
+const realCatalogConfig = readFileSync(
+  "scripts/performance/real-catalog-preview-config.mjs",
+  "utf8",
+);
+assert.ok(realCatalogScript.includes("realCatalogPreviewConfig("));
+const realCatalog = realCatalogScript + "\n" + realCatalogConfig;
 // Do not resurrect the old direct production-primary D1 binding merely to
 // satisfy a source regex. The protected preview must use an isolated snapshot.
 assert.ok(realCatalog.includes("requireIsolatedCatalogSnapshotTarget("));

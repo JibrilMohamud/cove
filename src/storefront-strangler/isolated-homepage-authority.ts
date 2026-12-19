@@ -5,6 +5,17 @@ import { authorizeStorefrontPresentationIds } from "../features/fore/catalog-mod
 import type { CatalogDB } from "../features/fore/catalog-model.server";
 
 export const isolatedHomepageDatabase = "15ce2ea3-17f8-4d99-9015-a78a6a3af05d";
+// The same reviewed full-catalog snapshot, copied into the detached QA account
+// (infra/detached-staging-resources.json maps 15ce2ea3 -> 3d7cea65). Both are
+// isolated snapshots; neither is a primary or customer database.
+export const detachedHomepageDatabase = "3d7cea65-e91b-47b7-8496-2af60ae44d82";
+export const isolatedRealCatalogSnapshots: readonly string[] = Object.freeze([
+  isolatedHomepageDatabase,
+  detachedHomepageDatabase,
+]);
+export function isIsolatedRealCatalogSnapshot(id: string | undefined) {
+  return typeof id === "string" && isolatedRealCatalogSnapshots.includes(id);
+}
 export type IsolatedHomepageAuthorityEnv = {
   COVE_SSR_STAGING?: string;
   COVE_STRANGLER_MODE?: string;
@@ -22,7 +33,7 @@ export function hasIsolatedHomepageAuthority(env: IsolatedHomepageAuthorityEnv) 
   return (
     env.COVE_SSR_STAGING === "1" &&
     env.COVE_STRANGLER_MODE === "isolated-real-catalog" &&
-    env.COVE_STRANGLER_DATABASE_ID === isolatedHomepageDatabase &&
+    isIsolatedRealCatalogSnapshot(env.COVE_STRANGLER_DATABASE_ID) &&
     env.COVE_STRANGLER_READ_MODEL === "2" &&
     env.COVE_STRANGLER_RELEASE_CERTIFIED !== "1" &&
     typeof env.COVE_ISOLATED_HOMEPAGE_AUTHORITY?.fetch === "function" &&
@@ -45,7 +56,7 @@ export default {
     if (
       env.COVE_SSR_STAGING !== "1" ||
       env.COVE_STRANGLER_MODE !== "isolated-real-catalog" ||
-      env.COVE_STRANGLER_DATABASE_ID !== isolatedHomepageDatabase ||
+      !isIsolatedRealCatalogSnapshot(env.COVE_STRANGLER_DATABASE_ID) ||
       env.COVE_STRANGLER_RELEASE_CERTIFIED === "1" ||
       !/^[a-f0-9]{64}$/.test(env.COVE_HOMEPAGE_AUTHORITY_KEY || "") ||
       !env.DB

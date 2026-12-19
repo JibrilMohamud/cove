@@ -5,6 +5,11 @@ on:
       - ".github/workflows/cove-production-performance-acceptance.yml"
       - "scripts/performance/certify-public-production.mjs"
       - "scripts/performance/public-production-capacity-fleet*.mjs"
+      - "scripts/performance/preview-only-source*.mjs"
+      - "src/storefront-strangler/worker.ts"
+      - "src/storefront-strangler/bootstrap-optimized.server.ts"
+      - "src/storefront-strangler/page-record.ts"
+      - "src/storefront-strangler/isolated-homepage-authority.ts"
   workflow_dispatch:
     inputs:
       confirm_production_performance:
@@ -21,13 +26,14 @@ concurrency:
 jobs:
   contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: { node-version: "22" }
-      - run: node --test scripts/performance/public-production-capacity-fleet.test.mjs
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: node --test scripts/performance/public-production-capacity-fleet.test.mjs scripts/performance/preview-only-source.test.mjs
   accept:
     needs: contract
     outputs:
@@ -70,7 +76,21 @@ jobs:
             ':(exclude,top)scripts/release/run-final-release-certification.mjs' \
             ':(exclude,top)scripts/release/final-release-certification.test.mjs' \
             ':(exclude,top)docs/release/RELEASE_CERTIFICATION.md' \
-            ':(exclude,top)docs/architecture/consolidated-owner-cutover.md'
+            ':(exclude,top)docs/architecture/consolidated-owner-cutover.md' \
+            ':(exclude,top)src/storefront-strangler/worker.ts' \
+            ':(exclude,top)src/storefront-strangler/bootstrap-optimized.server.ts' \
+            ':(exclude,top)src/storefront-strangler/page-record.ts' \
+            ':(exclude,top)src/storefront-strangler/isolated-homepage-authority.ts' \
+            ':(exclude,top)scripts/performance/preview-only-source.mjs' \
+            ':(exclude,top)scripts/performance/preview-only-source.test.mjs' \
+            ':(exclude,top).github/workflows/fast-storefront-real-catalog-acceptance.yml' \
+            ':(exclude,top)scripts/performance/strangler-real-catalog-acceptance.mjs' \
+            ':(exclude,top)scripts/performance/real-catalog-snapshot-safety.test.mjs' \
+            ':(exclude,top)scripts/performance/real-catalog-preview-config.mjs' \
+            ':(exclude,top)scripts/performance/real-catalog-preview-runtime.test.mjs' \
+            ':(exclude,top)scripts/performance/real-catalog-live-reference.mjs' \
+            ':(exclude,top)scripts/performance/real-catalog-live-reference.test.mjs' \
+            ':(exclude,top)scripts/check-release-staging-workflow-gates.mjs'
           check_receipt() {
             local key="$1" sha="$2" path="$3" job="$4" run artifact digest
             run=$(jq -er ".productionPerformanceRelease.$key.runId" "$manifest")

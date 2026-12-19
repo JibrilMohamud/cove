@@ -1,6 +1,9 @@
 import { readOnlyStageD1 } from "./readonly-stage-d1";
 import type { CoveEnv } from "../features/fore/api.server";
-import type { IsolatedHomepageAuthorityEnv } from "./isolated-homepage-authority";
+import {
+  isIsolatedRealCatalogSnapshot,
+  type IsolatedHomepageAuthorityEnv,
+} from "./isolated-homepage-authority";
 import { isolateWorkerCountry } from "../lib/cloudflare-country.server";
 import { verifyFastCountryClaim } from "../lib/fast-storefront-relay.server";
 import {
@@ -62,7 +65,7 @@ export default {
     // It must not inherit a production owner, CORE or release authority.
     const isolatedRealCatalogAcceptance =
       env.COVE_STRANGLER_MODE === "isolated-real-catalog" &&
-      env.COVE_STRANGLER_DATABASE_ID === "15ce2ea3-17f8-4d99-9015-a78a6a3af05d" &&
+      isIsolatedRealCatalogSnapshot(env.COVE_STRANGLER_DATABASE_ID) &&
       env.COVE_STRANGLER_RELEASE_CERTIFIED !== "1" &&
       env.COVE_LEGAL_OWNER_STAGE_READ_ENABLED !== "1" &&
       !env.LEGAL_AUTHORITY &&
