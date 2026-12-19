@@ -26,7 +26,22 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
   assert.match(proof?.sourceSha || "", /^[a-f0-9]{40}$/);
   // runtimeRefresh records the earlier cutover and remains rollback evidence.
   const receipt = manifest.ownerMaintenanceRefresh;
-  assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
+  // The positive owner release is a flag-only promotion of the same binding
+  // set: it records its own build, while the maintenance receipt remains the
+  // binding-history evidence for everything else.
+  const positive = manifest.positiveOwnerRelease;
+  if (positive) {
+    assert.equal(positive.ownerVersion, manifest.owner.version, "Positive owner release drift");
+    assert.equal(positive.sourceSha, proof.sourceSha, "Positive owner build drift");
+    assert.equal(positive.moduleSha256, manifest.owner.moduleSha256);
+    assert.equal(positive.runtimeFlag, "COVE_PRODUCTION_POSITIVE_OWNER_ENABLED");
+    assert.equal(positive.quarantineFlag, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED");
+    assert.equal(manifest.classification.quarantine, false);
+    assert.deepEqual(
+      active.bindings.find((b) => b.name === positive.quarantineFlag),
+      { name: positive.quarantineFlag, type: "plain_text", text: "0" },
+    );
+  } else assert.equal(proof.sourceSha, receipt?.sourceSha, "Owner build receipt drift");
   assert.equal(receipt.activeTrafficPercent, 100);
   assert.equal(receipt.providerModuleHashVerified, true);
   const isolated = receipt.transition === "catalog-query-reader-sync";
@@ -133,7 +148,7 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
       assert.equal(shelf.ownerVersion, manifest.owner.version);
       assert.equal(shelf.frontendVersion, manifest.frontend.version);
       assert.equal(shelf.authorityNamespace, manifest.legalNamespace);
-      assert.equal(shelf.sourceSha, proof.sourceSha);
+      if (!positive) assert.equal(shelf.sourceSha, proof.sourceSha);
       assert.equal(shelf.sourceSha, manifest.frontend.sourceSha);
       assert.equal(shelf.localizationRevisionFlag, "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED");
       assert.deepEqual(
@@ -146,11 +161,20 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
       );
       extra.push(shelf.localizationRevisionFlag);
     }
-    assert.equal(active.bindings.length, (isolated ? 65 : 61) + extra.length);
+    if (positive) {
+      assert.deepEqual(
+        active.bindings.find((b) => b.name === positive.runtimeFlag),
+        { name: positive.runtimeFlag, type: "plain_text", text: "1" },
+      );
+      extra.push(positive.runtimeFlag, positive.quarantineFlag);
+    }
+    // The quarantine flag is part of the base set; only the new flag adds one.
+    const counted = extra.length - (positive ? 1 : 0);
+    assert.equal(active.bindings.length, (isolated ? 65 : 61) + counted);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
     assert.equal(
       new Set(active.bindings.map((b) => b.name)).size,
-      (isolated ? 65 : 61) + extra.length,
+      (isolated ? 65 : 61) + counted,
     );
     assert.deepEqual(
       ordered(
@@ -158,7 +182,7 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
           (b) => !receipt.addedBindings.includes(b.name) && !extra.includes(b.name),
         ),
       ),
-      ordered(before),
+      ordered(before.filter((b) => !(positive && b.name === positive.quarantineFlag))),
       "Existing owner binding changed",
     );
     assert.equal(audio?.sourceDb, manifest.primaryD1);

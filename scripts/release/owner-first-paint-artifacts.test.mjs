@@ -247,6 +247,17 @@ test("repository manifest satisfies the same identity contract as the live verif
       text: "1",
     });
   }
+  const positive = releaseDeployment.positiveOwnerRelease;
+  if (positive) {
+    // The previous serving owner was quarantined; the positive owner flips
+    // that flag off and adds exactly one enabling flag.
+    const slot = baseline[8];
+    baseline[8] = { name: positive.quarantineFlag, type: "plain_text", text: "1" };
+    bindings = bindings.map((b) =>
+      b === slot ? { name: positive.quarantineFlag, type: "plain_text", text: "0" } : b,
+    );
+    bindings.push({ name: positive.runtimeFlag, type: "plain_text", text: "1" });
+  }
   const active = { versionId: id, percentage: 100, bindings };
   const version = {
     id,
@@ -262,6 +273,20 @@ test("repository manifest satisfies the same identity contract as the live verif
     },
   };
   assertReviewedServingOwner(active, version, releaseDeployment, previous);
+  if (positive) {
+    for (const mutate of [
+      (b) => b.splice(b.findIndex((x) => x.name === positive.runtimeFlag), 1),
+      (b) => (b.find((x) => x.name === positive.runtimeFlag).text = "0"),
+      (b) => (b.find((x) => x.name === positive.quarantineFlag).text = "1"),
+    ]) {
+      const altered = structuredClone(active);
+      mutate(altered.bindings);
+      assert.throws(() => assertReviewedServingOwner(altered, version, releaseDeployment, previous));
+    }
+    const drift = structuredClone(releaseDeployment);
+    drift.positiveOwnerRelease.sourceSha = "0".repeat(40);
+    assert.throws(() => assertReviewedServingOwner(active, version, drift, previous));
+  }
   if (releaseDeployment.directShelfEnrollment) {
     const altered = structuredClone(active);
     altered.bindings.find((b) => b.name === "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED").text =

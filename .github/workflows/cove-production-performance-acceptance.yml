@@ -64,6 +64,9 @@ jobs:
             ':(exclude,top)scripts/performance/public-production-capacity-fleet.mjs' \
             ':(exclude,top)scripts/performance/public-production-capacity-fleet.test.mjs' \
             ':(exclude,top)scripts/release/verify-final-production.mjs' \
+            ':(exclude,top)scripts/release/owner-first-paint-artifacts.mjs' \
+            ':(exclude,top)scripts/release/owner-first-paint-artifacts.test.mjs' \
+            ':(exclude,top)scripts/release/update-quarantined-owner.test.mjs' \
             ':(exclude,top)scripts/release/run-final-release-certification.mjs' \
             ':(exclude,top)scripts/release/final-release-certification.test.mjs' \
             ':(exclude,top)docs/release/RELEASE_CERTIFICATION.md' \
@@ -181,11 +184,13 @@ jobs:
               assert.equal(expected.etag, m.owner.firstPaintProviderIdentity.etag);
               assert.equal(expected.sourceSha, receipt.deployedSourceSha);
             }
-            assert.equal(version.resources.bindings.length, pinned.bindingCount);
-            assert.equal(digest(ordered(version)), pinned.bindingsSha256, expected.role + " binding drift");
+            // A flag-only promotion pins the previous version's own bindings.
+            const own = expected.role === "previous" && pinned.previousBindingsSha256;
+            assert.equal(version.resources.bindings.length, own ? pinned.previousBindingCount : pinned.bindingCount);
+            assert.equal(digest(ordered(version)), own ? pinned.previousBindingsSha256 : pinned.bindingsSha256, expected.role + " binding drift");
             const runtime = Object.fromEntries(Object.entries(version.resources).filter(([key]) => key !== "bindings" && key !== "script"));
             assert.equal(digest(runtime), pinned.runtimeMetadataSha256, expected.role + " runtime metadata drift");
-            assert.ok(JSON.stringify(canonical(ordered(version))) === JSON.stringify(canonical(ordered(proof))), expected.role + " binding mismatch");
+            if (!own) assert.ok(JSON.stringify(canonical(ordered(version))) === JSON.stringify(canonical(ordered(proof))), expected.role + " binding mismatch");
             snapshot.ownerMetadata.push({
               role: expected.role,
               version: version.id,
@@ -397,11 +402,13 @@ jobs:
               assert.equal(expected.etag, m.owner.firstPaintProviderIdentity.etag);
               assert.equal(expected.sourceSha, receipt.deployedSourceSha);
             }
-            assert.equal(version.resources.bindings.length, pinned.bindingCount);
-            assert.equal(digest(ordered(version)), pinned.bindingsSha256, expected.role + " binding drift");
+            // A flag-only promotion pins the previous version's own bindings.
+            const own = expected.role === "previous" && pinned.previousBindingsSha256;
+            assert.equal(version.resources.bindings.length, own ? pinned.previousBindingCount : pinned.bindingCount);
+            assert.equal(digest(ordered(version)), own ? pinned.previousBindingsSha256 : pinned.bindingsSha256, expected.role + " binding drift");
             const runtime = Object.fromEntries(Object.entries(version.resources).filter(([key]) => key !== "bindings" && key !== "script"));
             assert.equal(digest(runtime), pinned.runtimeMetadataSha256, expected.role + " runtime metadata drift");
-            assert.ok(JSON.stringify(canonical(ordered(version))) === JSON.stringify(canonical(ordered(proof))), expected.role + " binding mismatch");
+            if (!own) assert.ok(JSON.stringify(canonical(ordered(version))) === JSON.stringify(canonical(ordered(proof))), expected.role + " binding mismatch");
             snapshot.ownerMetadata.push({
               role: expected.role,
               version: version.id,
