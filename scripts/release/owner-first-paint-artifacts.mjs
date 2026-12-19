@@ -172,10 +172,7 @@ export function assertReviewedServingOwner(active, version, manifest, previousVe
     const counted = extra.length - (positive ? 1 : 0);
     assert.equal(active.bindings.length, (isolated ? 65 : 61) + counted);
     const ordered = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
-    assert.equal(
-      new Set(active.bindings.map((b) => b.name)).size,
-      (isolated ? 65 : 61) + counted,
-    );
+    assert.equal(new Set(active.bindings.map((b) => b.name)).size, (isolated ? 65 : 61) + counted);
     assert.deepEqual(
       ordered(
         active.bindings.filter(

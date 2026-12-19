@@ -275,13 +275,19 @@ test("repository manifest satisfies the same identity contract as the live verif
   assertReviewedServingOwner(active, version, releaseDeployment, previous);
   if (positive) {
     for (const mutate of [
-      (b) => b.splice(b.findIndex((x) => x.name === positive.runtimeFlag), 1),
+      (b) =>
+        b.splice(
+          b.findIndex((x) => x.name === positive.runtimeFlag),
+          1,
+        ),
       (b) => (b.find((x) => x.name === positive.runtimeFlag).text = "0"),
       (b) => (b.find((x) => x.name === positive.quarantineFlag).text = "1"),
     ]) {
       const altered = structuredClone(active);
       mutate(altered.bindings);
-      assert.throws(() => assertReviewedServingOwner(altered, version, releaseDeployment, previous));
+      assert.throws(() =>
+        assertReviewedServingOwner(altered, version, releaseDeployment, previous),
+      );
     }
     const drift = structuredClone(releaseDeployment);
     drift.positiveOwnerRelease.sourceSha = "0".repeat(40);

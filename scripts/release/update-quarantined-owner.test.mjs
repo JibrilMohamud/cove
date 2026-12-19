@@ -116,8 +116,7 @@ test("reconcile verified active build only, retaining historical and rollback ev
   // positive owner release is recorded by its own protected release.
   const m = structuredClone(releaseDeployment);
   delete m.positiveOwnerRelease;
-  const
-    id = "aaaa0000-0000-4000-8000-000000000012",
+  const id = "aaaa0000-0000-4000-8000-000000000012",
     sha = "a".repeat(40);
   const receipt = {
     ownerVersion: id,
