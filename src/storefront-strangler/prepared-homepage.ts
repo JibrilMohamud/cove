@@ -181,7 +181,9 @@ export class PreparedHomepage {
     const reply = respond(digest, body);
     if (source && body.length <= 131072) {
       const { allowed, ...revision } = source;
-      if (this.models.size >= 8) this.models.delete(this.models.keys().next().value!);
+      // Bounded (<=128 KiB each). Every country now has a shelf, so keep
+      // enough recent country/language models to avoid rebuild churn.
+      if (this.models.size >= 32) this.models.delete(this.models.keys().next().value!);
       this.models.set(key, { ...revision, signature: signature(allowed), body, digest });
     }
     return reply;

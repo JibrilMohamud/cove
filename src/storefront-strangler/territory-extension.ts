@@ -3,9 +3,11 @@ import {
   determineTerritories,
   TERRITORY_RULES,
   TERRITORY_RULES_VERSION,
+  WORLDWIDE,
+  WORLDWIDE_RULE,
   type Contributor,
 } from "./territory-term-rules";
-import { EXTENDED_TERRITORIES, isExtendedTerritory } from "./territory-shelf";
+import { EXTENDED_TERRITORIES, extensionKey } from "./territory-shelf";
 
 /**
  * Owner-held per-title term determinations that extend a verified US
@@ -19,6 +21,10 @@ import { EXTENDED_TERRITORIES, isExtendedTerritory } from "./territory-shelf";
  * determination are kept for audit. A re-determination replaces the title's
  * countries (it can only ever be narrowed by better facts, never widened
  * beyond what the rules allow).
+ *
+ * Countries without their own rule share ONE worldwide-floor row per title
+ * (WORLDWIDE, "001"), so serving every country costs a single extra row per
+ * title rather than one per country.
  *
  * This store grants nothing on its own: serving still requires the title's
  * current US rights row and every durable veto for the requested country.
@@ -103,13 +109,18 @@ export async function applyTerritoryExtensions(
     const contributors = checkedContributors(x.contributors);
     const determination = determineTerritories(contributors, year);
     // The US is Gutenberg's own determination and AU has its own source.
-    determination.territories = determination.territories.filter(isExtendedTerritory);
+    determination.territories = determination.territories.filter(
+      (t) => t === WORLDWIDE || EXTENDED_TERRITORIES.includes(t),
+    );
     const determinationSha256 = await sha256({
       sourceId: x.sourceId,
       recordSha256: x.recordSha256,
       contributors,
       determination,
-      bases: determination.territories.map((t) => [t, TERRITORY_RULES[t].basis]),
+      bases: determination.territories.map((t) => [
+        t,
+        t === WORLDWIDE ? WORLDWIDE_RULE.basis : TERRITORY_RULES[t].basis,
+      ]),
     });
     rows.push({
       sourceId: x.sourceId,
@@ -195,22 +206,24 @@ export function territoryExtensionStatus(sql: AuthoritySql) {
 }
 
 /**
- * Of `sourceIds`, those whose term determination includes `territory`.
- * One synchronous local read; empty for any non-extended territory.
+ * Of `sourceIds`, those whose term determination clears `territory`: its own
+ * rule, or the worldwide floor for a country without one. One synchronous
+ * local read; empty for any non-extended territory.
  */
 export function territoryExtensionCleared(
   sql: AuthoritySql,
   territory: string,
   sourceIds: string[],
 ): Set<string> {
-  if (!isExtendedTerritory(territory) || !sourceIds.length) return new Set();
+  const key = extensionKey(territory);
+  if (!key || !sourceIds.length) return new Set();
   createTerritoryExtensionSchema(sql);
   return new Set(
     sql
       .exec<{ source_id: string }>(
         "SELECT e.source_id FROM json_each(?) j JOIN cove_territory_extensions e ON e.territory=? AND e.source_id=j.value",
         JSON.stringify(sourceIds),
-        territory,
+        key,
       )
       .toArray()
       .map((r) => r.source_id),

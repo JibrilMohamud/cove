@@ -288,7 +288,10 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
   if (marketIsWithdrawn(sql, territory))
     return { metadata: await page.all<T>(), allowed: [] as RecoveryRow[] };
   const scope = JSON.stringify([pageSql, pageArgs]);
-  const cached = cache?.get(territory);
+  // Metadata is nonauthorizing and identical for every country served by the
+  // same determination, so it is keyed by that determination (bounded to US
+  // and AU). Rights, fences and withdrawals below remain per `territory`.
+  const cached = cache?.get(rightsScope);
   if (cached && cached.scope === scope) {
     const clock = baselineClock(sql);
     const at = new Date().toISOString();
@@ -345,7 +348,7 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     }
     // Never return stale metadata or authority. Retire only the entry this
     // invocation inspected; an interleaved request may already replace it.
-    if (cache?.get(territory) === cached) cache.delete(territory);
+    if (cache?.get(rightsScope) === cached) cache.delete(rightsScope);
   }
   const clock = baselineClock(sql);
   const at = new Date().toISOString();
@@ -372,7 +375,7 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
     revision &&
     new TextEncoder().encode(JSON.stringify(metadata.results)).length <= 131072
   )
-    cache.set(territory, { scope, revision, rows: metadata.results });
+    cache.set(rightsScope, { scope, revision, rows: metadata.results });
   console.info(
     JSON.stringify({
       event: "cove_homepage_metadata_v1",

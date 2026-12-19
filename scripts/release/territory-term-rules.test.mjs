@@ -10,11 +10,12 @@ const bundle = await build({
 const { determineTerritories, CLEARABLE_TERRITORIES, TERRITORY_RULES } = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
-const all = [...CLEARABLE_TERRITORIES];
+// Every country rule plus the worldwide life+100 floor ("001").
+const all = [...CLEARABLE_TERRITORIES, "001"];
 const author = (death, name = "Jane Austen") => ({ name, role: "aut", death });
 
 test("every storefront market except the US has a rule; the US stays Gutenberg-determined", () => {
-  assert.deepEqual(all, [
+  assert.deepEqual([...CLEARABLE_TERRITORIES], [
     "AE",
     "AT",
     "AU",
