@@ -72,7 +72,6 @@ import {
   quarantineUnavailable,
 } from "./production-quarantine-metadata";
 import { enforceFirstPaintRateLimit } from "../features/fore/storefront-read-rate-limit.server";
-import { inspectExistingLiveCommerce } from "./production-live-commerce-readiness";
 export { CoveStorefrontReadEntrypoint } from "./owner-first-paint-entrypoint";
 export { CoveReleaseReadiness } from "./production-release-readiness";
 import { handleLiteraryOwnerService, type LiteraryOwnerServiceEnv } from "./literary-owner-service";
@@ -344,7 +343,6 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       return refuse(failure==="rate-limited"?429:503);
     }
   }
-  private releaseLiveCache?: { until: number; result: Promise<unknown> };
   async releaseReadiness() {
     const env = this.env as Env,
       sql = this.ctx.storage.sql as AuthoritySql;
@@ -380,15 +378,6 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           .toArray()[0]?.n || 0
       : 0;
     const quarantine = !!productionQuarantineReady(env, sql);
-    if (!this.releaseLiveCache || this.releaseLiveCache.until < Date.now())
-      this.releaseLiveCache = {
-        until: Date.now() + 60000,
-        result: inspectExistingLiveCommerce(env.PRIMARY_DB!, env.STRIPE_SECRET_KEY).catch(() => ({
-          verified: false,
-          reason: "live_commerce_read_verification_unavailable",
-        })),
-      };
-    const liveWitness = await this.releaseLiveCache.result;
     // Public-domain basis: report the owner-determined head and re-verify one
     // deterministic allowed scope end to end against live canonical facts.
     const pdHead = currentPublicDomainBaseline(sql);
@@ -492,7 +481,6 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           env.STRIPE_LIVEMODE === "true" &&
           /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY || "") &&
           !!env.STRIPE_WEBHOOK_SECRET,
-        liveWitness,
       },
     };
   }

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { build } from "esbuild";
 import {
   FINAL_CHILDREN,
   finalVerdict,
@@ -22,7 +21,6 @@ test("TEST children, writer exclusivity and complete quarantine cannot imply com
     commerce: {
       enabled: false,
       liveConfigured: true,
-      liveWitness: { verified: false, reason: "no_live_witness" },
     },
   });
   const report = {
@@ -54,28 +52,17 @@ test("commerce launch readiness does not require a LIVE payment or refund", () =
     finalDeploymentVerified: true,
   });
 
-  for (const liveWitness of [
-    undefined,
-    { verified: false, reason: "no_completed_live_fulfillment_refund_witness" },
-    { verified: false, reason: "live_commerce_read_verification_unavailable" },
-    { verified: true },
-  ]) {
-    const value = { ...readiness, commerce: { ...readiness.commerce, liveWitness } };
-    const verdict = finalVerdict(reportFor(value));
-    assert.equal(verdict.ready, true);
-    assert.equal(verdict.liveTransactionObservation.requiredForRelease, false);
-    assert.equal(
-      verdict.liveTransactionObservation.status,
-      liveWitness?.verified === true ? "VERIFIED" : "NOT_VERIFIED",
-    );
-  }
+  const verdict = finalVerdict(reportFor(readiness));
+  assert.equal(verdict.ready, true);
+  // No live transaction is inspected or reported anywhere in the verdict.
+  assert.deepEqual(Object.keys(verdict).sort(), ["problems", "ready", "skipped", "verdict"]);
+  assert.doesNotMatch(JSON.stringify(verdict), /live(?:Transaction|Witness)|LIVE payment/i);
 
-  // Even a verified transaction cannot bypass production configuration,
-  // positive authority or either of the mandatory real TEST commerce children.
-  const withWitness = { ...readiness.commerce, liveWitness: { verified: true } };
+  // Production configuration, positive authority and both mandatory real
+  // TEST commerce children remain required.
   for (const [commerce, problem] of [
-    [{ ...withWitness, liveConfigured: false }, "stripe_live_configuration_incomplete"],
-    [{ ...withWitness, enabled: false }, "production_commerce_routes_not_enrolled"],
+    [{ ...readiness.commerce, liveConfigured: false }, "stripe_live_configuration_incomplete"],
+    [{ ...readiness.commerce, enabled: false }, "production_commerce_routes_not_enrolled"],
   ]) {
     const verdict = finalVerdict(reportFor({ ...readiness, commerce }));
     assert.equal(verdict.ready, false);
@@ -97,12 +84,6 @@ test("commerce launch readiness does not require a LIVE payment or refund", () =
     report.children = children.filter((child) => child.workflow !== workflow);
     assert.equal(finalVerdict(report).ready, false);
   }
-  // A later genuine round trip appears in evidence without changing the gate.
-  const report = reportFor(readiness);
-  report.finalProduction = {
-    assessment: assessProductionReadiness({ ...readiness, commerce: withWitness }),
-  };
-  assert.equal(finalVerdict(report).liveTransactionObservation.status, "VERIFIED");
 });
 
 test("every required child and final deployment recheck is necessary", () => {
@@ -136,82 +117,6 @@ test("cohort and sustained policies retain outliers while rejecting ceiling, dro
   small[2].ttfbMs = 650;
   assert.equal(assessPublicSamples(small, 4).passed, false);
 });
-const built = await build({
-  entryPoints: ["src/storefront-strangler/production-live-commerce-readiness.ts"],
-  bundle: true,
-  format: "esm",
-  platform: "node",
-  write: false,
-});
-const { inspectExistingLiveCommerce } = await import(
-  "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].text).toString("base64")
-);
-test("LIVE observation never creates transactions or reports TEST or zero-order evidence as verified", async () => {
-  let calls = 0;
-  const empty = { prepare: () => ({ all: async () => ({ results: [] }) }) };
-  const send = async () => {
-    calls++;
-    throw Error("No provider call expected");
-  };
-  assert.equal((await inspectExistingLiveCommerce(empty, "sk_test_fixture", send)).verified, false);
-  assert.equal((await inspectExistingLiveCommerce(empty, "sk_live_fixture", send)).verified, false);
-  assert.equal(calls, 0);
-  const row = {
-    id: "fixture",
-    pi: "pi_fixture",
-    charge: "ch_fixture",
-    amount: 100,
-    currency: "usd",
-    items: 2,
-    revoked: 2,
-    formats: 2,
-    ledger_balance: 0,
-    ledger_rows: 4,
-    refund: "re_fixture",
-  };
-  const db = {
-    prepare: (sql) => ({
-      all: async () => ({
-        results: sql.includes("commerce_webhook_events")
-          ? [{ id: "evt_fixture", sha: "a".repeat(64) }]
-          : [row],
-      }),
-    }),
-  };
-  const upstream = {
-    payment_intents: {
-      livemode: true,
-      status: "succeeded",
-      amount_received: 100,
-      currency: "usd",
-      latest_charge: "ch_fixture",
-    },
-    charges: { livemode: true, payment_intent: "pi_fixture", refunded: true, amount_refunded: 100 },
-    refunds: { status: "succeeded", amount: 100, charge: "ch_fixture" },
-    events: {
-      livemode: true,
-      type: "payment_intent.succeeded",
-      data: { object: { id: "pi_fixture" } },
-    },
-  };
-  const provider = async (url, options) => {
-    assert.equal(options.method, "GET");
-    return Response.json(upstream[new URL(url).pathname.split("/")[2]]);
-  };
-  assert.equal((await inspectExistingLiveCommerce(db, "sk_live_fixture", provider)).verified, true);
-  upstream.payment_intents.livemode = false;
-  assert.equal(
-    (await inspectExistingLiveCommerce(db, "sk_live_fixture", provider)).verified,
-    false,
-  );
-  upstream.payment_intents.livemode = true;
-  row.revoked = 1;
-  assert.equal(
-    (await inspectExistingLiveCommerce(db, "sk_live_fixture", provider)).verified,
-    false,
-  );
-});
-
 test("recent or missing production schedule evidence cannot certify reliability", () => {
   const value = {
     schema: "cove.production-release-readiness.v1",
@@ -221,7 +126,7 @@ test("recent or missing production schedule evidence cannot certify reliability"
     classifiedProducts: 82247,
     independentlyAuthorizedScopes: 1,
     positiveAuthorityReady: true,
-    commerce: { enabled: true, liveConfigured: true, liveWitness: { verified: true } },
+    commerce: { enabled: true, liveConfigured: true },
   };
   for (const scheduledWork of [
     undefined,

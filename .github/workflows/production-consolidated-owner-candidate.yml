@@ -25,7 +25,6 @@ on:
       - "scripts/release/*production-consolidation*"
       - "scripts/release/production-owner-cutover*"
       - "src/storefront-strangler/production-release-readiness.ts"
-      - "src/storefront-strangler/production-live-commerce-readiness.ts"
       - "scripts/release/prove-consolidated-owner-native.mjs"
       - "scripts/test-native-owner-reader-fixture.mjs"
       - "scripts/test-local-catalog-fixture.mjs"
