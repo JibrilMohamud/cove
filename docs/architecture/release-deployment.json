@@ -5,13 +5,13 @@
   "legalNamespace": "83d7eadf3957436389a7b072120a9829",
   "owner": {
     "script": "cove-legal-authority-production",
-    "version": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "version": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "enabled": true,
     "versionPreviewsDisabled": true,
-    "moduleSha256": "16692a89bf0494081ade00a2be2dfbedc652e869e16133237e2ddc2056303288",
+    "moduleSha256": "aeea8a34544f6ae8211ed377859208307445e594cf89cbd4dcfa8b404cf3cc20",
     "firstPaintProviderIdentity": {
-      "etag": "d439df3882af660927e214e100b3bf86ac3946de8db781062e968fa330a45ca3",
-      "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d"
+      "etag": "1a86d7ec4f58b532107786967e186c768954fd0c38f13adc975dc24bd0cde4a0",
+      "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e"
     }
   },
   "gateway": {
@@ -46,7 +46,7 @@
   ],
   "minimumCatalogProducts": 82247,
   "sourceSha": "04b34e46fcf776682a30877683c58d19009a63fb",
-  "observedAt": "2026-12-17T06:01:07.243667Z",
+  "observedAt": "2026-12-18T23:05:49.886424Z",
   "publicOrigin": "https://www.covereads.com",
   "previewIsolation": {
     "coveScripts": 474,
@@ -66,7 +66,7 @@
   "classification": {
     "products": 82247,
     "independentlyAuthorizedScopes": 0,
-    "quarantine": true,
+    "quarantine": false,
     "releaseReady": false
   },
   "physicalWriterAudit": {
@@ -99,10 +99,10 @@
   },
   "frontend": {
     "script": "cove-app-production",
-    "version": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d",
-    "buildRunId": 50223558405,
-    "rollbackVersion": "3d2ff88f-8cd9-4a78-987b-07a26000477b",
+    "version": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
+    "buildRunId": 50422548891,
+    "rollbackVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
     "publicSmokeVerified": true,
     "primaryBound": false
   },
@@ -392,7 +392,7 @@
   "legacyAudioIsolationEnrollment": {
     "targetDb": "5010a8f5-2e84-4691-89e0-5af6cb8825a6",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "sourceSealed": true,
     "targetActive": true,
     "verifiedAtMs": 1797199608381,
@@ -487,7 +487,7 @@
     }
   },
   "relationalCatalog": {
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
     "rows": 1025511,
     "documents": 82247,
@@ -499,7 +499,7 @@
     "usDefaultCount": 77656
   },
   "readerSync": {
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
     "sourceSealed": true,
@@ -836,7 +836,7 @@
     }
   },
   "catalogRefreshEnrollment": {
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "bbcc3141-9d92-4799-b30d-9b99d6e5529d",
     "sourceJournalInstalled": true,
@@ -924,7 +924,7 @@
     }
   },
   "readerActivityEnrollment": {
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "sourceDb": "4bd657ac-8789-403e-a28c-93aba8d0a989",
     "targetDb": "4c970037-20e6-45fb-a117-ee17658c2aab",
     "sourceSealed": true,
@@ -1037,7 +1037,7 @@
     }
   },
   "readerProjectionEnrollment": {
-    "servingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "servingOwnerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
     "previousServingOwnerVersion": "08328349-c968-4f4c-825f-410c84b4e2ec",
     "sameRoutingRollbackVersion": "f4b3a386-5454-4734-9021-24821a34702e",
     "mergedSha": "234a995b78f081b1900b178e861e62e13cf58a38",
@@ -1902,63 +1902,63 @@
     "primaryBound": false
   },
   "directShelfEnrollment": {
-    "ownerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
-    "frontendVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d",
+    "ownerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
+    "frontendVersion": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
     "authorityNamespace": "83d7eadf3957436389a7b072120a9829",
     "localizationRevisionFlag": "COVE_HOMEPAGE_LOCALIZATION_REVISION_ENABLED",
     "anonymousCountries": ["US", "AU"],
     "entrypoint": "storefrontV1",
     "protocol": "direct-v1",
-    "productionJourneyRunId": 50223417871,
+    "productionJourneyRunId": 50423419552,
     "verifiedIdentitySamples": 9,
     "providerCalls": 0,
     "primaryGateReadsPerSample": 1,
     "receiptWrites": 0
   },
   "productionPerformanceRelease": {
-    "deployedSourceSha": "19269826977bf9146397b5b15fc64cf3752c772d",
-    "testedPullRequest": 1096,
-    "testedHead": "f1337fc045e4966f72032417435c5d6e3c60bce6",
+    "deployedSourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
+    "testedPullRequest": 1109,
+    "testedHead": "5e19ee27eb22dc5280fe47db7199ae7986e18170",
     "ownerCandidateContractRunId": 50164157637,
-    "buildOrigin": "Billing and tax changes from #1094, verification from #1096. Both serving builds report the merged commit. Owner and companion module digests verified from provider bytes.",
-    "moduleSha256": "16692a89bf0494081ade00a2be2dfbedc652e869e16133237e2ddc2056303288",
-    "ownerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
-    "ownerDeploymentId": "fa6567ee-ed2b-42ae-9f6c-d34522303c35",
-    "deployedAt": "2026-12-18T04:25:50.274914Z",
-    "previousServingOwnerVersion": "b5ab4edf-3a16-45e8-859d-becee401c779",
+    "buildOrigin": "Positive owner release run 50407095376 built and activated the reviewed main commit; owner module digest verified by the release from the uploaded bytes.",
+    "moduleSha256": "aeea8a34544f6ae8211ed377859208307445e594cf89cbd4dcfa8b404cf3cc20",
+    "ownerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
+    "ownerDeploymentId": "57bdf9a0-8445-42f3-9661-2fa65b169c44",
+    "deployedAt": "2026-12-18T23:05:49.886424Z",
+    "previousServingOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
     "previousCodeRollbackRetained": true,
     "previousCodeRollbackRehearsedDuringThisRelease": true,
     "activeTrafficPercent": 100,
-    "providerBindingsIdentical": true,
-    "bindingCountPreserved": 68,
-    "addedBindings": [],
+    "providerBindingsIdentical": false,
+    "bindingCountPreserved": 69,
+    "addedBindings": ["COVE_PRODUCTION_POSITIVE_OWNER_ENABLED"],
     "runtimeSettingsIdentical": true,
     "providerModuleHashVerified": true,
     "providerVersionPreviewsDisabled": true,
-    "frontendVersion": "b260a659-295d-4691-841f-8dd13865ec0d",
-    "frontendDeploymentId": "d61d3b64-da24-4f6d-ae7d-5d13d2c6d0bf",
-    "frontendDeployedAt": "2026-12-18T04:25:50.861088Z",
+    "frontendVersion": "9cea7f8b-9518-44bd-9efb-50ea32763d39",
+    "frontendDeploymentId": "b81cb973-6534-4c46-93e6-66a84b7d1c58",
+    "frontendDeployedAt": "2026-12-19T01:10:33.018976Z",
     "frontendCandidate": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50223558405,
-      "artifactId": 17194089240,
-      "artifactDigest": "sha256:3281500d2d8d8c85609cad1beb2f40a088273e0c97f654518cf36a62c0e86b9a"
+      "runId": 50422548891,
+      "artifactId": 17281249776,
+      "artifactDigest": "sha256:f71c92538ac0d1d0493b788e49db31fb4d5f0e286df96f5e6a10485ccab93b84"
     },
     "nativeAcceptance": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50218331837,
-      "artifactId": 17194575259,
-      "artifactDigest": "sha256:33513a3a1d0dc84af7bd920d2362fceeb1ae2920dd9a128f933d2056b9a44ea5"
+      "runId": 50407907317,
+      "artifactId": 17277302715,
+      "artifactDigest": "sha256:c34fa88e9ebfee9d20a5badfc16b60adefa98aecf53dc5dcf0bbc60f806d6e74"
     },
     "readerJourneys": {
-      "sha": "19269826977bf9146397b5b15fc64cf3752c772d",
+      "sha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
       "passed": true,
-      "runId": 50223417871,
-      "artifactId": 17193769190,
-      "artifactDigest": "sha256:c207fb47c34d1ccaabc71215881049778c886e7f5f1ffc387c0c83276c2bcd23"
+      "runId": 50423419552,
+      "artifactId": 17282234740,
+      "artifactDigest": "sha256:dc901e782fa954eadddab0e39049f88aafa4f6fdf7f694a3c762ccf0a3908679"
     },
     "catalogMigration": {
       "path": "infra/catalog-query/0009_language_category_summary.sql",
@@ -1975,32 +1975,34 @@
     },
     "productionCapacityCertified": false,
     "unrestrictedCommerceReleaseCertified": false,
-    "identicalModuleRollbackCompanion": "7c8d8ccf-0f9a-47b5-9610-b2985ca84d04",
+    "identicalModuleRollbackCompanion": "7be14c8d-7ca9-4f65-9ec5-27ff2dd4926b",
     "immutableOwnerMetadataProof": {
       "schema": "cove.immutable-owner-metadata-proof.v1",
       "providerModuleBytesVerified": true,
-      "verifiedModuleSha256": "16692a89bf0494081ade00a2be2dfbedc652e869e16133237e2ddc2056303288",
-      "bindingCount": 68,
-      "bindingsSha256": "fe6802f934c78552968d08bf1981ba24363be871aeec0845ac2347aba6d377de",
+      "verifiedModuleSha256": "aeea8a34544f6ae8211ed377859208307445e594cf89cbd4dcfa8b404cf3cc20",
+      "bindingCount": 69,
+      "bindingsSha256": "3810f2a8bed4c4866dd9d7482059e5ccb51bd07594a93816877a2f1b240ee579",
       "runtimeMetadataSha256": "55d18adb63c5e02f0d339d3c9cc349a4cc74346d73d83aa6fd123df3a5fcf9ab",
+      "previousBindingCount": 68,
+      "previousBindingsSha256": "fe6802f934c78552968d08bf1981ba24363be871aeec0845ac2347aba6d377de",
       "versions": [
         {
           "role": "owner",
-          "id": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
-          "etag": "d439df3882af660927e214e100b3bf86ac3946de8db781062e968fa330a45ca3",
-          "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d"
+          "id": "7cf96106-b54e-4900-a112-bed58ac5025f",
+          "etag": "1a86d7ec4f58b532107786967e186c768954fd0c38f13adc975dc24bd0cde4a0",
+          "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e"
         },
         {
           "role": "companion",
-          "id": "7c8d8ccf-0f9a-47b5-9610-b2985ca84d04",
-          "etag": "d439df3882af660927e214e100b3bf86ac3946de8db781062e968fa330a45ca3",
-          "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d"
+          "id": "7be14c8d-7ca9-4f65-9ec5-27ff2dd4926b",
+          "etag": "1a86d7ec4f58b532107786967e186c768954fd0c38f13adc975dc24bd0cde4a0",
+          "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e"
         },
         {
           "role": "previous",
-          "id": "b5ab4edf-3a16-45e8-859d-becee401c779",
-          "etag": "9f63912b5398265435a11ad0a43e07993bc57a351c347374f5ff67647f0c1502",
-          "sourceSha": "f22c169c1666be2e457a76e6d981ab1c5ae099e2"
+          "id": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+          "etag": "d439df3882af660927e214e100b3bf86ac3946de8db781062e968fa330a45ca3",
+          "sourceSha": "19269826977bf9146397b5b15fc64cf3752c772d"
         }
       ]
     },
@@ -2446,5 +2448,23 @@
       "af8fe130-c2e3-47a1-9b75-2123d03ae1ae",
       "2fa955a0-1386-42c9-a27d-990053ec7fce"
     ]
+  },
+  "positiveOwnerRelease": {
+    "releaseRunId": 50407095376,
+    "sourceSha": "c2a51cd88a52c24d3e8c6a399025814d9124a16e",
+    "testedPullRequest": 1109,
+    "ownerVersion": "7cf96106-b54e-4900-a112-bed58ac5025f",
+    "rollbackOwnerVersion": "7be14c8d-7ca9-4f65-9ec5-27ff2dd4926b",
+    "previousOwnerVersion": "fc6a8295-69dc-4bd1-9aaa-5541e8c232c3",
+    "moduleSha256": "aeea8a34544f6ae8211ed377859208307445e594cf89cbd4dcfa8b404cf3cc20",
+    "runtimeFlag": "COVE_PRODUCTION_POSITIVE_OWNER_ENABLED",
+    "quarantineFlag": "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED",
+    "publicDomainGeneration": 2,
+    "publicDomainScopes": 67240,
+    "publicDomainSignaturesRequired": false,
+    "readinessServing": true,
+    "readinessRollbackCandidate": true,
+    "readinessFinal": true,
+    "deployedAt": "2026-12-18T23:05:49.886424Z"
   }
 }

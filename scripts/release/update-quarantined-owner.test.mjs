@@ -112,8 +112,11 @@ import { reconcileOwner } from "./update-quarantined-owner-manifest.mjs";
 import { createHash } from "node:crypto";
 
 test("reconcile verified active build only, retaining historical and rollback evidence", async () => {
-  const m = releaseDeployment,
-    id = "aaaa0000-0000-4000-8000-000000000012",
+  // This updater reconciles quarantined-owner maintenance builds only; a
+  // positive owner release is recorded by its own protected release.
+  const m = structuredClone(releaseDeployment);
+  delete m.positiveOwnerRelease;
+  const id = "aaaa0000-0000-4000-8000-000000000012",
     sha = "a".repeat(40);
   const receipt = {
     ownerVersion: id,
