@@ -136,7 +136,7 @@ jobs:
             moduleVerificationMode: "independently-byte-verified-immutable-version-metadata",
           };
           const observed = {};
-          for (const role of ["owner", "gateway", "readOnly", "frontend"]) {
+          for (const role of ["owner", "gateway", "readOnly", "frontend", ...(m.frontendFull ? ["frontendFull"] : [])]) {
             const expected = m[role];
             const base = root + "scripts/" + expected.script;
             const active = await readActiveWorkerVersions(get, base);
@@ -354,7 +354,7 @@ jobs:
             moduleVerificationMode: "independently-byte-verified-immutable-version-metadata",
           };
           const observed = {};
-          for (const role of ["owner", "gateway", "readOnly", "frontend"]) {
+          for (const role of ["owner", "gateway", "readOnly", "frontend", ...(m.frontendFull ? ["frontendFull"] : [])]) {
             const expected = m[role];
             const base = root + "scripts/" + expected.script;
             const active = await readActiveWorkerVersions(get, base);

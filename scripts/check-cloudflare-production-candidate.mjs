@@ -3,6 +3,7 @@ import fs from "node:fs";
 
 const stage = fs.readFileSync("wrangler.frontend.staging.toml", "utf8");
 const production = fs.readFileSync("wrangler.frontend.production.toml", "utf8");
+const full = fs.readFileSync("wrangler.frontend-full.production.toml", "utf8");
 const gate = fs.readFileSync("docs/performance/cloudflare-commercial-cutover-gate.md", "utf8");
 
 // The public origin must be the existing verified owned domain, not a
@@ -25,7 +26,29 @@ assert.doesNotMatch(production, /^COVE_SSR_STAGING\s*=/m);
 assert.doesNotMatch(production, /\b(sk_live_|rk_live_|whsec_|SUPABASE_SERVICE_ROLE_KEY)\b/);
 assert.match(production, /^FORE_AUTH_MODE = "supabase"$/m);
 assert.match(production, /^FORE_ENVIRONMENT = "production"$/m);
-assert.match(production, /^main = "\.output\/server\/native-app-ingress\.mjs"$/m);
+assert.match(production, /^main = "\.output\/edge\/native-app-ingress\.mjs"$/m);
+// The public edge reaches the full application only through its service binding.
+assert.match(
+  production,
+  /^\[\[services\]\]\nbinding = "COVE_APP_FULL"\nservice = "cove-app-full-production"$/m,
+);
+assert.match(full, /^name = "cove-app-full-production"$/m);
+assert.match(full, /^main = "\.output\/server\/index\.mjs"$/m);
+assert.match(full, /^workers_dev = false$/m);
+assert.match(full, /^preview_urls = false$/m);
+assert.doesNotMatch(full, /^routes?\s*=|^\[\[routes\]\]|^binding = "COVE_APP_FULL"$/m);
+assert.doesNotMatch(full, /^\[\[(?:d1_databases|r2_buckets)\]\]/m);
+assert.doesNotMatch(full, /\b(sk_live_|rk_live_|whsec_|SUPABASE_SERVICE_ROLE_KEY)\b/);
+// Apart from identity, entry and reachability, both Workers carry the same configuration.
+const shared = (text) =>
+  text
+    .replace(/^#.*\n/gm, "")
+    .replace(/^(?:name|main|workers_dev) = .*\n/gm, "")
+    .replace(
+      /\[\[services\]\]\nbinding = "COVE_APP_FULL"\nservice = "cove-app-full-production"\n\n/,
+      "",
+    );
+assert.equal(shared(full), shared(production));
 assert.match(production, /^run_worker_first = true$/m);
 assert.match(production, /^binding = "ASSETS"$/m);
 for (const name of [

@@ -14,7 +14,8 @@ export const profiles=Object.freeze({
   "sounds-disable":["8737ad3ed26b459a84ce1c5bc50aeb8a","4cd2947cb2fd421a9be1e03ec9639910"],
   "biosync-activate":[owner,ingress],
   gateway:["9695f5250e7c490b9d80b586f547afc7"],
-  "full-app":["e843ee512c4f4dbcabf958700948e62e"],
+  // Public edge Worker (cove-app-production) and the full application behind it.
+  "full-app":["e843ee512c4f4dbcabf958700948e62e","3780e66e0dbf44a3a4ea87f84143de20"],
   "literary-drain":[handoff,"82356ab1166f42d9a26a66f2f791ed32"],
   "literary-replay":[handoff],
   "literary-dormant":["41482394f424482ba74c90fe77ca65f6","5c6395a21c4c4633b891dd6a24bfb5c8","40a6b1dcb556451eb2573c2c5f4c4e"],

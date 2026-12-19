@@ -168,11 +168,16 @@ export async function releasePositiveOwner({
     state.originalVerifier = readiness.id;
     verifierOriginal = readiness;
   }
-  assert.equal(
-    field(original, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text,
-    "1",
+  // A serving positive owner takes a code refresh: the sealed public-domain
+  // generation is durable owner state, so only the module changes.
+  const refresh =
+    field(original, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text === "0" &&
+    field(original, "COVE_PRODUCTION_POSITIVE_OWNER_ENABLED")?.text === "1";
+  assert.ok(
+    refresh || field(original, "COVE_PRODUCTION_QUARANTINE_OWNER_ENABLED")?.text === "1",
     "Release starts from the reviewed quarantine owner",
   );
+  state.mode = refresh ? "positive-refresh" : "positive-release";
   assert.equal(verifierOriginal.main_module, "readiness.mjs", "Verifier must serve readiness");
   assert.equal((await api("GET", "/workers/scripts/" + OWNER + "/subdomain")).enabled, false);
   save();
@@ -298,36 +303,11 @@ export async function releasePositiveOwner({
     }
   };
   try {
-    // Prepare (quarantine keeps serving; nothing is sealed).
-    let r = await prepare({ force: true, seal: false });
-    for (let i = 0; r.state !== "ready-to-seal"; i++) {
-      assert.ok(i < 6000, "Public-domain preparation did not converge");
-      // Stop before sealing while a restore is still certainly possible.
-      // Preparation persists in the owner, so a rerun resumes from here.
-      assert.ok(
-        credentialExpiresAtMs - now() > 25 * 60 * 1000,
-        "Maintenance window exhausted before sealing; rerun with a fresh credential resumes preparation",
-      );
-      if (i % 5 === 0) log({ event: "public_domain_prepare", ...r });
-      // Leave shared production D1 headroom for live traffic between slices.
-      // Back off only when D1 asks; otherwise go straight on.
-      await pause(r.throttled ? 10000 : 0);
-      r = await prepare({ force: false, seal: false });
-    }
-    state.prepared = r;
-    save();
-    assert.ok(
-      credentialExpiresAtMs - now() > 25 * 60 * 1000,
-      "Maintenance window too short to seal",
-    );
-    // Seal and switch modes back to back.
-    sealed = await probe("public-domain-seal", { generation: r.generation });
-    state.sealed = sealed;
-    save();
+    if (!refresh) await prepareAndSeal();
     state.candidates.push(await candidate());
     save();
     await activate(OWNER, state.candidates[0]);
-    await activate(VERIFIER, state.originalVerifier);
+    if (!refresh) await activate(VERIFIER, state.originalVerifier);
     const check = async (label) => {
       let last;
       for (let i = 0; i < 12; i++) {
@@ -363,6 +343,7 @@ export async function releasePositiveOwner({
   }
   return {
     released: true,
+    mode: state.mode,
     sha,
     ownerVersion: state.candidates[0],
     rollbackOwnerVersion: state.candidates[1],
@@ -370,6 +351,34 @@ export async function releasePositiveOwner({
     moduleSha256: state.moduleSha256,
     publicDomain: state.final.publicDomain,
   };
+  async function prepareAndSeal() {
+    // Prepare (quarantine keeps serving; nothing is sealed).
+    let r = await prepare({ force: true, seal: false });
+    for (let i = 0; r.state !== "ready-to-seal"; i++) {
+      assert.ok(i < 6000, "Public-domain preparation did not converge");
+      // Stop before sealing while a restore is still certainly possible.
+      // Preparation persists in the owner, so a rerun resumes from here.
+      assert.ok(
+        credentialExpiresAtMs - now() > 25 * 60 * 1000,
+        "Maintenance window exhausted before sealing; rerun with a fresh credential resumes preparation",
+      );
+      if (i % 5 === 0) log({ event: "public_domain_prepare", ...r });
+      // Leave shared production D1 headroom for live traffic between slices.
+      // Back off only when D1 asks; otherwise go straight on.
+      await pause(r.throttled ? 10000 : 0);
+      r = await prepare({ force: false, seal: false });
+    }
+    state.prepared = r;
+    save();
+    assert.ok(
+      credentialExpiresAtMs - now() > 25 * 60 * 1000,
+      "Maintenance window too short to seal",
+    );
+    // Seal and switch modes back to back.
+    sealed = await probe("public-domain-seal", { generation: r.generation });
+    state.sealed = sealed;
+    save();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

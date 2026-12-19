@@ -1,9 +1,12 @@
-# Full application candidate. Keep the stable workers.dev test URL enabled
-# through acceptance; no custom production route or version preview URLs.
+# Public edge Worker for www.covereads.com. Its upload holds only the native
+# ingress and homepage renderer (~70 KB) so a cold Cloudflare machine starts it
+# within the TLS handshake; every other page goes to cove-app-full-production
+# through COVE_APP_FULL. Keep the stable workers.dev test URL enabled through
+# acceptance; no custom production route or version preview URLs.
 # Do not bind D1, R2, owner credentials, or ingestion controls.
 name = "cove-app-production"
 account_id = "d26430caa63ec55f6612e32f36aca5e9"
-main = ".output/server/native-app-ingress.mjs"
+main = ".output/edge/native-app-ingress.mjs"
 no_bundle = true
 find_additional_modules = true
 minify = false
@@ -38,6 +41,10 @@ entrypoint = "CoveStorefrontReadEntrypoint"
 binding = "COVE_FRONTEND_OWNER"
 service = "cove-legal-authority-production"
 entrypoint = "CoveFrontendEntrypoint"
+
+[[services]]
+binding = "COVE_APP_FULL"
+service = "cove-app-full-production"
 
 # No owner secret or database credential. The existing singleton performs
 # live primary checks and local vetoes in the same invocation.
