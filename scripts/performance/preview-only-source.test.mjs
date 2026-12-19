@@ -58,7 +58,7 @@ test("no production build names a preview-only source as an entry", () => {
       const pattern =
         stem === "worker"
           ? /storefront-strangler\/worker\b|["'`]worker\.ts["'`]/
-          : new RegExp(stem.replace(/[.]/g, "\\."));
+          : new RegExp(stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       assert.doesNotMatch(text, pattern, `${file} references ${source}`);
     }
   }
