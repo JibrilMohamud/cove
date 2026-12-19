@@ -24,6 +24,7 @@ import {
 import { baselineClock } from "./current-legal-owner-baseline";
 import { marketIsWithdrawn } from "./market-authority-core";
 import type { AuthoritySql } from "./legal-authority-core";
+import { isShelfTerritory, rightsTerritory } from "./territory-shelf";
 
 type Model = Omit<ShelfSource, "allowed"> & { signature: string; body: string; digest: string };
 type Row = RecoveryDbRow & { ce: string; cr: number; le: string; lr: number };
@@ -69,7 +70,7 @@ export class PreparedHomepage {
     const input = checkedOwnerFirstPaintInput(rest);
     const { country, language, nonce } = input;
     if (
-      !["US", "AU"].includes(country) ||
+      !isShelfTerritory(country) ||
       !(
         previous === null ||
         (typeof previous === "string" && presentationDigestPattern.test(previous))
@@ -127,7 +128,18 @@ export class PreparedHomepage {
         const at = new Date().toISOString();
         const { results } = await db
           .prepare(currentSql)
-          .bind(JSON.stringify(cached.ids), country, at, at, at, at, at, at, at, at)
+          .bind(
+            JSON.stringify(cached.ids),
+            rightsTerritory(country),
+            at,
+            at,
+            at,
+            at,
+            at,
+            at,
+            at,
+            at,
+          )
           .all<Row>();
         return { results, timing };
       });

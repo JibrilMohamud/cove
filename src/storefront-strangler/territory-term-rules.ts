@@ -20,7 +20,7 @@
  * Every determination records the facts and rule it relied on so it can be
  * audited and withdrawn.
  */
-export const TERRITORY_RULES_VERSION = "cove-pma-v1";
+export const TERRITORY_RULES_VERSION = "cove-pma-v1" as const;
 
 type Rule = {
   /** Plain-language basis, stored with each determination. */
@@ -144,7 +144,8 @@ export function determineTerritories(
     if (!name || UNKNOWN.test(name)) return result(null, [], "unknown_contributor");
     if (!Number.isInteger(c.death)) return result(null, [], "missing_death_year");
     const death = c.death as number;
-    if (death > year || death < 1) return result(null, [], "implausible_death_year");
+    // Negative years are BCE deaths (ancient authors), long expired.
+    if (death > year || death < -3000) return result(null, [], "implausible_death_year");
     latest = Math.max(latest, death);
   }
   const deaths = contributors.map((c) => c.death as number);

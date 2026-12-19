@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { build } from "esbuild";
+
+async function load(entry) {
+  const bundle = await build({
+    entryPoints: [entry],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    mainFields: ["module", "main"],
+    external: ["cloudflare:*", "node:*"],
+    write: false,
+    logLevel: "silent",
+  });
+  return import(
+    "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
+  );
+}
+const ext = await load("src/storefront-strangler/territory-extension.ts");
+const shelf = await load("src/storefront-strangler/territory-shelf.ts");
+
+// The owner's synchronous SQL surface over an in-memory SQLite database.
+function storage() {
+  const db = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query, ...binds) {
+      const rows = db.prepare(query).all(...binds);
+      return { toArray: () => rows };
+    },
+  };
+  return {
+    db,
+    sql,
+    transactionSync(fn) {
+      db.exec("BEGIN");
+      try {
+        const out = fn();
+        db.exec("COMMIT");
+        return out;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+const hash = (c) => c.repeat(64);
+const at2026 = Date.UTC(2026, 5, 1);
+const person = (name, death, role = "aut") => ({ name, role, death });
+
+test("the shelf map: US and AU are native, every other rule country extends the US", () => {
+  assert.equal(shelf.rightsTerritory("US"), "US");
+  assert.equal(shelf.rightsTerritory("AU"), "AU");
+  for (const c of ["CA", "GB", "DE", "FR", "JP", "MX", "ZA"]) {
+    assert.equal(shelf.rightsTerritory(c), "US");
+    assert.ok(shelf.isExtendedTerritory(c) && shelf.isShelfTerritory(c));
+  }
+  for (const c of ["CN", "RU", "XX", "ZZ", "", null, "us"]) {
+    assert.equal(shelf.rightsTerritory(c), null);
+    assert.equal(shelf.isShelfTerritory(c), false);
+  }
+  assert.ok(
+    !shelf.EXTENDED_TERRITORIES.includes("US") && !shelf.EXTENDED_TERRITORIES.includes("AU"),
+  );
+  assert.equal(shelf.marketCurrency("CA"), "CAD");
+  assert.equal(shelf.marketCurrency("DE"), "EUR");
+});
+
+test("the owner computes countries from facts; callers never name a country", async () => {
+  const s = storage();
+  const apply = (records) =>
+    ext.applyTerritoryExtensions(
+      s.sql,
+      (fn) => s.transactionSync(fn),
+      { catalogSha256: hash("c"), records },
+      at2026,
+    );
+  const r = await apply([
+    { sourceId: "1342", recordSha256: hash("a"), contributors: [person("Austen, Jane", 1817)] },
+    {
+      sourceId: "98",
+      recordSha256: hash("b"),
+      contributors: [person("Dickens, Charles", 1870), person("Later, Ill", 1970, "ill")],
+    },
+    { sourceId: "7", recordSha256: hash("d"), contributors: [person("Anonymous", null)] },
+  ]);
+  assert.equal(r.year, 2026);
+  assert.equal(r.records, 3);
+  assert.equal(r.cleared, 2);
+  assert.equal(r.undecidable, 1);
+  const cleared = (t) =>
+    [...ext.territoryExtensionCleared(s.sql, t, ["1342", "98", "7", "5"])].sort();
+  assert.deepEqual(cleared("GB"), ["1342"]);
+  assert.deepEqual(cleared("CA"), ["1342", "98"]);
+  assert.deepEqual(cleared("ZA"), ["1342", "98"]);
+  // Native territories are never extension-served.
+  assert.deepEqual(cleared("US"), []);
+  assert.deepEqual(cleared("AU"), []);
+  const status = ext.territoryExtensionStatus(s.sql);
+  assert.equal(status.titles, 3);
+  assert.equal(status.undecidable, 1);
+  assert.equal(status.territories.US, undefined);
+  assert.equal(status.territories.AU, undefined);
+  assert.equal(status.territories.CA, 2);
+  assert.equal(status.territories.GB, 1);
+  // Audit facts are stored with the determination.
+  const facts = s.db
+    .prepare("SELECT * FROM cove_territory_extension_facts WHERE source_id='98'")
+    .get();
+  assert.equal(facts.latest_death, 1970);
+  assert.equal(facts.record_sha256, hash("b"));
+  assert.equal(facts.catalog_sha256, hash("c"));
+  assert.match(facts.determination_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.parse(facts.contributors_json).length, 2);
+  // Better facts replace the title's countries entirely.
+  await apply([
+    {
+      sourceId: "1342",
+      recordSha256: hash("e"),
+      contributors: [person("Austen, Jane", 1817), person("Editor", null, "edt")],
+    },
+  ]);
+  assert.deepEqual(cleared("GB"), []);
+  assert.deepEqual(cleared("CA"), ["98"]);
+});
+
+test("malformed pages are rejected whole", async () => {
+  const s = storage();
+  const apply = (raw) =>
+    ext.applyTerritoryExtensions(s.sql, (fn) => s.transactionSync(fn), raw, at2026);
+  const ok = { sourceId: "1", recordSha256: hash("a"), contributors: [person("A", 1800)] };
+  for (const raw of [
+    {},
+    { catalogSha256: "x", records: [ok] },
+    { catalogSha256: hash("c"), records: [] },
+    { catalogSha256: hash("c"), records: [ok, ok] },
+    { catalogSha256: hash("c"), records: [{ ...ok, territories: ["GB"] }] },
+    { catalogSha256: hash("c"), records: [{ ...ok, sourceId: "pgau_x" }] },
+    {
+      catalogSha256: hash("c"),
+      records: [{ ...ok, contributors: [{ name: "A", role: "author", death: 1800 }] }],
+    },
+    { catalogSha256: hash("c"), records: [ok], territories: ["GB"] },
+    {
+      catalogSha256: hash("c"),
+      records: Array.from({ length: 251 }, (_, i) => ({ ...ok, sourceId: String(i + 1) })),
+    },
+  ])
+    await assert.rejects(apply(raw), /territory_extension_/);
+  assert.equal(ext.territoryExtensionStatus(s.sql).titles, 0);
+});
+
+test("serving: an extended country needs the US row, its own clearance and no fence on either", async () => {
+  const bundle = await build({
+    entryPoints: ["src/storefront-strangler/production-existing-free-recovery.ts"],
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    external: ["cloudflare:*"],
+    write: false,
+    logLevel: "silent",
+  });
+  const recovery = await import(
+    "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
+  );
+  const s = storage();
+  s.db.exec(`
+    CREATE TABLE cove_baseline_clock(singleton INTEGER PRIMARY KEY,owner_epoch INTEGER,withdrawal_sequence INTEGER);
+    INSERT INTO cove_baseline_clock VALUES(1,3,4);
+    CREATE TABLE cove_baseline_head(singleton INTEGER PRIMARY KEY,generation INTEGER);
+    CREATE TABLE cove_baseline_generations(generation INTEGER);
+    CREATE TABLE cove_market_withdrawals(territory TEXT);
+    CREATE TABLE cove_legal_fences(source_id TEXT,territory TEXT,verdict TEXT);
+    CREATE TABLE cove_publication_commands(product_id TEXT,state TEXT);
+    CREATE TABLE cove_commercial_subject_denials(subject_kind TEXT,subject_id TEXT);
+    CREATE TABLE cove_commercial_authority(product_id TEXT,verdict TEXT);
+  `);
+  await ext.applyTerritoryExtensions(
+    s.sql,
+    (fn) => s.transactionSync(fn),
+    {
+      catalogSha256: hash("c"),
+      records: [
+        { sourceId: "1342", recordSha256: hash("a"), contributors: [person("Austen", 1817)] },
+        { sourceId: "98", recordSha256: hash("b"), contributors: [person("Living", 1990)] },
+      ],
+    },
+    at2026,
+  );
+  // Rows as the US rights query returns them (USD, US grant).
+  const row = (id) => ({
+    productId: "prd_gutenberg_" + id,
+    publicId: null,
+    sourceId: id,
+    editionId: "ed_gutenberg_" + id,
+    objectKey: "epubs/" + id + ".epub",
+    assetHash: hash("f"),
+    downloadable: 1,
+    grantId: "right_gutenberg_us_" + id,
+    currency: "USD",
+    versionNumber: 1,
+    sourceUrl: null,
+  });
+  const rows = [row("1342"), row("98")];
+  const clock = { ownerEpoch: 3, withdrawalSequence: 4 };
+  const ids = (territory, compact) =>
+    recovery
+      .filterCurrentRecoveryRows(s.sql, territory, clock, rows, compact)
+      .map((r) => [r.sourceId, r.currency]);
+  for (const compact of [false, true]) {
+    assert.deepEqual(ids("US", compact), [
+      ["1342", "USD"],
+      ["98", "USD"],
+    ]);
+    assert.deepEqual(ids("GB", compact), [["1342", "GBP"]]);
+    assert.deepEqual(ids("DE", compact), [["1342", "EUR"]]);
+    // No term rule, no shelf, whatever the US says.
+    assert.deepEqual(ids("CN", compact), []);
+  }
+  // A fence on the country, or on the underlying US determination, denies.
+  s.db.exec("INSERT INTO cove_legal_fences VALUES('1342','GB','deny')");
+  for (const compact of [false, true]) {
+    assert.deepEqual(ids("GB", compact), []);
+    assert.deepEqual(ids("DE", compact), [["1342", "EUR"]]);
+  }
+  s.db.exec("DELETE FROM cove_legal_fences");
+  s.db.exec("INSERT INTO cove_legal_fences VALUES('1342','US','deny')");
+  for (const compact of [false, true]) assert.deepEqual(ids("DE", compact), []);
+  s.db.exec("DELETE FROM cove_legal_fences");
+  // A withdrawn market has no shelf; other markets are unaffected.
+  s.db.exec("INSERT INTO cove_market_withdrawals VALUES('DE')");
+  assert.deepEqual(ids("DE", true), []);
+  assert.deepEqual(ids("GB", true), [["1342", "GBP"]]);
+  // An owner clock change voids every result.
+  s.db.exec("UPDATE cove_baseline_clock SET withdrawal_sequence=5");
+  assert.deepEqual(ids("GB", true), []);
+});

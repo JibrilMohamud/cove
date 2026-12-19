@@ -1,3 +1,4 @@
+import { isShelfTerritory, rightsTerritory } from "./territory-shelf";
 import {
   queryFacetsWithCount,
   defaultScope,
@@ -246,7 +247,9 @@ export async function quarantineCatalogResponse(
   } catch {
     return reply({ error: "Invalid catalog filters." }, 400);
   }
-  const territory = recoveryTerritory(request);
+  // Metadata only: an extended country lists the US determination's catalog;
+  // per-country availability is authorized separately by the owner.
+  const territory = rightsTerritory(recoveryTerritory(request));
   const empty = () =>
     reply({
       results: [],
@@ -256,7 +259,7 @@ export async function quarantineCatalogResponse(
       cached: false,
       search: { queryId: null, backend: "d1-free-rights", processingTimeMs: 0, pageSize: limit },
     });
-  if (territory !== "US" && territory !== "AU") return empty();
+  if (!territory) return empty();
   if (
     input.deals ||
     input.preorder ||
@@ -455,7 +458,7 @@ export async function recoveryHomepageCatalog(
       Object.keys(input).sort().join("|"),
     ) ||
     typeof input.territory !== "string" ||
-    !["US", "AU"].includes(input.territory)
+    !isShelfTerritory(input.territory)
   )
     throw Error("recovery_homepage_scope_invalid");
   const territory = input.territory;
@@ -484,9 +487,10 @@ export async function recoveryHomepageCatalog(
     "homepage-authority",
     withContext ? (input.trace as string) : undefined,
   );
+  // Metadata page of the serving determination; rights use `territory`.
   const request = new Request(
     "https://owner.internal/api/fore/catalog?search=&sort=popular&page=1&limit=24",
-    { headers: { "x-cove-client-country": territory } },
+    { headers: { "x-cove-client-country": rightsTerritory(territory)! } },
   );
   let allowed: RecoveryPresentationRow[] = [];
   let generation: Pick<ShelfSource, "catalog" | "ids"> | undefined;
@@ -622,7 +626,7 @@ async function independentPopularMetadata(
   const limit = Number(p.get("limit") || 24);
   if (
     request.method !== "GET" ||
-    !["US", "AU"].includes(market || "") ||
+    !rightsTerritory(market) ||
     [...p.keys()].some((key) => !shadowCatalogKeys.has(key) || p.getAll(key).length !== 1) ||
     !!p.get("q")?.trim() ||
     !!p.get("search")?.trim() ||
@@ -649,7 +653,7 @@ async function independentPopularMetadata(
   if (typeof primary?.withSession !== "function") return null;
   const endpoint = new URL("https://catalog-shadow.internal/popular-revision");
   endpoint.search = new URLSearchParams({
-    market: market!,
+    market: rightsTerritory(market)!,
     page: String(page),
     limit: String(limit),
   }).toString();
@@ -779,7 +783,7 @@ function presentationKey(request: Request) {
   if (
     request.method !== "GET" ||
     !country ||
-    !["US", "AU"].includes(country) ||
+    !isShelfTerritory(country) ||
     request.headers.has("authorization") ||
     request.headers.has("cookie")
   )

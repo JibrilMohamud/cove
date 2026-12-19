@@ -1,4 +1,5 @@
 import { bounded } from "../features/fore/api.server";
+import { rightsTerritory } from "./territory-shelf";
 import { sha256Hex } from "../features/fore/gutenberg-federation.server";
 import type { AuthoritySql } from "./legal-authority-core";
 import {
@@ -41,7 +42,7 @@ export async function recoveryCover(env: RecoveryEnv, sql: AuthoritySql, raw: un
       return recoveryJson({ error: "Cover unavailable." }, 404);
     }
     if (
-      metadata?.territory !== input.territory ||
+      metadata?.territory !== rightsTerritory(input.territory) ||
       !metadata?.["approval-reference"]?.startsWith(
         "https://www.gutenberg.org/policy/collection_development.html; ",
       )

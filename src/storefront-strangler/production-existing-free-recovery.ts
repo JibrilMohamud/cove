@@ -11,6 +11,8 @@ import {
   type ProductionPersistenceEnv,
 } from "./production-persistence-enrollment";
 import type { AuthoritySql } from "./legal-authority-core";
+import { territoryExtensionCleared } from "./territory-extension";
+import { isExtendedTerritory, marketCurrency, rightsTerritory } from "./territory-shelf";
 import type { CatalogBook } from "../features/fore/client";
 import type { StorefrontBootstrap } from "../features/fore/storefront-bootstrap";
 import type { CatalogDB } from "../features/fore/catalog-model.server";
@@ -85,12 +87,13 @@ export async function recoveryFreeRows(env: RecoveryEnv, sql: AuthoritySql, raw:
   )
     throw Error("free_scope_invalid");
   const ids = [...new Set(input.ids)];
-  if (!ids.length || marketIsWithdrawn(sql, input.territory)) return [];
+  const rights = rightsTerritory(input.territory);
+  if (!ids.length || !rights || marketIsWithdrawn(sql, input.territory)) return [];
   const clock = baselineClock(sql);
   const at = new Date().toISOString();
   const result = await recoveryDb(env)
     .prepare(recoveryFreeSql.replace("__IDS__", ids.map(() => "?").join(",")))
-    .bind(...ids, input.territory, at, at, at, at, at, at, at, at)
+    .bind(...ids, rights, at, at, at, at, at, at, at, at)
     .all<RecoveryDbRow>();
   return filterCurrentRecoveryRows(sql, input.territory, clock, result.results);
 }
@@ -105,12 +108,26 @@ export function filterCurrentRecoveryRows(
   compact = false,
 ) {
   const now = baselineClock(sql);
+  const rights = rightsTerritory(territory);
   if (
+    !rights ||
     now.ownerEpoch !== clock.ownerEpoch ||
     now.withdrawalSequence !== clock.withdrawalSequence ||
     marketIsWithdrawn(sql, territory)
   )
     return [];
+  // An extended country is served only through the US determination, and
+  // only for titles whose owner-held term determination includes it. A
+  // fence on either the country or the underlying US determination denies.
+  const extended = isExtendedTerritory(territory);
+  const cleared = extended
+    ? territoryExtensionCleared(
+        sql,
+        territory,
+        rows.map((row) => row.sourceId),
+      )
+    : null;
+  const currency = extended ? marketCurrency(territory) : null;
   // One synchronous DO read instead of four separate local SQL calls per
   // candidate. These are the identical deny-first predicates; no positive
   // authority is retained and no async boundary separates clock and veto.
@@ -120,7 +137,7 @@ export function filterCurrentRecoveryRows(
           sql
             .exec(
               "SELECT CAST(j.key AS INTEGER) idx FROM json_each(?) j WHERE " +
-                "EXISTS(SELECT 1 FROM cove_legal_fences WHERE source_id=json_extract(j.value,'$.sourceId') AND territory IN (?,'*') AND verdict='deny') OR " +
+                "EXISTS(SELECT 1 FROM cove_legal_fences WHERE source_id=json_extract(j.value,'$.sourceId') AND territory IN (?,?,'*') AND verdict='deny') OR " +
                 "EXISTS(SELECT 1 FROM cove_publication_commands WHERE product_id=json_extract(j.value,'$.productId') AND state='pending') OR " +
                 "EXISTS(SELECT 1 FROM cove_commercial_subject_denials WHERE subject_kind='grant' AND subject_id=json_extract(j.value,'$.grantId')) OR " +
                 "EXISTS(SELECT 1 FROM cove_commercial_authority WHERE product_id=json_extract(j.value,'$.productId') AND verdict='deny')",
@@ -128,6 +145,7 @@ export function filterCurrentRecoveryRows(
                 rows.map(({ sourceId, productId, grantId }) => ({ sourceId, productId, grantId })),
               ),
               territory,
+              rights,
             )
             .toArray()
             .map((row) => Number(row.idx)),
@@ -136,11 +154,12 @@ export function filterCurrentRecoveryRows(
   const allowed: RecoveryRow[] = [];
   for (const [index, row] of rows.entries()) {
     if (denied?.has(index)) continue;
+    if (cleared && !cleared.has(row.sourceId)) continue;
     const stored =
       /^[a-f0-9]{64}$/.test(row.assetHash || "") &&
       row.objectKey === "epubs/" + row.sourceId + ".epub";
     const onDemand =
-      territory === "US" &&
+      rights === "US" &&
       /^[1-9][0-9]{0,9}$/.test(row.sourceId) &&
       row.objectKey === null &&
       row.assetHash === null &&
@@ -151,9 +170,10 @@ export function filterCurrentRecoveryRows(
       !denied &&
       sql
         .exec(
-          "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN (?,'*') AND verdict='deny' LIMIT 1",
+          "SELECT 1 FROM cove_legal_fences WHERE source_id=? AND territory IN (?,?,'*') AND verdict='deny' LIMIT 1",
           row.sourceId,
           territory,
+          rights,
         )
         .toArray().length
     )
@@ -188,7 +208,11 @@ export function filterCurrentRecoveryRows(
         .toArray().length
     )
       continue;
-    allowed.push({ ...row, readingState: stored ? "stored" : "on-demand" });
+    allowed.push({
+      ...row,
+      ...(currency ? { currency } : {}),
+      readingState: stored ? "stored" : "on-demand",
+    });
   }
   return allowed.filter((row, i) => allowed.findIndex((x) => x.productId === row.productId) === i);
 }
@@ -251,8 +275,9 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
   cache?: HomepageMetadataCache<T>,
   trace?: string,
 ) {
+  const rightsScope = rightsTerritory(territory);
   if (
-    !["US", "AU"].includes(territory) ||
+    !rightsScope ||
     !pageSql.startsWith("SELECT COALESCE(p.public_id,p.id) public_id,") ||
     !pageSql.endsWith(" LIMIT ? OFFSET ?") ||
     pageArgs.at(-2) !== 25 ||
@@ -277,7 +302,7 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
       )
       .bind(
         ...ids,
-        territory,
+        rightsScope,
         at,
         at,
         at,
@@ -327,7 +352,7 @@ export async function recoveryHomepageBatch<T extends HomepageMetadata>(
   const candidateSql = "SELECT 'prd_gutenberg_'||source_external_id FROM (" + pageSql + ")";
   const authority = db
     .prepare(recoveryFreeSql.replace("__IDS__", candidateSql))
-    .bind(...pageArgs.slice(0, -2), 24, 0, territory, at, at, at, at, at, at, at, at);
+    .bind(...pageArgs.slice(0, -2), 24, 0, rightsScope, at, at, at, at, at, at, at, at);
   const results = homepageReceipt(
     await db.batch(
       cache ? [page, authority, db.prepare(homepageRevisionSql).bind()] : [page, authority],
@@ -478,7 +503,7 @@ async function reconcileStoredUsEpub(
   size: number,
 ) {
   if (
-    scope.territory !== "US" ||
+    rightsTerritory(scope.territory) !== "US" ||
     !/^[1-9][0-9]{0,9}$/.test(row.sourceId) ||
     row.versionNumber !== 1 ||
     row.productId !== "prd_gutenberg_" + row.sourceId ||
@@ -630,7 +655,7 @@ export async function recoveryGrant(env: RecoveryEnv, sql: AuthoritySql, raw: un
       at,
       row.sourceId,
       row.productId,
-      input.territory,
+      rightsTerritory(input.territory),
       input.userId,
     )
     .run();

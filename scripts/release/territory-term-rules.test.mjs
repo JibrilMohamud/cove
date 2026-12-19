@@ -87,6 +87,18 @@ test("every contributor counts: a living translator or later illustrator blocks 
   assert.deepEqual(r.territories, ["AE", "CA", "SA", "ZA"]);
 });
 
+test("ancient authors (BCE death years) are expired, but their translators still count", () => {
+  assert.deepEqual(determineTerritories([author(-347, "Plato")], 2026).territories, all);
+  const jowett = { name: "Benjamin Jowett", role: "trl", death: 1893 };
+  assert.deepEqual(determineTerritories([author(-347, "Plato"), jowett], 2026).territories, all);
+  assert.equal(
+    determineTerritories([author(-347, "Plato"), { ...jowett, death: 1990 }], 2026).territories
+      .length,
+    0,
+  );
+  assert.equal(determineTerritories([author(-5000)], 2026).undecidable, "implausible_death_year");
+});
+
 test("anything undecidable is never cleared", () => {
   for (const [contributors, reason] of [
     [[], "no_contributors"],
