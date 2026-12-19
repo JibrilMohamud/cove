@@ -4,6 +4,7 @@ import { geographicRequest, sample } from "./certify-public-production.mjs";
 import {
   aggregateFleet,
   failedDiagnostics,
+  FLEET_RUNNERS,
   FLEET_SIZE,
   PER_PHASE,
   planFleet,
@@ -12,8 +13,12 @@ import {
 
 const run = { sha: "a".repeat(40), runId: "1234", attempt: "1" };
 const created = "2026-01-01T00:00:00Z";
-const ready = Array.from({ length: FLEET_SIZE }, (_, shard) => ({
-  name: "cove-capacity-ready-1-" + shard + "-" + shard.toString(16).padStart(64, "0"),
+// Runners 3, 10 and 17 resolve outside every enrolled territory.
+const outside = new Set([3, 10, 17]);
+const ready = Array.from({ length: FLEET_RUNNERS }, (_, runner) => ({
+  name: outside.has(runner)
+    ? "cove-capacity-ineligible-1-" + runner
+    : "cove-capacity-ready-1-" + runner + "-" + runner.toString(16).padStart(64, "0"),
   expired: false,
   created_at: created,
 }));
@@ -53,11 +58,35 @@ test("incomplete or shared-egress fleets cannot start", () => {
   assert.equal(planFleet(ready, "2"), null);
 });
 
+test("only clients inside an enrolled territory are enlisted, lowest runners first", () => {
+  const plan = planFleet(ready, "1");
+  assert.equal(plan.members.length, FLEET_SIZE);
+  assert.deepEqual(
+    plan.members.map((m) => m.shard),
+    Array.from({ length: FLEET_SIZE }, (_, i) => i),
+  );
+  assert.ok(plan.members.every((m) => !outside.has(m.runner)));
+  assert.deepEqual(
+    plan.members.map((m) => m.runner),
+    [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 18],
+  );
+  // The same inventory in any order yields the same plan for every client.
+  assert.deepEqual(planFleet([...ready].reverse(), "1"), plan);
+  const late = ready.map((a, i) => (i === 23 ? { ...a, created_at: "2026-01-01T00:01:00Z" } : a));
+  assert.equal(planFleet(late, "1").readyAt, Date.parse("2026-01-01T00:01:00Z"));
+  const scarce = ready.map((a, i) =>
+    i < 9 ? { ...a, name: "cove-capacity-ineligible-1-" + i } : a,
+  );
+  assert.throws(() => planFleet(scarce, "1"), /Only 13 of 24 hosted clients/);
+  assert.throws(() => planFleet([...ready, ready[0]], "1"), /Unexpected fleet runner/);
+});
+
 function fixture() {
   const plan = planFleet(ready, run.attempt);
-  return plan.members.map(({ shard, egress }) => ({
+  return plan.members.map(({ shard, runner, egress }) => ({
     ...run,
     shard,
+    runner,
     egress,
     plan,
     phases: plan.phaseStarts.map((start) =>
