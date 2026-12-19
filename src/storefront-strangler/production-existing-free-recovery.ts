@@ -503,7 +503,7 @@ async function reconcileStoredUsEpub(
   size: number,
 ) {
   if (
-    rightsTerritory(scope.territory) !== "US" ||
+    scope.territory !== "US" ||
     !/^[1-9][0-9]{0,9}$/.test(row.sourceId) ||
     row.versionNumber !== 1 ||
     row.productId !== "prd_gutenberg_" + row.sourceId ||
