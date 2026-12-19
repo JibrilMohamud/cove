@@ -73,10 +73,19 @@ function reverseStripeTaxModeDelta(bytes){
   assert.equal(bytes.split(fixed).length,2,"Expected exactly one Stripe Tax mode correction");
   return bytes.replace(fixed,original);
 }
+// Reviewed delta: the first-paint shelf first rejects a territory with no
+// rights-grant territory row (an indexed, noncorrelated existence guard). It
+// only narrows reads to a provably empty shelf; no SQL write, caller or grant
+// changes. Reverse exactly that block to reproduce the historical review.
+const FIRST_PAINT_TERRITORY_GUARD="  // A territory with no rights-grant territory row can have no retail\n  // availability row, so the shelf is provably empty. Without this guard a\n  // country outside every grant (e.g. SE) walks the whole popular index\n  // through the legal availability view: ~656k rows and ~10s of primary D1,\n  // enough to trip D1's resource window and fail unrelated scheduled work.\n  // Indexed and noncorrelated, so SQLite checks it once before the scan. It\n  // can only reject an empty territory; it never grants or widens rights.\n  part.where.unshift(`EXISTS(\n    SELECT 1 FROM rights_grant_territories first_paint_territory\n      INDEXED BY idx_rights_grant_territories_lookup\n    WHERE first_paint_territory.territory_code IN (upper(?),lower(?))\n  )`);\n  part.binds.unshift(input.territory, input.territory);\n";
+function reverseFirstPaintTerritoryGuardDelta(bytes){
+  assert.equal(bytes.split(FIRST_PAINT_TERRITORY_GUARD).length,2,"Expected exactly one first-paint territory guard");
+  return bytes.replace(FIRST_PAINT_TERRITORY_GUARD,"");
+}
 const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(reverseAudioErasureDelta(reverseStripeTaxModeDelta(bytes))))));
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
-  let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,bytes):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
+  let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,reverseFirstPaintTerritoryGuardDelta(bytes)):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
   if(path==="src/features/fore/api.server.ts") reviewed=reverseReaderRecoveryApiDelta(reviewed);
   if(path==="src/features/fore/localization.server.ts") reviewed=reverseColdHtmlLocalizationDelta(reviewed);
   // Reverse only the exact EPUB clock fix to preserve the historical source pin.

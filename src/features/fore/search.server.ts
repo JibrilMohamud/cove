@@ -1895,6 +1895,19 @@ export async function firstPaintStorefrontShelf(
     )`);
     part.binds.unshift(input.currency);
   }
+  // A territory with no rights-grant territory row can have no retail
+  // availability row, so the shelf is provably empty. Without this guard a
+  // country outside every grant (e.g. SE) walks the whole popular index
+  // through the legal availability view: ~656k rows and ~10s of primary D1,
+  // enough to trip D1's resource window and fail unrelated scheduled work.
+  // Indexed and noncorrelated, so SQLite checks it once before the scan. It
+  // can only reject an empty territory; it never grants or widens rights.
+  part.where.unshift(`EXISTS(
+    SELECT 1 FROM rights_grant_territories first_paint_territory
+      INDEXED BY idx_rights_grant_territories_lookup
+    WHERE first_paint_territory.territory_code IN (upper(?),lower(?))
+  )`);
+  part.binds.unshift(input.territory, input.territory);
   // The same live, country-filtered candidate SQL now selects and hydrates
   // books inside one atomic D1 read, rather than two serial primary-region
   // trips. No shelf cache or stale legal rights snapshot is introduced.

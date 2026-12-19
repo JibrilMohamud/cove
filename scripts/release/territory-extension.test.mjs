@@ -20,6 +20,7 @@ async function load(entry) {
 }
 const ext = await load("src/storefront-strangler/territory-extension.ts");
 const shelf = await load("src/storefront-strangler/territory-shelf.ts");
+const rules = await load("src/storefront-strangler/territory-term-rules.ts");
 
 // The owner's synchronous SQL surface over an in-memory SQLite database.
 function storage() {
@@ -57,15 +58,46 @@ test("the shelf map: US and AU are native, every other rule country extends the 
     assert.equal(shelf.rightsTerritory(c), "US");
     assert.ok(shelf.isExtendedTerritory(c) && shelf.isShelfTerritory(c));
   }
-  for (const c of ["CN", "RU", "XX", "ZZ", "", null, "us"]) {
+  // Every other assigned country is served by the worldwide floor.
+  for (const c of ["SE", "CN", "RU", "NG", "AR", "XK", "FI"]) {
+    assert.equal(shelf.rightsTerritory(c), "US");
+    assert.ok(shelf.isExtendedTerritory(c) && shelf.isShelfTerritory(c));
+    assert.equal(shelf.extensionKey(c), "001");
+  }
+  for (const c of ["CA", "FR", "MX"]) assert.equal(shelf.extensionKey(c), c);
+  for (const c of ["US", "AU", "XX", "T1", "ZZ", "EU", "", null, "us"])
+    assert.equal(shelf.extensionKey(c), null);
+  for (const c of ["XX", "T1", "ZZ", "EU", "AP", "", null, "us", "001"]) {
     assert.equal(shelf.rightsTerritory(c), null);
     assert.equal(shelf.isShelfTerritory(c), false);
   }
+  assert.ok(shelf.WORLDWIDE_TERRITORIES.length > 200);
+  assert.ok(
+    !shelf.WORLDWIDE_TERRITORIES.some(
+      (c) => c === "US" || c === "AU" || shelf.EXTENDED_TERRITORIES.includes(c),
+    ),
+  );
   assert.ok(
     !shelf.EXTENDED_TERRITORIES.includes("US") && !shelf.EXTENDED_TERRITORIES.includes("AU"),
   );
   assert.equal(shelf.marketCurrency("CA"), "CAD");
   assert.equal(shelf.marketCurrency("DE"), "EUR");
+  assert.equal(shelf.marketCurrency("FI"), "EUR");
+  assert.equal(shelf.marketCurrency("SE"), "USD");
+});
+
+test("the worldwide floor is life+100 and never overrides a country's own rule", () => {
+  const at = (contributors) => rules.determineTerritories(contributors, 2026).territories;
+  // Died 1925: 1925+100 expired at the end of 2025.
+  assert.ok(at([person("A", 1925)]).includes("001"));
+  assert.ok(!at([person("A", 1926)]).includes("001"));
+  // Every contributor counts: a later translator keeps it protected.
+  assert.ok(!at([person("A", 1850), person("T", 1960, "trl")]).includes("001"));
+  // France's +30 for authors who died in a World War can exceed 100 years:
+  // the floor clears it elsewhere, France keeps its own stricter rule.
+  const war = at([person("A", 1918)]);
+  assert.ok(war.includes("001") && !war.includes("FR") && war.includes("GB"));
+  assert.ok(!at([person("Anonymous", null)]).includes("001"));
 });
 
 test("the owner computes countries from facts; callers never name a country", async () => {
@@ -95,6 +127,10 @@ test("the owner computes countries from facts; callers never name a country", as
   assert.deepEqual(cleared("GB"), ["1342"]);
   assert.deepEqual(cleared("CA"), ["1342", "98"]);
   assert.deepEqual(cleared("ZA"), ["1342", "98"]);
+  // Worldwide-floor countries: only every-contributor life+100.
+  assert.deepEqual(cleared("SE"), ["1342"]);
+  assert.deepEqual(cleared("CN"), ["1342"]);
+  assert.deepEqual(cleared("XX"), []);
   // Native territories are never extension-served.
   assert.deepEqual(cleared("US"), []);
   assert.deepEqual(cleared("AU"), []);
@@ -105,6 +141,8 @@ test("the owner computes countries from facts; callers never name a country", as
   assert.equal(status.territories.AU, undefined);
   assert.equal(status.territories.CA, 2);
   assert.equal(status.territories.GB, 1);
+  assert.equal(status.territories["001"], 1);
+  assert.equal(status.territories.SE, undefined);
   // Audit facts are stored with the determination.
   const facts = s.db
     .prepare("SELECT * FROM cove_territory_extension_facts WHERE source_id='98'")
@@ -216,9 +254,20 @@ test("serving: an extended country needs the US row, its own clearance and no fe
     ]);
     assert.deepEqual(ids("GB", compact), [["1342", "GBP"]]);
     assert.deepEqual(ids("DE", compact), [["1342", "EUR"]]);
-    // No term rule, no shelf, whatever the US says.
-    assert.deepEqual(ids("CN", compact), []);
+    // No own rule: the worldwide floor (life+100) decides.
+    assert.deepEqual(ids("CN", compact), [["1342", "USD"]]);
+    assert.deepEqual(ids("FI", compact), [["1342", "EUR"]]);
+    // Not a country: no shelf, whatever the US says.
+    assert.deepEqual(ids("XX", compact), []);
+    assert.deepEqual(ids("T1", compact), []);
   }
+  // A fence on one floor country denies there only.
+  s.db.exec("INSERT INTO cove_legal_fences VALUES('1342','CN','deny')");
+  for (const compact of [false, true]) {
+    assert.deepEqual(ids("CN", compact), []);
+    assert.deepEqual(ids("SE", compact), [["1342", "USD"]]);
+  }
+  s.db.exec("DELETE FROM cove_legal_fences");
   // A fence on the country, or on the underlying US determination, denies.
   s.db.exec("INSERT INTO cove_legal_fences VALUES('1342','GB','deny')");
   for (const compact of [false, true]) {
@@ -279,6 +328,6 @@ test("a page applies in bounded time against a production-sized store and skips 
   assert.equal(
     s.db.prepare("SELECT COUNT(*) n FROM cove_territory_extensions WHERE source_id='100000'").get()
       .n,
-    countries.length,
+    countries.length + 1,
   );
 });

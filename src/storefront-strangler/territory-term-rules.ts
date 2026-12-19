@@ -20,7 +20,7 @@
  * Every determination records the facts and rule it relied on so it can be
  * audited and withdrawn.
  */
-export const TERRITORY_RULES_VERSION = "cove-pma-v1" as const;
+export const TERRITORY_RULES_VERSION = "cove-pma-v2" as const;
 
 type Rule = {
   /** Plain-language basis, stored with each determination. */
@@ -96,6 +96,20 @@ export const TERRITORY_RULES: Readonly<Record<string, Rule>> = Object.freeze({
 
 export const CLEARABLE_TERRITORIES = Object.freeze(Object.keys(TERRITORY_RULES).sort());
 
+/**
+ * The worldwide floor (UN M49 "001", World). No country's general term is
+ * longer than Mexico's life + 100 years, so a work whose every contributor
+ * died at least 100 full years ago is public domain in every country that
+ * has no longer special rule. It serves only countries WITHOUT a rule above:
+ * a country with its own rule always uses that rule, because special cases
+ * such as France's +30 years for authors who died for France can exceed 100.
+ */
+export const WORLDWIDE = "001" as const;
+export const WORLDWIDE_RULE: Rule = Object.freeze({
+  basis: "life+100: longest general term in any country (Mexico)",
+  expired: pma(100),
+});
+
 export type Contributor = {
   name: string;
   /** MARC relator or Gutendex role, e.g. "aut", "trl", "edt", "ill". */
@@ -110,7 +124,8 @@ export type TerritoryDetermination = {
   rulesVersion: typeof TERRITORY_RULES_VERSION;
   year: number;
   latestDeath: number | null;
-  /** Countries where every contributor's term has expired. */
+  /** Countries where every contributor's term has expired, plus WORLDWIDE
+   * when the worldwide floor has expired. */
   territories: string[];
   /** Why nothing could be decided, when that is the case. */
   undecidable: string | null;
@@ -152,5 +167,6 @@ export function determineTerritories(
   const territories = CLEARABLE_TERRITORIES.filter((t) =>
     deaths.every((d) => TERRITORY_RULES[t].expired(d, year)),
   );
+  if (deaths.every((d) => WORLDWIDE_RULE.expired(d, year))) territories.push(WORLDWIDE);
   return result(latest, territories, null);
 }

@@ -74,10 +74,13 @@ for (const page of [1, 2, 501, 1000, 1001, 1002]) {
 }
 assert.equal((await get(5000)).status, 400);
 // An extended country lists the US determination's metadata (availability is
-// authorized per title and country by the owner); a country without a term
-// rule has no catalog.
+// authorized per title and country by the owner). Every other assigned
+// country is served by the worldwide life+100 floor the same way; only a
+// non-country code (unknown, Tor) has no catalog.
 assert.equal((await (await get(1, false, "DE")).json()).count, 24002);
-assert.equal((await (await get(1, false, "CN")).json()).count, 0);
+assert.equal((await (await get(1, false, "CN")).json()).count, 24002);
+assert.equal((await (await get(1, false, "XX")).json()).count, 0);
+assert.equal((await (await get(1, false, "T1")).json()).count, 0);
 // The public projection may use a replica, but never issues a write or an
 // authoritative capability. Page and exact count use the SAME session.
 let sessions = 0;

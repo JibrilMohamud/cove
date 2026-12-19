@@ -195,6 +195,37 @@ try {
       ),
   );
 
+  // A country with no rights-grant territory row must be rejected by the
+  // indexed noncorrelated guard, never by walking the whole popular index
+  // through the legal availability view (production: ~656k rows, ~10s).
+  {
+    const start = counts.statements.length;
+    const ungranted = await (
+      await bootstrap(request("SE", "sv-SE"), {
+        ...env,
+        DB: db,
+        COVE_SSR_STAGING: "1",
+        COVE_STOREFRONT_READ_LIMITER: limiter,
+      })
+    ).json();
+    assert.equal(ungranted.catalog.results.length, 0, "An ungranted country has no shelf");
+    const rights = counts.statements
+      .slice(start)
+      .find((sql) => sql.includes("retail_product_availability_rows"));
+    assert.ok(rights, "The ungranted country still asks the live rights statement");
+    assert.ok(
+      /EXISTS\(\s*SELECT 1 FROM rights_grant_territories first_paint_territory\s+INDEXED BY idx_rights_grant_territories_lookup/.test(
+        rights,
+      ),
+      "The shelf must carry the indexed territory guard",
+    );
+    const plan = env.DB.prepare(
+      "EXPLAIN QUERY PLAN SELECT d.product_id FROM catalog_search_documents d INDEXED BY idx_search_popular_stable WHERE EXISTS(SELECT 1 FROM rights_grant_territories first_paint_territory INDEXED BY idx_rights_grant_territories_lookup WHERE first_paint_territory.territory_code IN (upper(?),lower(?))) ORDER BY d.fore_bestseller_score DESC LIMIT 26",
+    );
+    const detail = (await plan.bind("SE", "SE").all()).results.map((row) => row.detail);
+    assert.match(detail[0], /SEARCH first_paint_territory .*idx_rights_grant_territories_lookup/);
+  }
+
   // An empty current-rights view must still remove books in the next batch.
   const staged = { ...env, DB: db, COVE_SSR_STAGING: "1", COVE_STOREFRONT_READ_LIMITER: limiter };
   const before = await (await bootstrap(request("US", "en-US"), staged)).json();
