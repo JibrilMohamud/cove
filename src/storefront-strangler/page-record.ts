@@ -27,7 +27,10 @@ export function formatGenericStorefrontPageRecord(
         path,
         pageType: path === "/search" ? "search" : "home",
         title: "Bookstore",
-        heading: path === "/search" ? "Search the bookstore" : "Find your next great read.",
+        // Same homepage page as the production first paint and owner
+        // (production-recovery-first-paint.ts): the renderer adds the accent
+        // period, so a heading that ends in one would render twice.
+        heading: path === "/search" ? "Search the bookstore" : "Bookstore",
         eyebrow: "THE BOOKSTORE",
         description: "Stories to get lost in. Ideas to carry with you.",
         seoTitle: path === "/search" ? "Search eBooks | Cove" : "Cove — Bookstore & Reading Room",

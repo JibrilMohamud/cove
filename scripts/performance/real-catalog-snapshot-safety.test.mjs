@@ -238,18 +238,21 @@ test("protected source never hardcodes primary D1 and checks snapshot before dep
     "utf8",
   );
   assert.ok(!script.includes(PRIMARY_D1), "Production D1 ID must not appear in preview source");
-  assert.match(script, /config\.vars\.COVE_STRANGLER_MODE = "isolated-real-catalog"/);
+  const previewConfig = readFileSync("scripts/performance/real-catalog-preview-config.mjs", "utf8");
+  assert.match(previewConfig, /config\.vars\.COVE_STRANGLER_MODE = "isolated-real-catalog"/);
+  assert.match(script, /realCatalogPreviewConfig\(/);
   assert.match(script, /assert\.equal\(dbId, reviewedSnapshotId,/);
   const runtime = readFileSync("src/storefront-strangler/worker.ts", "utf8");
   assert.match(runtime, /env\.COVE_STRANGLER_MODE === "isolated-real-catalog"/);
-  assert.match(
-    runtime,
-    /env\.COVE_STRANGLER_DATABASE_ID === "15ce2ea3-17f8-4d99-9015-a78a6a3af05d"/,
-  );
+  assert.match(runtime, /isIsolatedRealCatalogSnapshot\(env\.COVE_STRANGLER_DATABASE_ID\)/);
+  // The runtime must accept the exact snapshot the protected workflow binds.
+  const authority = readFileSync("src/storefront-strangler/isolated-homepage-authority.ts", "utf8");
+  const pinned = /COVE_REAL_CATALOG_SNAPSHOT_D1_ID: "([0-9a-f-]{36})"/.exec(workflow)?.[1];
+  assert.ok(pinned && authority.includes('"' + pinned + '"'), "Runtime rejects the bound snapshot");
   assert.match(script, /requireIsolatedCatalogSnapshotTarget\(/);
   assert.match(script, /requireNoPrimaryD1PreviewBinding\(config, dbId\)/);
   assert.match(script, /requireMinimumRealCatalogSnapshot\(fixture\)/);
-  assert.ok(script.includes("config.observability = { enabled: false }"));
+  assert.ok(previewConfig.includes("config.observability = { enabled: false }"));
   assert.ok(
     script.indexOf("requireMinimumRealCatalogSnapshot(fixture)") <
       script.indexOf("await deployFresh(i + 1)"),
