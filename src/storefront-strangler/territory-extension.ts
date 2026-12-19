@@ -33,6 +33,12 @@ export function createTerritoryExtensionSchema(sql: AuthoritySql) {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS cove_territory_extensions(territory TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(territory,source_id)) WITHOUT ROWID",
   );
+  // Replacing one title's countries must be an index lookup. Without this the
+  // per-title delete scans every (territory, title) row while holding the
+  // owner's single thread, starving scheduled work and customer requests.
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS cove_territory_extensions_source ON cove_territory_extensions(source_id)",
+  );
 }
 
 const digest = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
@@ -101,7 +107,6 @@ export async function applyTerritoryExtensions(
     const determinationSha256 = await sha256({
       sourceId: x.sourceId,
       recordSha256: x.recordSha256,
-      catalogSha256,
       contributors,
       determination,
       bases: determination.territories.map((t) => [t, TERRITORY_RULES[t].basis]),
@@ -114,10 +119,28 @@ export async function applyTerritoryExtensions(
       determinationSha256,
     });
   }
+  // A title whose record, rules and result are unchanged is not rewritten, so
+  // a later catalog dump only touches titles whose facts actually changed.
+  const current = new Map(
+    sql
+      .exec<{ source_id: string; determination_sha256: string }>(
+        "SELECT f.source_id,f.determination_sha256 FROM json_each(?) j JOIN cove_territory_extension_facts f ON f.source_id=j.value",
+        JSON.stringify(rows.map((r) => r.sourceId)),
+      )
+      .toArray()
+      .map((x) => [x.source_id, x.determination_sha256]),
+  );
   let cleared = 0,
-    undecidable = 0;
+    undecidable = 0,
+    unchanged = 0;
   transactionSync(() => {
     for (const r of rows) {
+      if (r.determination.territories.length) cleared++;
+      if (r.determination.undecidable) undecidable++;
+      if (current.get(r.sourceId) === r.determinationSha256) {
+        unchanged++;
+        continue;
+      }
       sql.exec("DELETE FROM cove_territory_extensions WHERE source_id=?", r.sourceId);
       for (const t of r.determination.territories)
         sql.exec("INSERT INTO cove_territory_extensions VALUES(?,?)", t, r.sourceId);
@@ -134,8 +157,6 @@ export async function applyTerritoryExtensions(
         r.determinationSha256,
         nowMs,
       );
-      if (r.determination.territories.length) cleared++;
-      if (r.determination.undecidable) undecidable++;
     }
   });
   return {
@@ -145,6 +166,7 @@ export async function applyTerritoryExtensions(
     records: rows.length,
     cleared,
     undecidable,
+    unchanged,
   };
 }
 

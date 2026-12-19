@@ -320,3 +320,49 @@ test("a refresh applies territory facts through a control owner that keeps servi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a territory page that holds the owner too long stops the refresh and restores serving", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ servingPositive: true });
+    let clock = 0;
+    const pages = [];
+    const records = Array.from({ length: 450 }, (_, i) => ({
+      sourceId: String(i + 1),
+      recordSha256: "b".repeat(64),
+      contributors: [{ name: "A", role: "aut", death: 1800 }],
+    }));
+    await assert.rejects(
+      releasePositiveOwner({
+        ...p,
+        now: () => clock,
+        send: async (url, init) => {
+          if (url.endsWith("/cutover")) {
+            const { action, value } = JSON.parse(init.body);
+            if (action === "territory-extension-apply") {
+              pages.push(value.records.length);
+              // The first page is quick; the second holds the owner for 25 s.
+              clock += pages.length === 2 ? 25000 : 40;
+              return Response.json({ records: value.records.length, cleared: 0, unchanged: 0 });
+            }
+            return Response.json({ titles: 450, undecidable: 0, territories: {} });
+          }
+          return p.send(url, init);
+        },
+        sha: "c".repeat(40),
+        directory: dir,
+        bundle: "export default { refreshed: true }",
+        pause: async () => {},
+        log: () => {},
+        territoryManifest: { catalogSha256: "d".repeat(64), records },
+      }),
+      /territory_extension_page_too_slow/,
+    );
+    assert.deepEqual(pages, [200, 200], "no further page after the slow one");
+    assert.equal(p.active[OWNER], ORIGINAL);
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(p.isPdLive(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
