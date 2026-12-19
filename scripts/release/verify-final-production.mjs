@@ -50,10 +50,9 @@ export function assessProductionReadiness(value, minimumProducts = 82247, now = 
   if (value?.commerce?.enabled !== true) problems.push("production_commerce_routes_not_enrolled");
   if (value?.commerce?.liveConfigured !== true)
     problems.push("stripe_live_configuration_incomplete");
-  // LIVE transaction/refund evidence is observational only. Release still
-  // requires enrolled commerce, LIVE configuration and the exact-head protected
-  // Stripe TEST settlement and browser fulfillment/refund/revocation children.
-  // Never require an artificial real-money transaction or treat TEST as LIVE.
+  // Release requires enrolled commerce, LIVE configuration and the exact-head
+  // protected Stripe TEST settlement and browser fulfillment/refund/revocation
+  // children. No real-money transaction is required or inspected.
   return { passed: problems.length === 0, problems, readiness: value };
 }
 

@@ -134,21 +134,11 @@ export function finalVerdict(report) {
     else problems.push("production_changed_during_campaign_or_final_recheck_missing");
   }
   const ready = problems.length === 0 && skipped.length === 0;
-  const witness =
-    report.finalProduction?.assessment?.readiness?.commerce?.liveWitness ??
-    report.production?.assessment?.readiness?.commerce?.liveWitness;
   return {
     ready,
     skipped,
     verdict: !ready ? "NO-GO" : "RELEASE-READY",
     problems: [...new Set(problems)],
-    liveTransactionObservation: {
-      requiredForRelease: false,
-      status: witness?.verified === true ? "VERIFIED" : "NOT_VERIFIED",
-      ...(witness?.verified !== true && typeof witness?.reason === "string"
-        ? { reason: witness.reason }
-        : {}),
-    },
   };
 }
 export async function certifyFinalRelease(env = process.env) {
@@ -314,9 +304,7 @@ export async function certifyFinalRelease(env = process.env) {
         (verdict.skipped.length
           ? "\n\nNot run or missing evidence: " + verdict.skipped.join(", ")
           : "") +
-        "\n\nLIVE payment/refund observation (not required for release): **" +
-        verdict.liveTransactionObservation.status +
-        "**\n",
+        "\n",
       { flag: "a" },
     );
   console.log(JSON.stringify(verdict));
