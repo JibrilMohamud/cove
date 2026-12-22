@@ -160,7 +160,7 @@ cases.forEach((r, i) => {
     Math.abs(row.audioAnalysis.signal.energy - readingIntensity(r)) < 1e-6,
     "SQL and TypeScript differ for case " + i,
   );
-  assert.equal(row.quietReading, undefined, "quiet tier is recomputed after the backfill");
+  assert.equal(row.quietReading.tier, "stale", "the inventory-only quiet tier is left as stored");
 });
 const untouched = JSON.parse(
   db.prepare("SELECT profile_json p FROM music_profiles WHERE recording_id='cm_provisional'").get()
