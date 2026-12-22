@@ -4,6 +4,7 @@ on:
     paths:
       - ".github/workflows/cove-workload-native-acceptance.yml"
       - "scripts/staging/workload-native*"
+      - "scripts/billing/**"
       - "scripts/release/catalog-query-refresh*"
       - "infra/catalog-query/**"
       - "infra/reader-state/**"
@@ -22,7 +23,7 @@ on:
         required: true
         type: string
       confirm_isolated_workload_acceptance:
-        description: "Approve temporary synthetic-only native D1 mutation acceptance and cleanup"
+        description: "Approve synthetic-only native D1 acceptance on the sealed QA seed (restored per run)"
         required: true
         type: boolean
         default: false
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
       - run: npm ci --no-audit --no-fund
-      - run: node --test scripts/staging/workload-native-api.test.mjs scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/staging/workload-native-http.test.mjs scripts/staging/workload-native-full-fixture.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs scripts/staging/workload-native-perf-regression.test.mjs
+      - run: node --test scripts/staging/workload-native-api.test.mjs scripts/staging/workload-native-fixture.test.mjs scripts/staging/workload-native-transport.test.mjs scripts/staging/workload-native-http.test.mjs scripts/staging/workload-native-full-fixture.test.mjs scripts/test-catalog-query-refresh.mjs scripts/test-reader-activity-domain.mjs scripts/staging/workload-native-perf-regression.test.mjs scripts/staging/workload-native-seed.test.mjs scripts/billing/spend-guard.test.mjs
       - run: node --check scripts/staging/workload-native-acceptance.mjs
       - run: npx esbuild scripts/staging/workload-native.worker.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=/tmp/workload-native.mjs
   hosted-native-acceptance:
@@ -60,6 +61,8 @@ jobs:
       CLOUDFLARE_SEND_METRICS: "false"
       COVE_CF_QA_WORKERS_DEPLOY_TOKEN: ${{ secrets.COVE_CF_QA_WORKERS_DEPLOY_TOKEN }}
       COVE_CF_QA_D1_MUTATION_TOKEN: ${{ secrets.COVE_CF_QA_D1_MUTATION_TOKEN }}
+      # Spend guard: the run refuses to start unless it fits in QA's included D1 writes.
+      CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.COVE_CF_QA_ANALYTICS_READ_TOKEN }}
       COVE_WORKLOAD_REVIEWED_SHA: ${{ inputs.reviewed_main_sha }}
       COVE_WORKLOAD_CONFIRM: ${{ inputs.confirm_isolated_workload_acceptance }}
     steps:

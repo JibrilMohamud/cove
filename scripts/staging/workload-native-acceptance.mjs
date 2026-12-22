@@ -5,8 +5,10 @@ import {execFileSync} from "node:child_process";
 import {mkdirSync,readFileSync,writeFileSync,existsSync,rmSync} from "node:fs";
 import {build} from "esbuild";
 import {createQaApi} from "./workload-native-api.mjs";
-import {MAILBOX_PROTOCOL,CRON,REBUILD_BATCH,MAILBOX_SCHEMA,COMMAND_INSERT,COMMAND_READ,decodeCommandReceipt} from "./workload-native-mailbox.mjs";
-import {DOCUMENTS,DIMENSIONS,ACTIVITY_SOURCE_SCHEMA,SEED_BATCH,seedBatch,verifySeed} from "./workload-native-fixture.mjs";
+import {MAILBOX_PROTOCOL,CRON,REBUILD_BATCH,COMMAND_INSERT,COMMAND_READ,decodeCommandReceipt} from "./workload-native-mailbox.mjs";
+import {DOCUMENTS} from "./workload-native-fixture.mjs";
+import {SEED_ROLES,seedDatabaseName,seedDigest,sealIsCurrent,seedFullFixture,verifySeededState,MARKER_SCHEMA,MARKER_READ,SEED_ROWS_WRITTEN,RUN_ROWS_WRITTEN} from "./workload-native-seed.mjs";
+import {checkAccount} from "../billing/spend-guard.mjs";
 const account="f51e8ccbc394e2d6016ff8c2c303d54b";
 const env=process.env,run=env.GITHUB_RUN_ID,attempt=env.GITHUB_RUN_ATTEMPT;
 assert.equal(env.GITHUB_REPOSITORY,"JibrilMohamud/cove");
@@ -30,7 +32,6 @@ const report={schema:"cove.workload-native-acceptance.v1",sha:env.GITHUB_SHA,run
 const save=()=>writeFileSync(reportPath,JSON.stringify(report,null,2)+"\n");
 const persist=()=>writeFileSync(statePath,JSON.stringify(state,null,2),{mode:0o600});
 const apiBase="https://api.cloudflare.com/client/v4/accounts/"+account;
-const safeName=role=>{assert.ok(["source","catalog","reader"].includes(role));return name+"-"+role;};
 const pathOf=role=>{const id=state.databases[role];assert.match(id||"",/^[a-f0-9-]{36}$/);return "/d1/database/"+id;};
 let apiDeadline=Date.now()+63*60000;
 const controlApi=createQaApi({base:apiBase,onThrottle:event=>{
@@ -44,8 +45,73 @@ async function sql(role,sql,params=[],options={}){
   assert.ok(Array.isArray(rows)&&rows.length&&rows.every(x=>x.success===true),"QA D1 statement failed");return rows[0].results;
 }
 const one=async(role,query)=>(await sql(role,query,[],{replaySafe:true,operation:role+"_read"}))[0];
-const catalog=n=>readFileSync("infra/catalog-query/"+n,"utf8");
-const reader=n=>readFileSync("infra/reader-state/"+n,"utf8");
+// The full-size corpus lives in three persistent QA databases sealed once
+// (~5.2M rows written) and restored with D1 Time Travel before every run, so
+// a run writes only its own ~3.7M rows instead of ~8.6M.
+async function seededDatabases(){
+  const digest=seedDigest(),found={};
+  for(const role of SEED_ROLES){
+    const listed=await api("GET","/d1/database?name="+encodeURIComponent(seedDatabaseName(role))+"&per_page=100",d1Token);
+    const exact=(listed||[]).filter(d=>d.name===seedDatabaseName(role));
+    assert.ok(exact.length<=1,"duplicate seed database "+role);
+    if(exact[0]){assert.match(exact[0].uuid||"",/^[a-f0-9-]{36}$/);found[role]=exact[0].uuid;}
+  }
+  const markers=[];
+  if(Object.keys(found).length===SEED_ROLES.length){
+    for(const role of SEED_ROLES){
+      state.databases[role]=found[role];
+      try{markers.push((await sql(role,MARKER_READ,[],{replaySafe:true,operation:role+"_seal_read"}))[0]);}catch{markers.push(null);}
+    }
+  }
+  const reuse=sealIsCurrent(markers,digest,Date.now());
+  // Spend guard: this run (plus a reseed if needed) must fit in the QA
+  // account's included D1 writes, so it can never create an overage.
+  const budget=await checkAccount({name:"qa",token:env.CLOUDFLARE_ANALYTICS_TOKEN,maxCycleUsd:0,reserve:{d1RowsWritten:RUN_ROWS_WRITTEN+(reuse?0:SEED_ROWS_WRITTEN)}});
+  report.checks.spendGuard={cycleStart:budget.cycleStart,cycleUsd:Number(budget.cycleUsd.toFixed(2)),reseed:!reuse};save();
+  if(!budget.ok)throw Error("qa_spend_guard: "+budget.problems.join("; "));
+  if(reuse){
+    const restoreAt=markers[0].restore_at,timestamp=new Date(restoreAt).toISOString();
+    for(const role of SEED_ROLES)
+      await api("POST",pathOf(role)+"/time_travel/restore?timestamp="+encodeURIComponent(timestamp),d1Token,undefined,false,{replaySafe:true,operation:"seed_restore_"+role});
+    // A previous run leaves mailbox rows and mutated titles behind, so this
+    // proves the restore happened (retried in case it completes async).
+    for(let attempt=1;;attempt++){
+      try{
+        for(const role of SEED_ROLES){
+          const m=(await sql(role,MARKER_READ,[],{replaySafe:true,operation:role+"_seal_verify"}))[0];
+          assert.ok(m&&m.digest===digest&&m.restore_at===restoreAt,"restored seal mismatch "+role);
+        }
+        await verifySeededState({one});break;
+      }catch(e){if(attempt>=12)throw e;await new Promise(r=>setTimeout(r,10000));}
+    }
+    report.checks.seed={mode:"restored",digest,restoreAt:timestamp};save();
+    console.log("Sealed full-size fixture restored from",timestamp);
+    return;
+  }
+  // Reseed: replace only the exact persistent seed databases.
+  for(const role of SEED_ROLES){
+    const id=found[role];
+    if(id){
+      const d=await api("GET","/d1/database/"+id,d1Token,undefined,true);
+      if(d){assert.equal(d.name,seedDatabaseName(role));await api("DELETE","/d1/database/"+id,d1Token,undefined,true,{replaySafe:true,operation:"seed_replace_delete"});}
+    }
+    const d=await api("POST","/d1/database",d1Token,{name:seedDatabaseName(role),primary_location_hint:"enam"});
+    assert.equal(d.name,seedDatabaseName(role));assert.match(d.uuid||"",/^[a-f0-9-]{36}$/);
+    state.databases[role]=d.uuid;persist();
+  }
+  console.log("Seeding full-size synthetic catalog once; later runs restore it");
+  await seedFullFixture({sql,one,progress:p=>{report.checks.seedProgress=p;save();console.log("Synthetic seed checkpoint",JSON.stringify(p));}});
+  await verifySeededState({one});
+  // Seal: every database records the same restore point, taken after the
+  // seal is written and before this run's first mutation.
+  const restoreAt=Date.now()+60000;
+  for(const role of SEED_ROLES){
+    await sql(role,MARKER_SCHEMA);
+    await sql(role,"INSERT INTO cove_workload_seed_marker VALUES(1,?,?)",[digest,restoreAt]);
+  }
+  await new Promise(r=>setTimeout(r,Math.max(0,restoreAt-Date.now())+5000));
+  report.checks.seed={mode:"reseeded",digest,restoreAt:new Date(restoreAt).toISOString()};save();
+}
 async function cleanup(){
   apiDeadline=Date.now()+5*60000;
   const failures=[];
@@ -64,15 +130,8 @@ async function cleanup(){
       state.worker=false;persist();
     }catch{failures.push("worker");}
   }
-  if(!state.worker)for(const role of Object.keys(state.databases)){
-    try{
-      const path=pathOf(role),d=await api("GET",path,d1Token,undefined,true);
-      if(d){assert.equal(d.name,safeName(role));assert.equal(d.uuid,state.databases[role]);await api("DELETE",path,d1Token,undefined,true,{replaySafe:true,operation:"cleanup_database_delete"});}
-      assert.equal(await api("GET",path,d1Token,undefined,true),null);
-      delete state.databases[role];persist();
-    }catch{failures.push(role);}
-  }
-  report.cleanupVerified=!failures.length&&!state.worker&&Object.keys(state.databases).length===0;
+  // The sealed seed databases persist across runs; the next run restores them.
+  report.cleanupVerified=!failures.length&&!state.worker;
   report.cleanupFailures=failures;
   save();
   if(!report.cleanupVerified)throw Error("qa_cleanup_incomplete");
@@ -85,19 +144,15 @@ if(process.argv.includes("--cleanup")){
   save();
   try{
     assert.equal(Object.keys(state.databases).length,0);assert.equal(state.worker,false);
-    for(const role of ["source","catalog","reader"]){
-      const d=await api("POST","/d1/database",d1Token,{name:safeName(role),primary_location_hint:"enam"});
-      assert.equal(d.name,safeName(role));assert.match(d.uuid||"",/^[a-f0-9-]{36}$/);
-      assert.ok(!Object.values(state.databases).includes(d.uuid));
-      state.databases[role]=d.uuid;persist();
+    await seededDatabases();
+    for(const role of SEED_ROLES){
       const check=await api("GET",pathOf(role),d1Token);
-      assert.equal(check.name,safeName(role));assert.equal(check.uuid,d.uuid);
+      assert.equal(check.name,seedDatabaseName(role));assert.equal(check.uuid,state.databases[role]);
     }
     await build({entryPoints:["scripts/staging/workload-native.worker.mjs"],bundle:true,format:"esm",platform:"browser",target:"es2022",outfile:dir+"/worker.mjs"});
     const runKey=randomBytes(32).toString("hex"),expires=Date.now()+62*60000;
     apiDeadline=Math.min(apiDeadline,expires-120000);
-    await sql("source",MAILBOX_SCHEMA);
-    const config={name,account_id:account,main:"worker.mjs",compatibility_date:"2026-11-15",workers_dev:false,preview_urls:false,routes:[],observability:{enabled:false},vars:{QA_ONLY:"1",EXPIRES:String(expires),QA_RUN_KEY:runKey},d1_databases:Object.entries(state.databases).map(([role,database_id])=>({binding:role.toUpperCase(),database_id,database_name:safeName(role)}))};
+    const config={name,account_id:account,main:"worker.mjs",compatibility_date:"2026-11-15",workers_dev:false,preview_urls:false,routes:[],observability:{enabled:false},vars:{QA_ONLY:"1",EXPIRES:String(expires),QA_RUN_KEY:runKey},d1_databases:Object.entries(state.databases).map(([role,database_id])=>({binding:role.toUpperCase(),database_id,database_name:seedDatabaseName(role)}))};
     writeFileSync(dir+"/wrangler.jsonc",JSON.stringify(config),{mode:0o600});
     // Track before deployment: cleanup is run-scoped even if Wrangler returns an error.
     state.worker=true;persist();
@@ -139,42 +194,7 @@ if(process.argv.includes("--cleanup")){
     };
     const ready=await call("/ready");assert.deepEqual(ready,{ready:true,protocol:MAILBOX_PROTOCOL});
     report.checks.transport.nativeScheduledReady=true;save();
-    console.log("Private scheduled native bindings verified; seeding full-size synthetic catalog");
-    for(const role of ["source","catalog"]){
-      await sql(role,catalog("0001_candidate.sql"));await sql(role,DIMENSIONS);
-      for(let lo=1;lo<=DOCUMENTS;lo+=SEED_BATCH){
-        const hi=Math.min(lo+SEED_BATCH-1,DOCUMENTS);
-        await sql(role,seedBatch(lo,hi),[],{replaySafe:true,operation:"seed_"+role+"_"+lo+"_"+hi});
-        // Spread D1 CPU/memory use across time windows.
-        await new Promise(r=>setTimeout(r,750));
-        if(hi===DOCUMENTS||hi%10000===0){
-          report.checks.seedProgress={role,through:hi,total:DOCUMENTS};save();
-          console.log("Synthetic seed checkpoint",JSON.stringify(report.checks.seedProgress));
-        }
-      }
-      await verifySeed(query=>one(role,query));
-    }
-    await sql("source","ALTER TABLE asset_versions ADD COLUMN asset_id TEXT");
-    await sql("source",ACTIVITY_SOURCE_SCHEMA);
-    await sql("source",catalog("0002_source_revision.sql"));
-    await sql("source",catalog("0006_source_document_delta.sql"));
-    await sql("source",reader("0004_activity_source.sql"));
-    const stamp=await one("source","SELECT epoch,revision FROM cove_query_revision");
-    await sql("catalog",catalog("0004_candidate_summary.sql"));
-    await sql("catalog","UPDATE cove_query_build SET state='verified',source_epoch=?,source_revision=0,verified_at=1 WHERE singleton=1",[stamp.epoch]);
-    await sql("catalog",catalog("0003_candidate_seal.sql"));await sql("catalog",catalog("0005_revision_refresh.sql"));await sql("catalog",catalog("0007_target_document_delta.sql"));
-    await sql("catalog",catalog("0008_target_filter_indexes.sql"));
-    await sql("catalog",catalog("0009_language_category_summary.sql"));
-    await sql("reader",reader("0001_target.sql"));
-    await sql("reader","UPDATE cove_reader_cutover SET state='active',verified_at=1");
-    await sql("reader",reader("0003_activity_target.sql"));
-    await sql("source",reader("0005_projection_source.sql"));
-    await sql("reader",reader("0006_projection_target.sql"));
-    const readerStamp=await one("source","SELECT epoch FROM cove_reader_revision");
-    await sql("reader","INSERT INTO cove_reader_projection VALUES(1,?,0,'candidate')",[readerStamp.epoch]);
-    const initialLanguage=await one("catalog","SELECT categories,source_revision FROM cove_query_language_categories WHERE language='en'");
-    assert.equal(initialLanguage.source_revision,0);
-    assert.deepEqual(JSON.parse(initialLanguage.categories),[{value:"Fiction",count:DOCUMENTS}]);
+    console.log("Private scheduled native bindings verified on the sealed full-size fixture");
     report.checks.fullSizeSeed=DOCUMENTS;save();
     console.log("Full-size fixture seeded; beginning native D1 acceptance");
     // Record an actual native current-generation tick before any mutation.

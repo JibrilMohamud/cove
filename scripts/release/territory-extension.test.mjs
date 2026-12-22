@@ -331,3 +331,51 @@ test("a page applies in bounded time against a production-sized store and skips 
     countries.length + 1,
   );
 });
+
+test("each page reports its SQL billing units so the release can stop a runaway page", async () => {
+  const s = storage();
+  // Durable Object cursors carry rowsRead/rowsWritten; meter them here.
+  let statements = 0;
+  const metered = {
+    exec(query, ...binds) {
+      const cursor = s.sql.exec(query, ...binds);
+      statements++;
+      return { toArray: () => cursor.toArray(), rowsRead: 3, rowsWritten: 2 };
+    },
+  };
+  const records = ["11", "12"].map((sourceId) => ({
+    sourceId,
+    recordSha256: hash("a"),
+    contributors: [person("Old, Author", 1800)],
+  }));
+  ext.createTerritoryExtensionSchema(s.sql);
+  const r = await ext.applyTerritoryExtensions(
+    metered,
+    (fn) => s.transactionSync(fn),
+    { catalogSha256: hash("c"), records },
+    at2026,
+  );
+  // Schema creation is not metered; every data statement is.
+  const dataStatements = statements - 3;
+  assert.ok(dataStatements > 2);
+  assert.equal(r.rowsRead, dataStatements * 3);
+  assert.equal(r.rowsWritten, dataStatements * 2);
+});
+
+test("per-title statements use indexes, never a scan that grows with the store", () => {
+  const s = storage();
+  ext.createTerritoryExtensionSchema(s.sql);
+  const plan = (q) =>
+    s.db
+      .prepare("EXPLAIN QUERY PLAN " + q)
+      .all("1")
+      .map((r) => r.detail)
+      .join(" | ");
+  const del = plan("DELETE FROM cove_territory_extensions WHERE source_id=?");
+  assert.match(del, /USING (COVERING )?INDEX cove_territory_extensions_source/, del);
+  const facts = plan(
+    "SELECT f.source_id,f.determination_sha256 FROM json_each(?) j JOIN cove_territory_extension_facts f ON f.source_id=j.value",
+  );
+  assert.match(facts, /SEARCH f USING PRIMARY KEY/, facts);
+  assert.doesNotMatch(facts, /SCAN f\b/, facts);
+});

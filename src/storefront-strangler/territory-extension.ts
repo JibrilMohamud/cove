@@ -130,16 +130,28 @@ export async function applyTerritoryExtensions(
       determinationSha256,
     });
   }
+  // Every statement is metered with the cursor's billing counters so the
+  // release can stop a page whose cost is not proportional to its size (an
+  // unindexed scan per title once read 42.8B rows in one refresh).
+  let rowsRead = 0,
+    rowsWritten = 0;
+  const run = <T = Record<string, unknown>>(
+    query: string,
+    ...binds: (string | number | null)[]
+  ) => {
+    const cursor = sql.exec<T>(query, ...binds);
+    const out = cursor.toArray();
+    rowsRead += cursor.rowsRead ?? 0;
+    rowsWritten += cursor.rowsWritten ?? 0;
+    return out;
+  };
   // A title whose record, rules and result are unchanged is not rewritten, so
   // a later catalog dump only touches titles whose facts actually changed.
   const current = new Map(
-    sql
-      .exec<{ source_id: string; determination_sha256: string }>(
-        "SELECT f.source_id,f.determination_sha256 FROM json_each(?) j JOIN cove_territory_extension_facts f ON f.source_id=j.value",
-        JSON.stringify(rows.map((r) => r.sourceId)),
-      )
-      .toArray()
-      .map((x) => [x.source_id, x.determination_sha256]),
+    run<{ source_id: string; determination_sha256: string }>(
+      "SELECT f.source_id,f.determination_sha256 FROM json_each(?) j JOIN cove_territory_extension_facts f ON f.source_id=j.value",
+      JSON.stringify(rows.map((r) => r.sourceId)),
+    ).map((x) => [x.source_id, x.determination_sha256]),
   );
   let cleared = 0,
     undecidable = 0,
@@ -152,10 +164,10 @@ export async function applyTerritoryExtensions(
         unchanged++;
         continue;
       }
-      sql.exec("DELETE FROM cove_territory_extensions WHERE source_id=?", r.sourceId);
+      run("DELETE FROM cove_territory_extensions WHERE source_id=?", r.sourceId);
       for (const t of r.determination.territories)
-        sql.exec("INSERT INTO cove_territory_extensions VALUES(?,?)", t, r.sourceId);
-      sql.exec(
+        run("INSERT INTO cove_territory_extensions VALUES(?,?)", t, r.sourceId);
+      run(
         "INSERT OR REPLACE INTO cove_territory_extension_facts VALUES(?,?,?,?,?,?,?,?,?,?)",
         r.sourceId,
         TERRITORY_RULES_VERSION,
@@ -178,6 +190,8 @@ export async function applyTerritoryExtensions(
     cleared,
     undecidable,
     unchanged,
+    rowsRead,
+    rowsWritten,
   };
 }
 
