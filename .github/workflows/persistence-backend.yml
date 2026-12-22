@@ -58,6 +58,9 @@ on:
       - "scripts/check-social-pagination.mjs"
       - "scripts/check-compute-budget.mjs"
       - "scripts/check-matching-engine.mjs"
+      - "scripts/check-music-intensity.mjs"
+      - "scripts/check-reader-pace.mjs"
+      - "src/features/fore/music-intensity.ts"
       - "scripts/matching/**"
       - "scripts/check-store.mjs"
       - "drizzle/*.sql"
@@ -117,6 +120,9 @@ on:
       - "scripts/check-social-pagination.mjs"
       - "scripts/check-compute-budget.mjs"
       - "scripts/check-matching-engine.mjs"
+      - "scripts/check-music-intensity.mjs"
+      - "scripts/check-reader-pace.mjs"
+      - "src/features/fore/music-intensity.ts"
       - "scripts/matching/**"
       - "scripts/check-store.mjs"
       - "drizzle/*.sql"
@@ -183,6 +189,10 @@ jobs:
         run: npm run test:persistence-backend
       - name: Soundtrack library rights and delivery regressions
         run: npm run test:soundtracks
+      - name: Reading intensity matches its SQL backfill
+        run: node scripts/check-music-intensity.mjs
+      - name: Reader pace retimes soundtrack playlists
+        run: node scripts/check-reader-pace.mjs
       - name: Literary profiles, evidence and chapter-matching regressions
         run: npm run test:literary-profiles
       - name: Core reading delivery and live rights reliability

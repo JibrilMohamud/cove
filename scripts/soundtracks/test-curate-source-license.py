@@ -280,6 +280,68 @@ class SoundtrackCurationTests(unittest.TestCase):
         curator.run(args,c,lambda _:self.fail("Dry run cannot fetch audio"))
         self.assertIn("automation=1",c.paths[0])
 
+    def test_performer_first_titles_need_matching_artist_credit(self):
+        title="Hankyung Arte Philharmonic - Mendelssohn's Violin Concerto in E minor, Op. 64, MWV O 14 - II. Andante"
+        profile,_=curator.choose_candidate(candidate(title=title,performer="Hankyung Arte Philharmonic"))
+        self.assertEqual((profile["composer"],profile["performer"]),("Felix Mendelssohn","Hankyung Arte Philharmonic"))
+        profile,_=curator.choose_candidate(candidate(title="Daniel Blanch - Franz Schubert - Fantasy in C major D760 - II Adagio",performer="Daniel Blanch"))
+        self.assertEqual(profile["composer"],"Franz Schubert")
+        for performer in ("Felix Mendelssohn","Some other orchestra",""):
+            profile,reason=curator.choose_candidate(candidate(title=title,performer=performer))
+            self.assertIsNone(profile,performer)
+        profile,_=curator.choose_candidate(candidate(title="FAE Piano cafe - C.P.E. Bach's Solfeggietto",performer="FAE Piano cafe"))
+        self.assertEqual(profile["composer"],"Carl Philipp Emanuel Bach","C. P. E. Bach is never J. S. Bach")
+        # Unknown or post-1925 composers stay held.
+        for title in ("Some Ensemble - Rachmaninoff's Vocalise","Some Ensemble - Albinoni's Adagio"):
+            profile,reason=curator.choose_candidate(candidate(title=title,performer="Some Ensemble"))
+            self.assertIsNone(profile,title)
+        # Re-scorings and vocal works never pass, whoever performs them.
+        for title in ("Paul De Bra - Schubert's Ave Maria, D.839","Paul De Bra - Mendelssohn's Op. 34, No. 2 (accordion orchestra)",
+                      "Quartet X - Chopin's Piano Concerto no. 1, Op. 11 (string quartet)"):
+            profile,_=curator.choose_candidate(candidate(title=title,performer=title.split(" - ")[0]))
+            self.assertIsNone(profile,title)
+
+    def test_role_lists_name_the_single_performer(self):
+        self.assertEqual(curator.credited_performer("Johann Sebastian Bach (composer), Martha Goldstein (musician)","Johann Sebastian Bach"),"Martha Goldstein")
+        duo=curator.credited_performer("A Person (pianist), B Person (violinist)","Johann Sebastian Bach")
+        self.assertTrue(duo and "A Person" in duo and "B Person" in duo,"two performers keep a joint credit")
+        self.assertIsNone(curator.credited_performer("Johann Sebastian Bach (composer), Someone (uploader)","Johann Sebastian Bach"))
+
+    def test_expanded_composers_only_via_corroborated_paths(self):
+        # Composer-first titles keep the narrow list: a trailing title
+        # performer is not cross-checked on that path.
+        profile,reason=curator.choose_candidate(candidate(title="Dvorak - Serenade for Strings Op. 22 - Larghetto",performer="Some Orchestra"))
+        self.assertIsNone(profile)
+        self.assertEqual(curator.historically_identified("Antonín Dvořák"),"romantic")
+        self.assertIsNone(curator.historically_identified("Sergei Rachmaninoff"))
+        row=candidate(title="Dvorak - Serenade for Strings Op. 22 - Larghetto",performer="Antonín Dvořák",
+                      automated_triage_reason="composer not in narrow sourced-title mapping")
+        evidence={"policy":"commons-file-credit-v1"}
+        profile,reason,_=curator.reconciled_candidate(row,lambda _:({"composer":"Antonín Dvořák","performer":"Prague Strings","evidence":evidence},""))
+        self.assertEqual((profile["composer"],profile["performer"]),("Antonín Dvořák","Prague Strings"))
+
+    def test_full_queue_scan_rotates_commons_lookups(self):
+        rows=[candidate(id="cm_%d"%n,title="Unmapped piece %d"%n,performer="",
+                        automated_triage_reason="composer not in narrow sourced-title mapping") for n in range(16)]
+        looked=[]
+        original=curator.reconciled_candidate
+        curator.reconciled_candidate=lambda row,fetcher=None:(looked.append(row["id"]) or (None,"commons_no_explicit_role_evidence",row))
+        class Client:
+            def __init__(self):self.paths=[]
+            def call(self,path,body=None):
+                self.paths.append(path)
+                return {"records":rows,"nextCursor":None}
+        try:
+            c=Client()
+            args=SimpleNamespace(max_scan=2500,max_tracks=8,max_triage=0,max_enrich=96,max_mib=160,max_minutes=20,
+                apply=False,approve_source_license=False,reconsider_triaged=True)
+            curator.run(args,c,lambda _:self.fail("no audio"))
+        finally:
+            curator.reconciled_candidate=original
+        self.assertNotIn("shard=",c.paths[0])
+        self.assertEqual(len(looked),2,"one eighth of the queue is looked up each hour")
+        self.assertEqual(len({curator.lookup_slice(i) for i in looked}),1)
+
     def test_media_download_is_pinned_and_checksum_checked(self):
         for value in (
             'http://upload.wikimedia.org/wikipedia/commons/a.ogg',
