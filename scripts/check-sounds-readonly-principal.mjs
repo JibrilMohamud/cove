@@ -15,7 +15,9 @@ for (const file of [
   assert.deepEqual(config.services, [{ binding: "COVE_CANONICAL_READONLY", service }]);
   assert.equal(config.vars.COVE_CANONICAL_READONLY_RPC, "1");
   assert.equal(config.vars.COVE_SOUNDS_MARKETS, "US");
-  assert.deepEqual(config.triggers.crons, ["11 * * * *"], "Preserve hourly publication");
+  // Twice an hour: snapshots live 75 minutes, so one failed or skipped run is
+  // covered by the next instead of taking station discovery offline.
+  assert.deepEqual(config.triggers.crons, ["11,41 * * * *"], "Preserve half-hourly publication");
   assert.equal(config.r2_buckets[0].bucket_name, "cove-sounds-private-presentation");
   assert.equal(config.kv_namespaces[0].id, "544267f3cf604c1d8976f1b06d258e24");
 }
@@ -58,6 +60,18 @@ assert.ok(
   emergency.includes("node scripts/release/verify-temporary-worker-maintenance.mjs sounds-disable"),
 );
 assert.ok(emergency.includes("secrets.COVE_CF_PROD_MAINTENANCE_TOKEN"));
+const publisherDeploy = workflow.split("  private-sounds-publisher-deploy:")[1];
+assert.ok(publisherDeploy, "Publisher deploy job required");
+assert.ok(
+  publisherDeploy.includes(
+    "node scripts/release/verify-temporary-worker-maintenance.mjs sounds-publisher",
+  ),
+);
+assert.match(
+  publisherDeploy,
+  /wrangler deploy --config wrangler\.sounds-publication\.prod-isolated\.jsonc/,
+);
+assert.doesNotMatch(publisherDeploy, /secret put|prod-disabled|d1 execute|d1 migrations/);
 assert.ok(workflow.includes("secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN"));
 assert.ok(workflow.includes("inputs.disable_private_sounds == true"));
 assert.ok(!workflow.includes("run: node scripts/staging/seed-cove-sounds-private.mjs"));

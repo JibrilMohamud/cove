@@ -18,7 +18,7 @@ async function load(entryPoint) {
 }
 const { SOUNDS_SCHEMA, soundsKey, validateSoundsSnapshot, getSoundsSnapshot, handleSoundsSnapshot } =
   await load("src/features/fore/cove-sounds-snapshot.server.ts");
-const { publishCoveSounds, withTransientD1PublicationRetry } = await load("src/storefront-strangler/sounds-publication.worker.ts");
+const { publishCoveSounds, withTransientD1PublicationRetry, titleMatch } = await load("src/storefront-strangler/sounds-publication.worker.ts");
 const at = Date.now();
 const recording = {
   id: "cm_7", title: "Gothic Nocturne", composer: "Composer", performer: "Performer",
@@ -182,6 +182,28 @@ await assert.rejects(
   /overloaded/,
 );
 assert.equal(persistentAttempts, 3, "Bounded retries must fail closed");
+// A cold-cache read that hits the read service's 8 s timeout, or an upstream
+// 5xx, is retried: one such failure used to take station discovery offline.
+for (const transient of [
+  Object.assign(Error("The operation was aborted due to timeout"), { name: "TimeoutError" }),
+  Error("Canonical read unavailable: HTTP 503 code 7500"),
+  Error("Canonical read unavailable: HTTP 429 code unknown"),
+]) {
+  let tries = 0;
+  assert.equal(await withTransientD1PublicationRetry(async () => {
+    if (++tries < 2) throw transient;
+    return "published";
+  }, async () => {}), "published", transient.message);
+  assert.equal(tries, 2);
+}
+let deniedRead = 0;
+await assert.rejects(() => withTransientD1PublicationRetry(async () => {
+  deniedRead++; throw Error("Canonical read unavailable: HTTP 403 code 10000");
+}, async () => {}), /HTTP 403/);
+assert.equal(deniedRead, 1, "Authorization failures are not transient");
+// Seed titles reach the full-text index as exact, escaped title phrases.
+assert.equal(titleMatch(["Dracula", 'A "Quoted" Tale']), 'title:"Dracula" OR title:"A ""Quoted"" Tale"');
+assert.throws(() => titleMatch([]), /Invalid/);
 assert.equal(published.length, 1);
 assert.equal(published[0].stations, 6);
 assert.equal(writes.size, 6);

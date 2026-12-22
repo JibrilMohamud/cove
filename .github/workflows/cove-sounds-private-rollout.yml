@@ -32,6 +32,11 @@ on:
         required: true
         type: boolean
         default: false
+      deploy_private_sounds_publisher:
+        description: "Deploy the reviewed private Sounds publisher Worker only (needs the maintenance token scoped to cove-sounds-publication)."
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 # Exactly one production backend mutation at a time, including the existing
@@ -79,6 +84,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       inputs.confirm_private_sounds == true &&
       inputs.disable_private_sounds == false &&
+      inputs.deploy_private_sounds_publisher != true &&
       inputs.reviewed_main_sha == github.sha
     environment: cove-production-release-audit
     runs-on: ubuntu-latest
@@ -165,3 +171,51 @@ jobs:
           node scripts/build-storefront-strangler.mjs
           printf '0' | npm exec --yes --package=wrangler@4.151.0 -- wrangler secret put COVE_SOUNDS_SNAPSHOT_ENABLED --name cove-persistence-backend
           npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --config wrangler.sounds-publication.prod-disabled.jsonc
+  private-sounds-publisher-deploy:
+    # Replaces only the advisory snapshot publisher. It has no native D1, no
+    # route and no rights authority; serving re-checks every track and book.
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm_private_sounds == true &&
+      inputs.disable_private_sounds == false &&
+      inputs.deploy_private_sounds_publisher == true &&
+      inputs.reviewed_main_sha == github.sha
+    concurrency:
+      group: cove-exclusive-real-primary-cold-acceptance
+      queue: max
+      cancel-in-progress: false
+    environment: cove-production-release-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+      COVE_CF_PROD_MAINTENANCE_TOKEN: ${{ secrets.COVE_CF_PROD_MAINTENANCE_TOKEN }}
+      COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN: ${{ secrets.COVE_CF_ACCOUNT_TOKEN_INVENTORY_READ_TOKEN }}
+      CLOUDFLARE_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22", cache: npm }
+      - name: Require exact main and expiring authorization for only the Sounds publisher
+        env:
+          EXPECTED_SHA: ${{ inputs.reviewed_main_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$DISPATCH_SHA" = "$EXPECTED_SHA"
+          node scripts/release/verify-temporary-worker-maintenance.mjs sounds-publisher
+      - run: npm ci --no-audit --no-fund
+      - name: Prove publisher semantics before deploying
+        run: |
+          node scripts/check-sounds-readonly-principal.mjs
+          node scripts/check-cove-sounds-snapshot.mjs
+          node scripts/test-production-writer-topology.mjs
+      - name: Deploy the active private publisher (no native D1, no route)
+        run: |
+          node scripts/build-storefront-strangler.mjs
+          npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --config wrangler.sounds-publication.prod-isolated.jsonc

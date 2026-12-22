@@ -98,7 +98,7 @@ export async function inspectSoundsStorage({
   const schedule = await metadata("/workers/scripts/cove-sounds-publication/schedules");
   assert.deepEqual(
     schedule.schedules.map((s) => s.cron),
-    ["11 * * * *"],
+    ["11,41 * * * *"],
   );
   const rows = [];
   for (const slug of soundsSlugs) {
