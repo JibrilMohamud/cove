@@ -13,6 +13,10 @@ import urllib.request
 from html.parser import HTMLParser
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+# Structured data on this exact Commons file (its MediaInfo entity M<pageid>):
+# P175 performer, P86 composer. Values must be Wikidata items, never free text.
+STRUCTURED_ROLES = {"performer": "P175", "composer": "P86"}
 AGENT = "CoveOpenLicenseCurator/1.0 (https://cove-puce-theta.vercel.app/help)"
 BLOCK = re.compile(
     r"(?i)(?:\b(?:by[-_ ]?nc(?:[-_/ .]|\b)|non[- ]?commercial|no[- ]?derivatives|by[-_ ]?nd(?:[-_/ .]|\b)|"
@@ -79,7 +83,36 @@ def extract_role(text, role):
     distinct = {normalized(c) for c in candidates}
     return candidates[0] if len(distinct) == 1 and candidates else None
 
-def inspect_commons_file(row, response):
+def structured_roles(entity, labels):
+    """Roles stated in a file's Commons structured data, or None.
+
+    entity: the MediaInfo entity of this exact file. labels: English
+    Wikidata labels by item id. A role counts only when it has exactly one
+    non-deprecated statement whose value is an item with an English label;
+    "unknown value", "no value", several values or a missing label hold.
+    """
+    statements = entity.get("statements") or entity.get("claims") or {}
+    if not isinstance(statements, dict):
+        return None
+    found = {}
+    for role, prop in STRUCTURED_ROLES.items():
+        values = [st for st in statements.get(prop, []) if isinstance(st, dict) and st.get("rank") != "deprecated"]
+        if not values:
+            continue
+        if len(values) != 1:
+            return None
+        snak = values[0].get("mainsnak") or {}
+        value = (snak.get("datavalue") or {}).get("value") or {}
+        qid = value.get("id") if isinstance(value, dict) else None
+        if snak.get("snaktype") != "value" or not re.fullmatch(r"Q[1-9]\d{0,10}", str(qid or "")):
+            return None
+        name = decode_name(labels.get(qid) or "")
+        if not name:
+            return None
+        found[role] = {"name": name, "item": qid, "statement": str(values[0].get("id") or "")[:120]}
+    return found or None
+
+def inspect_commons_file(row, response, structured=None):
     """Return attested creator corrections with evidence, or an explicit hold.
 
     A changed original/source license is terminal for this exact task.
@@ -126,6 +159,13 @@ def inspect_commons_file(row, response):
     if not composer:
         match = re.search(r"(?im)^\|\s*composer\s*=\s*([^\n|{}]+)$", wiki)
         composer = decode_name(match.group(1)) if match else None
+    from_structured = None
+    if not composer and not performer and structured is not None and page.get("pageid"):
+        # Only when the description and wikitext carry no labelled role.
+        from_structured = structured(int(page["pageid"]))
+        if from_structured:
+            composer = (from_structured.get("composer") or {}).get("name")
+            performer = (from_structured.get("performer") or {}).get("name")
     if not composer and not performer:
         return {}, "commons_no_explicit_role_evidence"
     if composer and performer and normalized(composer) == normalized(performer):
@@ -143,8 +183,45 @@ def inspect_commons_file(row, response):
         "composer": composer,
         "performer": performer,
     }
+    if from_structured:
+        evidence["structuredData"] = {"entity": "M" + str(int(page["pageid"])), **{
+            role: {"item": v["item"], "statement": v["statement"]} for role, v in from_structured.items()}}
     evidence["evidenceSha256"] = hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
     return {"composer":composer, "performer":performer, "evidence":evidence}, ""
+
+def _get_json(opener, url, params, limit=300000):
+    request = urllib.request.Request(url+"?"+urllib.parse.urlencode(params),headers={"User-Agent":AGENT,"Api-User-Agent":AGENT,"Accept":"application/json"})
+    with opener.open(request,timeout=20) as response:
+        if response.status != 200:
+            raise ValueError("Wikimedia source unavailable")
+        payload = response.read(limit)
+        if len(payload) >= limit:
+            raise ValueError("Wikimedia response too large")
+    return json.loads(payload)
+
+def structured_lookup(opener):
+    """Fetch M<pageid> from Commons, then English labels of its role items."""
+    def lookup(pageid):
+        mid = "M" + str(pageid)
+        data = _get_json(opener, COMMONS_API, {"action":"wbgetentities","format":"json","ids":mid,"maxlag":"5"})
+        entity = (data.get("entities") or {}).get(mid) or {}
+        if entity.get("id") != mid or "missing" in entity:
+            return None
+        statements = entity.get("statements") or {}
+        items = set()
+        for prop in STRUCTURED_ROLES.values():
+            for st in statements.get(prop, []) if isinstance(statements, dict) else []:
+                value = ((st.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                if isinstance(value, dict) and re.fullmatch(r"Q[1-9]\d{0,10}", str(value.get("id") or "")):
+                    items.add(value["id"])
+        if not items or len(items) > 10:
+            return None
+        found = _get_json(opener, WIKIDATA_API, {"action":"wbgetentities","format":"json","ids":"|".join(sorted(items)),
+                                                 "props":"labels","languages":"en","maxlag":"5"})
+        labels = {qid: ((e.get("labels") or {}).get("en") or {}).get("value", "")
+                  for qid, e in (found.get("entities") or {}).items() if isinstance(e, dict)}
+        return structured_roles(entity, labels)
+    return lookup
 
 def query_commons(row, opener=None):
     if opener is None:
@@ -164,7 +241,7 @@ def query_commons(row, opener=None):
         payload = response.read(300000)
         if len(payload) >= 300000:
             raise ValueError("Commons response too large")
-    return inspect_commons_file(row,json.loads(payload))
+    return inspect_commons_file(row,json.loads(payload),structured_lookup(opener))
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):

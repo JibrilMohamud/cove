@@ -92,6 +92,81 @@ class CommonsSourceReconciliation(unittest.TestCase):
         data,why=meta.inspect_commons_file(row,event)
         self.assertEqual(data,{})
         self.assertEqual(why,"commons_no_explicit_role_evidence")
+    def test_structured_data_roles_are_used_only_when_text_has_none(self):
+        def stmt(qid,rank="normal",snaktype="value",sid="M1$abc"):
+            snak={"snaktype":snaktype}
+            if snaktype=="value": snak["datavalue"]={"value":{"entity-type":"item","id":qid},"type":"wikibase-entityid"}
+            return {"id":sid,"rank":rank,"mainsnak":snak}
+        labels={"Q255":"Ludwig van Beethoven","Q999":"Martha Goldstein","Q998":"Other Person"}
+        entity={"statements":{"P86":[stmt("Q255")],"P175":[stmt("Q999")]}}
+        roles=meta.structured_roles(entity,labels)
+        self.assertEqual((roles["composer"]["name"],roles["performer"]["name"]),("Ludwig van Beethoven","Martha Goldstein"))
+        # Holds: several performers, unknown value, missing label, non-item.
+        for bad in ({"P175":[stmt("Q999"),stmt("Q998",sid="M1$def")]},
+                    {"P175":[stmt(None,snaktype="somevalue")]},
+                    {"P175":[stmt("Q12345")]},
+                    {"P175":[{"mainsnak":{"snaktype":"value","datavalue":{"value":"Martha Goldstein"}}}]}):
+            self.assertIsNone(meta.structured_roles({"statements":bad},labels),bad)
+        # Deprecated statements are ignored, not counted.
+        self.assertEqual(meta.structured_roles({"statements":{"P175":[stmt("Q998",rank="deprecated",sid="x"),stmt("Q999")]}},labels)["performer"]["name"],"Martha Goldstein")
+        self.assertIsNone(meta.structured_roles({"statements":{}},labels))
+
+        row=track(performer="Ludwig van Beethoven")
+        bare=source(row)
+        page=bare["query"]["pages"][0]
+        page["pageid"]=91234567
+        page["imageinfo"][0]["extmetadata"]["ImageDescription"]={"value":"A recording of the first sonata."}
+        page["imageinfo"][0]["extmetadata"]["Artist"]={"value":"Uploader123"}
+        asked=[]
+        def lookup(pageid):
+            asked.append(pageid)
+            return roles
+        result,problem=meta.inspect_commons_file(row,bare,lookup)
+        self.assertEqual(problem,"")
+        self.assertEqual(asked,[91234567])
+        self.assertEqual((result["composer"],result["performer"]),("Ludwig van Beethoven","Martha Goldstein"))
+        self.assertEqual(result["evidence"]["structuredData"]["entity"],"M91234567")
+        self.assertEqual(result["evidence"]["structuredData"]["performer"]["item"],"Q999")
+        # The curator applies its usual checks: known composer named in the title.
+        profile,reason,_=curate.reconciled_candidate(row,lambda r:meta.inspect_commons_file(r,bare,lookup))
+        self.assertEqual((profile["composer"],profile["performer"]),("Ludwig van Beethoven","Martha Goldstein"),reason)
+        # Text roles win; structured data is not consulted when text has one.
+        asked.clear()
+        _,problem=meta.inspect_commons_file(row,source(row),lookup)
+        self.assertEqual((problem,asked),("",[]))
+        # Changed licence or master still fails before structured data.
+        asked.clear()
+        changed=source(row,imageinfo=[dict(bare["query"]["pages"][0]["imageinfo"][0],sha1="b"*40)])
+        changed["query"]["pages"][0]["pageid"]=91234567
+        self.assertEqual(meta.inspect_commons_file(row,changed,lookup)[1],"commons_audio_master_changed")
+        self.assertEqual(asked,[])
+        # Nothing structured: the existing hold.
+        self.assertEqual(meta.inspect_commons_file(row,bare,lambda _:None)[1],"commons_no_explicit_role_evidence")
+        # Same performer and composer: held.
+        same={"composer":roles["composer"],"performer":dict(roles["composer"])}
+        self.assertEqual(meta.inspect_commons_file(row,bare,lambda _:same)[1],"commons_roles_not_distinct")
+
+    def test_structured_lookup_reads_only_wikimedia_apis(self):
+        import json as _json
+        calls=[]
+        class Resp:
+            status=200
+            def __init__(self,body):self.body=_json.dumps(body).encode()
+            def read(self,n):return self.body[:n]
+            def __enter__(self):return self
+            def __exit__(self,*a):return False
+        class Opener:
+            def open(self,req,timeout=None):
+                calls.append(req.full_url)
+                if "commons.wikimedia.org" in req.full_url:
+                    return Resp({"entities":{"M5":{"id":"M5","statements":{"P175":[{"id":"M5$1","rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":{"id":"Q999"}}}}]}}}})
+                return Resp({"entities":{"Q999":{"labels":{"en":{"value":"Martha Goldstein"}}}}})
+        roles=meta.structured_lookup(Opener())(5)
+        self.assertEqual(roles["performer"]["name"],"Martha Goldstein")
+        self.assertTrue(calls[0].startswith(meta.COMMONS_API+"?") and "ids=M5" in calls[0])
+        self.assertTrue(calls[1].startswith(meta.WIKIDATA_API+"?") and "ids=Q999" in calls[1] and "languages=en" in calls[1])
+        self.assertEqual(len(calls),2)
+
     def test_existing_known_good_source_path_unmodified(self):
         row=track(performer="musician: Martha Goldstein")
         first,issue=curate.choose_candidate(row)
