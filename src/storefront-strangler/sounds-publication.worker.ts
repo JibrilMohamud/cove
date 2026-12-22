@@ -60,6 +60,12 @@ function present(row: Row): CoveSoundsRecording | null {
   };
 }
 type BookRow = { id: string; title: string; author: string };
+/** FTS5 query matching any of the exact title phrases. */
+export function titleMatch(titles: string[]) {
+  if (!titles.length || titles.some((t) => !t.trim() || t.length > 200))
+    throw Error("Invalid Cove Sounds title seeds");
+  return titles.map((t) => 'title:"' + t.replace(/"/g, '""') + '"').join(" OR ");
+}
 /** Every SELECT is an advisory producer hint. Authorization stays at serving time. */
 export async function publishCoveSounds(env: Env, at = Date.now()) {
   if (env.COVE_SOUNDS_PUBLICATION_ENABLED !== "1") throw Error("sounds_publication_disabled");
@@ -100,17 +106,23 @@ export async function publishCoveSounds(env: Env, at = Date.now()) {
          FROM soundtrack_external_recordings
          WHERE status='ready' AND storage_key IS NOT NULL ORDER BY title,id LIMIT 300`,
       ).all<Row>();
+    // Title phrases go through the full-text index, then the exact title,
+    // status and author rules below. Without it every run scanned all
+    // ~82k products (164k rows, up to 7 s cold) and hit the 8 s read timeout.
     const editions = await source.prepare(
-        `SELECT p.id, e.title,
+        `WITH hits AS (SELECT product_id FROM catalog_search_fts
+           WHERE catalog_search_fts MATCH ? LIMIT 5000)
+         SELECT p.id, e.title,
            COALESCE((SELECT group_concat(c.name,' ') FROM edition_contributors ec
              JOIN contributors c ON c.id=ec.contributor_id
              WHERE ec.edition_id=e.id AND ec.role='author'),'') author
-         FROM editions e JOIN products p ON p.edition_id=e.id
+         FROM hits h JOIN products p ON p.id=h.product_id
+         JOIN editions e ON e.id=p.edition_id
          WHERE p.storefront_status='active' AND p.source_name<>'upload'
            AND e.release_status IN ('available','preorder')
            AND lower(e.title) IN (SELECT lower(value) FROM json_each(?))
          ORDER BY p.id LIMIT 160`,
-      ).bind(JSON.stringify(titles)).all<BookRow>();
+      ).bind(titleMatch(titles), JSON.stringify(titles)).all<BookRow>();
     const recordings = [...commons.results, ...external.results]
       .filter((row) => parse(row.territories_json, 100).some((x) => x === territory || (x === "*" && row.id.startsWith("cm_"))))
       .map(present).filter((row): row is CoveSoundsRecording => row !== null);
@@ -160,7 +172,11 @@ export async function publishCoveSounds(env: Env, at = Date.now()) {
   }
   return publication;
 }
-/** Retry only D1's transient rolling resource-window rejection.
+// Transient read failures: D1's rolling resource window, the read service's
+// 8 s timeout on a cold cache, and upstream 429/5xx. Reads are idempotent.
+const TRANSIENT =
+  /D1_(?:ERROR|DB).*overloaded|D1 DB is overloaded|Too many resources consumed within a 10 second window|aborted due to timeout|Canonical read unavailable: HTTP (?:429|5[0-9]{2})|Network connection lost/i;
+/** Retry only transient read failures (D1 overload, timeout, upstream 5xx).
  * This never retries legal, licensing, publishing or storage validation.
  * Every attempt recomputes the producer hints from fresh primary D1 reads;
  * playback and book purchases ALWAYS reauthorize independently. */
@@ -174,7 +190,7 @@ export async function withTransientD1PublicationRetry<T>(
     catch (error) {
       if (attempt === 2 ||
           !(error instanceof Error) ||
-          !/D1_(?:ERROR|DB).*overloaded|D1 DB is overloaded|Too many resources consumed within a 10 second window/i.test(error.message))
+          !(TRANSIENT.test(error.message) || error.name === "TimeoutError"))
         throw error;
       report(attempt + 1);
       // Wait past D1's rolling 10s resource window; do not hammer primary.
