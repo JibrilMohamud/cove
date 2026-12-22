@@ -1,3 +1,4 @@
+import { withReadingIntensity } from "./music-intensity";
 import { assessQuietReading } from "./quiet-reading-score";
 import type { CoveEnv } from "./api.server";
 import type { CoveIdentity } from "./auth.server";
@@ -325,6 +326,8 @@ export async function handleMusicProfiles(
     await env.BUCKET.put(key, JSON.stringify(report), {
       httpMetadata: { contentType: "application/json" },
     });
+    // The raw measurements stay in R2 above; matching uses reading intensity.
+    report = withReadingIntensity(report);
     const quietReading = assessQuietReading(
       report,
       r.has_vocals === null ? null : Boolean(r.has_vocals),

@@ -1,3 +1,4 @@
+import { POPULATION_PACE, atReaderPace, loadReaderPace } from "./reader-pace";
 import { z } from "zod/v3";
 import type { CoveEnv } from "./api.server";
 import type { CoveIdentity } from "./auth.server";
@@ -114,6 +115,20 @@ function scopedDuration(context: MatchingContext, spine: string | null) {
     return sumReadingDurations(sectionTimes.filter((v) => v !== null));
   return readingDuration(context.readingTime);
 }
+/** The unit the reading-time estimate counts; pace is measured in words. */
+function readingUnit(context: MatchingContext, spine: string | null) {
+  const unitOf = (raw: unknown) =>
+    raw && typeof raw === "object" && "unit" in raw
+      ? String((raw as { unit: unknown }).unit)
+      : "words";
+  if (spine !== null && context.sections.length)
+    return context.sections.every(
+      (s) => !s.reading_time_json || unitOf(JSON.parse(s.reading_time_json)) === "words",
+    )
+      ? "words"
+      : "other";
+  return unitOf(context.readingTime);
+}
 function arcSections(context: MatchingContext): ArcSection[] {
   return context.sections
     .map((s) => ({
@@ -161,7 +176,14 @@ export async function buildMatchingPlaylist(
     preferences.intensityCeiling,
   );
 
-  const duration = scopedDuration(context, spine);
+  // Signed-in readers' playlists follow their own measured reading pace;
+  // guests use the population estimate. Pace only applies to word-counted text.
+  const pace =
+    identity?.registered && readingUnit(context, spine) === "words"
+      ? await loadReaderPace(env.DB, identity.id, context.productId)
+      : POPULATION_PACE;
+  const estimated = scopedDuration(context, spine);
+  const duration = estimated ? atReaderPace(estimated, pace) : null;
   const ranker = await activeMatchingRanker(env);
   const model = {
     id: ranker?.id ?? "transparent_baseline_v1",
@@ -238,6 +260,7 @@ export async function buildMatchingPlaylist(
     book: context.fingerprint,
     literaryAnalysis: effective,
     readingDuration: duration,
+    pace,
     sections: context.sections.map((s) => [s.section_id, s.profile_json, s.reading_time_json]),
     scope: spine,
     model,
@@ -259,6 +282,7 @@ export async function buildMatchingPlaylist(
       effective: context.chapterFallback ? "book_fallback" : spine === null ? "book" : "chapter",
     },
     readingTime: duration,
+    readerPace: { source: pace.source, wordsPerMinute: pace.wordsPerMinute },
     retrieval: catalog.retrieval,
     excluded,
     matches: scored.slice(0, 30).map(({ recording, ...score }) => ({

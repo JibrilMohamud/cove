@@ -6,6 +6,8 @@ on:
     # Hourly bounded historical-original reconsideration while under 150 playable.
     # Share production-writer concurrency with all other curators.
     - cron: "11 * * * *"
+  # Owner-started sweep from main, e.g. after a reviewed rule change.
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -32,7 +34,7 @@ concurrency:
 
 jobs:
   recover:
-    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
+    if: github.repository == 'JibrilMohamud/cove' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -70,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/soundtracks/curate-source-license.py \
-            --reconsider-triaged --max-triage 0 --max-scan 500 --max-enrich 24 \
+            --reconsider-triaged --max-triage 0 --max-scan 2500 --max-enrich 96 \
             --max-tracks 12 --max-mib 160 --max-minutes 22 \
             --apply --approve-source-license --output soundtrack-reconsider-receipts.json
       - name: Convert and validate verified R2 recordings
