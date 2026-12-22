@@ -21,5 +21,5 @@
     "COVE_SOUNDS_PUBLICATION_ENABLED": "1",
     "COVE_SOUNDS_MARKETS": "US"
   },
-  "triggers": { "crons": ["11 * * * *"] }
+  "triggers": { "crons": ["11,41 * * * *"] }
 }

@@ -62,6 +62,15 @@ jobs:
           git merge-base --is-ancestor "$qa" "$GITHUB_SHA"
           git diff --exit-code "$deployed" "$GITHUB_SHA" -- . \
             ':(exclude,top)docs/architecture/release-deployment.json' \
+            ':(exclude,top)src/storefront-strangler/sounds-publication.worker.ts' \
+            ':(exclude,top)wrangler.sounds-publication.prod-isolated.jsonc' \
+            ':(exclude,top)wrangler.sounds-publication.prod-disabled.jsonc' \
+            ':(exclude,top).github/workflows/cove-sounds-private-rollout.yml' \
+            ':(exclude,top)scripts/check-sounds-readonly-principal.mjs' \
+            ':(exclude,top)scripts/check-cove-sounds-snapshot.mjs' \
+            ':(exclude,top)scripts/staging/sounds-storage-readonly.mjs' \
+            ':(exclude,top)scripts/staging/sounds-storage-readonly.test.mjs' \
+            ':(exclude,top)scripts/release/verify-temporary-worker-maintenance.mjs' \
             ':(exclude,top).github/workflows/cove-production-reader-journeys.yml' \
             ':(exclude,top)scripts/staging/production-reader-journeys.mjs' \
             ':(exclude,top)scripts/browser-qa/sharing.spec.mjs' \

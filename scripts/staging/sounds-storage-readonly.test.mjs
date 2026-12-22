@@ -46,7 +46,7 @@ function fixture(change = (record) => record, options = {}) {
         assert.equal(path, "/workers/scripts/cove-sounds-publication/schedules");
         return Response.json({
           success: true,
-          result: { schedules: [{ cron: options.cron || "11 * * * *" }] },
+          result: { schedules: [{ cron: options.cron || "11,41 * * * *" }] },
         });
       }
       assert.ok(

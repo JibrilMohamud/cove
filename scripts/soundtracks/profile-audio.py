@@ -161,6 +161,9 @@ def analyze(file,semantic_model=None):
     if loudness.returncode:raise ValueError('Loudness analysis failed')
     import re
     lra=re.findall(r'LRA:\s+([\d.]+) LU',loudness.stderr)
+    # signal.energy below is the legacy loudness+onset estimate. The server
+    # replaces it with loudness-independent reading intensity on completion
+    # (src/features/fore/music-intensity.ts); the raw report is archived as is.
     return dict(policy=POLICY,sourceSha1=qa['sourceSha1'],sha256=qa['sha256'],bytes=qa['bytes'],durationSeconds=duration,decodedFully=True,
         analyzer='cove-dsp-v1; '+qa['tool'],measuredAt=dt.datetime.now(dt.timezone.utc).isoformat(),
         loudness=dict(integratedLufs=qa['integratedLufs'],truePeakDbfs=qa['truePeakDbfs'],loudnessRangeLu=float(lra[-1]) if lra else 0,rmsDynamicRangeDb=round(dynamic,4)),

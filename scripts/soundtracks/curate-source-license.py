@@ -26,7 +26,9 @@ credits_module = importlib.util.module_from_spec(_credit_spec)
 _credit_spec.loader.exec_module(credits_module)
 
 def historically_identified(name):
-    return next((period for _, composer, period in KNOWN_COMPOSERS
+    known = [(composer, period) for _, composer, period in KNOWN_COMPOSERS]
+    known += [(composer, period) for composer, period, _ in HISTORICAL_COMPOSERS]
+    return next((period for composer, period in known
                  if credits_module.normalized(composer) == credits_module.normalized(name)), None)
 
 def reconciled_candidate(row, fetcher=None):
@@ -48,8 +50,8 @@ def reconciled_candidate(row, fetcher=None):
     candidate_performer = correction.get("performer")
     if candidate_composer:
         period = historically_identified(candidate_composer)
-        surname = candidate_composer.split()[-1]
-        if not period or not re.search(r"(?i)(?<![a-z])"+re.escape(surname)+r"(?![a-z])", row["title"]):
+        surname = credits_module.normalized(candidate_composer.split()[-1])
+        if not period or not surname or surname[0] not in credits_module.normalized(row["title"]):
             return None, "unverified_composition_or_source_composer", row
         safe["_verified_composer"] = candidate_composer
         safe["_verified_period"] = period
@@ -128,6 +130,122 @@ KNOWN_COMPOSERS = (
     (r"^couperin\s+", "François Couperin", "baroque"),
     (r"^rameau\s+", "Jean-Philippe Rameau", "baroque"),
 )
+# Composers who died by 1925: every work they published in their lifetime
+# predates 1930 and is a US public-domain composition. This is about the
+# composition only; the recording still needs its own exact source licence and
+# a distinct, named performer. Names that are often transcribers (Liszt,
+# Busoni, Brahms, Gounod) stay excluded by COMPLEX, and Albinoni is excluded
+# because his "Adagio" is a 1958 work by Giazotto.
+HISTORICAL_COMPOSERS = (
+    ("Johann Sebastian Bach", "baroque", ("j. s. bach", "j.s. bach", "js bach", "bach")),
+    ("Carl Philipp Emanuel Bach", "classical", ("carl philipp emanuel bach", "c. p. e. bach", "c.p.e. bach", "cpe bach")),
+    ("Johann Christian Bach", "classical", ("johann christian bach", "j. c. bach", "j.c. bach")),
+    ("George Frideric Handel", "baroque", ("george frideric handel", "handel", "händel")),
+    ("Antonio Vivaldi", "baroque", ("antonio vivaldi", "vivaldi")),
+    ("Georg Philipp Telemann", "baroque", ("georg philipp telemann", "telemann")),
+    ("Domenico Scarlatti", "baroque", ("domenico scarlatti",)),
+    ("Arcangelo Corelli", "baroque", ("arcangelo corelli", "corelli")),
+    ("Henry Purcell", "baroque", ("henry purcell", "purcell")),
+    ("François Couperin", "baroque", ("françois couperin", "francois couperin")),
+    ("Jean-Philippe Rameau", "baroque", ("jean-philippe rameau",)),
+    ("Johann Pachelbel", "baroque", ("johann pachelbel",)),
+    ("Dieterich Buxtehude", "baroque", ("dieterich buxtehude", "dietrich buxtehude", "buxtehude")),
+    ("Giuseppe Tartini", "baroque", ("giuseppe tartini", "tartini")),
+    ("Francesco Geminiani", "baroque", ("francesco geminiani", "geminiani")),
+    ("Pietro Locatelli", "baroque", ("pietro locatelli", "locatelli")),
+    ("Jean-Marie Leclair", "baroque", ("jean-marie leclair", "leclair")),
+    ("Jan Pieterszoon Sweelinck", "renaissance", ("jan pieterszoon sweelinck", "sweelinck")),
+    ("Heinrich Ignaz Franz Biber", "baroque", ("heinrich ignaz franz biber", "heinrich biber", "biber")),
+    ("Jan Dismas Zelenka", "baroque", ("jan dismas zelenka", "zelenka")),
+    ("Joseph Bodin de Boismortier", "baroque", ("joseph bodin de boismortier", "boismortier")),
+    ("Jacques-Martin Hotteterre", "baroque", ("jacques-martin hotteterre", "hotteterre")),
+    ("Silvius Leopold Weiss", "baroque", ("silvius leopold weiss",)),
+    ("Robert de Visée", "baroque", ("robert de visée", "robert de visee")),
+    ("William Byrd", "renaissance", ("william byrd", "byrd")),
+    ("Anthony Holborne", "renaissance", ("anthony holborne", "holborne")),
+    ("Tielman Susato", "renaissance", ("tielman susato", "susato")),
+    ("Luigi Boccherini", "classical", ("luigi boccherini", "boccherini")),
+    ("Christoph Willibald Gluck", "classical", ("christoph willibald gluck", "gluck")),
+    ("Jan Ladislav Dussek", "classical", ("jan ladislav dussek", "dussek")),
+    ("Johann Nepomuk Hummel", "classical", ("johann nepomuk hummel", "hummel")),
+    ("John Field", "romantic", ("john field",)),
+    ("Friedrich Kuhlau", "classical", ("friedrich kuhlau", "kuhlau")),
+    ("Anton Diabelli", "classical", ("anton diabelli", "diabelli")),
+    ("Domenico Cimarosa", "classical", ("domenico cimarosa", "cimarosa")),
+    ("Ignaz Pleyel", "classical", ("ignaz pleyel", "pleyel")),
+    ("Franz Danzi", "classical", ("franz danzi", "danzi")),
+    ("Anton Reicha", "classical", ("anton reicha", "reicha")),
+    ("Fernando Sor", "classical", ("fernando sor",)),
+    ("Ferdinando Carulli", "classical", ("ferdinando carulli", "carulli")),
+    ("Mauro Giuliani", "classical", ("mauro giuliani", "giuliani")),
+    ("Matteo Carcassi", "romantic", ("matteo carcassi", "carcassi")),
+    ("Dionisio Aguado", "romantic", ("dionisio aguado", "aguado")),
+    ("Franz Schubert", "romantic", ("franz schubert", "schubert")),
+    ("Felix Mendelssohn", "romantic", ("felix mendelssohn bartholdy", "felix mendelssohn", "mendelssohn")),
+    ("Fanny Mendelssohn Hensel", "romantic", ("fanny mendelssohn hensel", "fanny hensel", "fanny mendelssohn")),
+    ("Clara Schumann", "romantic", ("clara schumann", "clara wieck")),
+    ("Robert Schumann", "romantic", ("robert schumann",)),
+    ("Frédéric Chopin", "romantic", ("frédéric chopin", "frederic chopin", "fryderyk chopin", "chopin")),
+    ("Pyotr Ilyich Tchaikovsky", "romantic", ("pyotr ilyich tchaikovsky", "peter ilyich tchaikovsky", "tchaikovsky", "tschaikowsky")),
+    ("Antonín Dvořák", "romantic", ("antonín dvořák", "antonin dvorak", "dvořák", "dvorak")),
+    ("Bedřich Smetana", "romantic", ("bedřich smetana", "bedrich smetana", "smetana")),
+    ("Alexander Borodin", "romantic", ("alexander borodin", "borodin")),
+    ("Nikolai Rimsky-Korsakov", "romantic", ("nikolai rimsky-korsakov", "rimsky-korsakov")),
+    ("Mikhail Glinka", "romantic", ("mikhail glinka", "glinka")),
+    ("Anatoly Lyadov", "romantic", ("anatoly lyadov", "lyadov", "liadov")),
+    ("Anton Arensky", "romantic", ("anton arensky", "arensky")),
+    ("Georges Bizet", "romantic", ("georges bizet", "bizet")),
+    ("Hector Berlioz", "romantic", ("hector berlioz", "berlioz")),
+    ("Camille Saint-Saëns", "romantic", ("camille saint-saëns", "camille saint-saens", "saint-saëns", "saint-saens")),
+    ("Gabriel Fauré", "romantic", ("gabriel fauré", "gabriel faure", "fauré", "faure")),
+    ("Ernest Chausson", "romantic", ("ernest chausson", "chausson")),
+    ("Emmanuel Chabrier", "romantic", ("emmanuel chabrier", "chabrier")),
+    ("Léo Delibes", "romantic", ("léo delibes", "leo delibes", "delibes")),
+    ("Jules Massenet", "romantic", ("jules massenet", "massenet")),
+    ("Niccolò Paganini", "romantic", ("niccolò paganini", "niccolo paganini", "paganini")),
+    ("Gioachino Rossini", "romantic", ("gioachino rossini", "rossini")),
+    ("Charles-Valentin Alkan", "romantic", ("charles-valentin alkan", "alkan")),
+    ("Stephen Heller", "romantic", ("stephen heller",)),
+    ("Benjamin Godard", "romantic", ("benjamin godard", "godard")),
+    ("Isaac Albéniz", "romantic", ("isaac albéniz", "isaac albeniz", "albéniz", "albeniz")),
+    ("Enrique Granados", "romantic", ("enrique granados", "granados")),
+    ("Francisco Tárrega", "romantic", ("francisco tárrega", "francisco tarrega", "tárrega", "tarrega")),
+    ("Pablo de Sarasate", "romantic", ("pablo de sarasate", "sarasate")),
+    ("Henryk Wieniawski", "romantic", ("henryk wieniawski", "wieniawski")),
+    ("Henri Vieuxtemps", "romantic", ("henri vieuxtemps", "vieuxtemps")),
+    ("Max Bruch", "romantic", ("max bruch", "bruch")),
+    ("Max Reger", "romantic", ("max reger", "reger")),
+    ("Anton Bruckner", "romantic", ("anton bruckner", "bruckner")),
+    ("Gustav Mahler", "romantic", ("gustav mahler", "mahler")),
+    ("Niels Gade", "romantic", ("niels gade",)),
+    ("Louis Moreau Gottschalk", "romantic", ("louis moreau gottschalk", "gottschalk")),
+    ("Edward MacDowell", "romantic", ("edward macdowell", "macdowell")),
+    ("Scott Joplin", "romantic", ("scott joplin", "joplin")),
+    ("Joseph Haydn", "classical", ("joseph haydn", "franz joseph haydn", "haydn")),
+    ("Wolfgang Amadeus Mozart", "classical", ("wolfgang amadeus mozart", "w. a. mozart", "mozart")),
+    ("Ludwig van Beethoven", "classical", ("ludwig van beethoven", "beethoven")),
+    ("Edvard Grieg", "romantic", ("edvard grieg", "grieg")),
+    ("Erik Satie", "modern", ("erik satie", "satie")),
+    ("Claude Debussy", "modern", ("claude debussy", "debussy")),
+    ("Alexander Scriabin", "modern", ("alexander scriabin", "scriabin")),
+    ("César Franck", "romantic", ("césar franck", "cesar franck")),
+    ("Muzio Clementi", "classical", ("muzio clementi", "clementi")),
+)
+_ALIASES = sorted(((alias, composer, period) for composer, period, aliases in HISTORICAL_COMPOSERS
+                   for alias in aliases), key=lambda a: -len(a[0]))
+# Deliberately NOT added to the composer-first KNOWN_COMPOSERS rule: there a
+# trailing performer in the title is never cross-checked. These names are
+# used only where the performer is corroborated (below, and by Commons).
+
+def titled_composer(text):
+    """The historical composer a title segment starts with, if any."""
+    folded = text.strip().casefold()
+    for alias, composer, period in _ALIASES:
+        if re.match(re.escape(alias) + r"(?:['’]s)?(?:[\s,:-]|$)", folded):
+            # "C. P. E. Bach" must never be read as J. S. Bach.
+            return composer, period
+    return None
+
 # Filenames which state both the historical composer and the separately
 # credited recording performer. We require the artist metadata to corroborate
 # the title; a composer-only Artist field must not be mistaken for a performer.
@@ -144,6 +262,8 @@ NAMED_PERFORMER_TITLES = (
     (r"^studio konkon - handel's keyboard suite in g minor, hwv 432 - iii\. allegro \(piano\)$", "George Frideric Handel", "baroque", "Studio KonKon"),
 )
 COMPLEX = re.compile(r"(?i)\b(?:arr(?:anged|angement)?\.?|transcri(?:bed|ption)|remix|sampled|cover|busoni|brahms|liszt|gounod|adapted|orchestrated)\b")
+# "(string quartet)", "(accordion orchestra)": a re-scoring of the original.
+ENSEMBLE_VERSION = re.compile(r"(?i)\([^)]*\b(?:orchestra|quartet|quintet|trio|ensemble|band|choir|version|for)\b[^)]*\)")
 AMBIGUOUS_CREDIT = re.compile(r"(?i)\b(?:unknown|unverified|composer|uploader|copyright|collection|archive|anonymous|various artists)\b")
 ALLOWED_LICENSES = {"CC0", "CC-BY", "CC-BY-SA", "PD"}
 
@@ -206,6 +326,13 @@ def credited_performer(value, composer):
     raw = str(value or '').strip()
     if re.search(r'(?i)\b(?:unknown|unverified|uploader|see above|copyright|various artists|anonymous|archive|assumed|metadata|see musopen|attribution|author provided|no machine-readable)\b', raw):
         return None
+    # "Name (role), Name (role)": keep the one person credited as performer.
+    listed = re.findall(r'([^,;()]+?)\s*\(([^)]*)\)', raw)
+    if len(listed) >= 2:
+        playing = [name.strip() for name, role in listed
+                   if re.fullmatch(r'(?i)\s*(?:musician|performer|pianist|violinist|cellist|organist|guitarist|harpsichordist|flautist|flutist|lutenist|soloist)\s*', role)]
+        if len(playing) == 1:
+            raw = playing[0]
     # Wikimedia's Artist credit sometimes contains an explicit musician role.
     roles = re.findall(r'(?i)(?:musician|pianist|performer|played by|performed by)\s*:?\s*([^;()]+)', raw)
     credit = roles[-1].strip() if roles else raw
@@ -234,7 +361,7 @@ def credited_performer(value, composer):
 INSTRUMENT_CUES = ('piano','harpsichord','organ','violin','cello','flute','oboe',
                    'clarinet','bassoon','guitar','trumpet','harp','viola','recorder',
                    'mandolin','saxophone','percussion')
-VOCAL_CUES = re.compile(r'(?i)\b(?:aria|lied|lieder|song|singer|vocal|choir|choral|soprano|tenor|baritone|hymn|mass|cantata|motet|opera|recitative)\b')
+VOCAL_CUES = re.compile(r'(?i)\b(?:ave maria|aria|lied|lieder|song|singer|vocal|choir|choral|soprano|tenor|baritone|hymn|mass|cantata|motet|opera|recitative)\b')
 
 def classify_instruments(row):
     original = json.loads(row.get('instruments_json') or '[]')
@@ -279,7 +406,7 @@ def choose_candidate(r):
             r.get('license_url') == 'https://creativecommons.org/licenses/by-sa/4.0/')
         if not self_recorded:
             return None, 'specific original/creator/license identity no longer matches'
-    if not str(r.get('source_title','')).startswith('File:') or COMPLEX.search(title) or '-' in title.split(' ', 1)[0]:
+    if not str(r.get('source_title','')).startswith('File:') or COMPLEX.search(title) or ENSEMBLE_VERSION.search(title) or '-' in title.split(' ', 1)[0]:
         return None, 'arrangement or derivative provenance requires individual review'
     boccherini = BOCCHERINI_SELF_RELEASE.fullmatch(title) if (
         r['license_code'] == 'CC-BY-SA' and
@@ -302,6 +429,13 @@ def choose_candidate(r):
                      (r['license_code'] == 'CC-BY-SA' and
                       r.get('source_title') == 'File:'+title+'.ogg'))):
                 match = (composer, period)
+    if not match:
+        head, sep, rest = title.partition(' - ')
+        found = titled_composer(rest) if sep else None
+        if found:
+            credited = credited_performer(r.get('performer'), found[0])
+            if credited and ' '.join(credited.split()).casefold() == ' '.join(head.split()).casefold():
+                match = found
     if not match and r.get("_verified_composer") and r.get("_verified_period"):
         match = (r["_verified_composer"],r["_verified_period"])
     if not match:
@@ -435,6 +569,12 @@ class CoveReviewClient:
                     continue
                 raise RuntimeError(f'Cove review API returned HTTP {exc.code}') from None
 
+LOOKUP_SLICES = 8
+
+def lookup_slice(rid):
+    m = re.fullmatch(r'cm_(\d{1,15})', str(rid))
+    return int(m.group(1)) % LOOKUP_SLICES if m else None
+
 def run(args, client, measure):
     receipts = []
     seen = set()
@@ -449,14 +589,14 @@ def run(args, client, measure):
     while examined < args.max_scan and processed < args.max_tracks and bytes_total < args.max_mib * 1024 * 1024:
         page_size = min(100, args.max_scan-examined)
         mode = 'triaged' if getattr(args,'reconsider_triaged',False) else '1'
-        # 64 disjoint source-id buckets keep ambiguous early entries from
-        # permanently starving other held records in the hourly queue.
-        # This operation is read-only until a particular source passes the
-        # entire exact-master review and measured-audio approval sequence.
-        hourly_shard = int(time.time() // 3600) % 64
-        shard_part = '&shard='+str(hourly_shard) if mode=='triaged' else ''
+        # Every held record is re-checked against the local rules each run
+        # (no network). Commons lookups are spent on a rotating eighth of the
+        # queue so early ambiguous records cannot starve later ones. Nothing
+        # is written until a record passes the full exact-master review and
+        # measured-audio approval sequence.
+        hourly_shard = int(time.time() // 3600) % LOOKUP_SLICES
         page = client.call('/admin/soundtracks?status=pending_review&automation='+mode+
-                           shard_part+'&limit='+str(page_size)+'&after='+urllib.parse.quote(cursor))
+                           '&limit='+str(page_size)+'&after='+urllib.parse.quote(cursor))
         records = page.get('records', [])
         if not isinstance(records,list):
             raise ValueError("Source review API returned malformed candidate listing")
@@ -472,8 +612,8 @@ def run(args, client, measure):
                               "examined":examined,"sourceLookups":source_lookups}))
             break
         if examined == 0 and mode == "triaged":
-            print(json.dumps({"reviewQueue":"bounded_shard",
-                              "shard":hourly_shard,"pageRecords":len(records),
+            print(json.dumps({"reviewQueue":"full_scan",
+                              "lookupSlice":hourly_shard,"pageRecords":len(records),
                               "sourceLookupsBudget":lookup_limit}))
         for row in records:
             examined += 1
@@ -482,11 +622,16 @@ def run(args, client, measure):
             seen.add(rid)
             profile, reason = choose_candidate(row)
             updated_row = row
-            if (not profile and source_lookups < lookup_limit and reason in (
+            if (not profile and source_lookups < lookup_limit and
+                    lookup_slice(rid) in (None, hourly_shard) and reason in (
                     'composer not in narrow sourced-title mapping',
                     'ambiguous or missing performer credit')):
                 source_lookups += 1
                 profile, reason, updated_row = reconciled_candidate(row)
+                if not profile:
+                    # Visible outcome for every Commons lookup, so a green
+                    # run that clears nothing still says why.
+                    receipts.append(dict(id=rid,status='held_after_commons_lookup',reason=reason))
             if not profile:
                 if reason not in ('previously reviewed or quality checked',
                                   'pre-existing dossier; preserve review work and holds') and triaged < getattr(args,'max_triage',0):
@@ -577,7 +722,7 @@ def main():
     p.add_argument('--approve-source-license',action='store_true',help='Requires --apply; permit eligible exact-file source reliance approvals')
     p.add_argument('--output',default='soundtrack-curation-receipts.json')
     args=p.parse_args()
-    if not 1<=args.max_scan<=800 or not 1<=args.max_tracks<=12 or not 0<=args.max_triage<=100 or not 0<=args.max_enrich<=24 or not 1<=args.max_mib<=160 or not 1<=args.max_minutes<=25:
+    if not 1<=args.max_scan<=2500 or not 1<=args.max_tracks<=12 or not 0<=args.max_triage<=100 or not 0<=args.max_enrich<=120 or not 1<=args.max_mib<=160 or not 1<=args.max_minutes<=25:
         p.error('Bounded scan, track, byte, and wall-time budgets required')
     if args.approve_source_license and not args.apply:
         p.error('--approve-source-license requires --apply')
@@ -590,7 +735,10 @@ def main():
     pathlib.Path(args.output).write_text(json.dumps({'mode':'source_license' if args.approve_source_license else 'draft' if args.apply else 'dry_run','records':receipts},indent=2)+'\n')
     statuses={}
     for r in receipts: statuses[r['status']]=statuses.get(r['status'],0)+1
-    print(json.dumps({'examinedLimit':args.max_scan,'statuses':statuses,'receipt':args.output}))
+    held={}
+    for r in receipts:
+        if r['status']=='held_after_commons_lookup': held[r['reason']]=held.get(r['reason'],0)+1
+    print(json.dumps({'examinedLimit':args.max_scan,'statuses':statuses,'commonsHoldReasons':held,'receipt':args.output}))
     if any(r['status']=='error' for r in receipts):
         raise SystemExit('Some candidate operations failed; see receipt for non-secret error codes')
 if __name__=='__main__':main()

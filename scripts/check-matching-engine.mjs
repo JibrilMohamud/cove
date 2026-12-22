@@ -535,6 +535,39 @@ try {
     recordingId: quiet.id,
     reason: "poor_fit",
   });
+  // Reader pace: a signed-in reader's measured sessions retime the playlist;
+  // guests and readers without enough history keep the population estimate.
+  const guestPlan = await server.buildMatchingPlaylist(request(), env, "US", context);
+  assert.equal(guestPlan.readerPace.source, "population");
+  await env.DB.prepare("INSERT INTO profiles(user_id,name,created_at) VALUES(?,?,?)")
+    .bind("matching-carol", "carol", now)
+    .run();
+  const carol = { ...alice, id: "matching-carol" };
+  const sessionAt = new Date(Date.now() - 86400000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO reading_sessions(id,user_id,book_id,mode,started_at,ended_at,active_seconds,words_read) VALUES(?,?,?,?,?,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      "matching-carol",
+      "another-book",
+      "read",
+      sessionAt,
+      sessionAt,
+      7200,
+      15000,
+    )
+    .run();
+  const slowPlan = await server.buildMatchingPlaylist(request(), env, "US", context, carol);
+  assert.equal(slowPlan.readerPace.source, "recent_reading");
+  assert.ok(slowPlan.readerPace.wordsPerMinute < 140, "a 125 wpm reader is measured as slow");
+  assert.ok(
+    slowPlan.readingTime.estimatedSeconds > guestPlan.readingTime.estimatedSeconds * 1.7,
+    "a slow reader's chapter lasts longer, so the music covers it",
+  );
+  assert.notEqual(slowPlan.inputFingerprint, guestPlan.inputFingerprint);
+  const noHistory = await server.buildMatchingPlaylist(request(), env, "US", context, bob);
+  assert.equal(noHistory.readerPace.source, "population");
   const aliceResult = await server.buildMatchingPlaylist(request(), env, "US", context, alice);
   assert.ok(!aliceResult.matches.some((m) => m.id === quiet.id));
   assert.equal(

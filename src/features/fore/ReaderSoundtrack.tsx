@@ -69,7 +69,10 @@ export function ReaderSoundtrack({
   const audio = useRef<HTMLAudioElement>(null);
   const pending = useRef<PlaylistTrack[] | null>(null);
   const resumeAfterBoundary = useRef(false);
-  const bucket = Math.min(9, Math.max(0, Math.floor(progress * 10)));
+  // Re-plan every 10% of a chapter; a whole-book scope re-plans every 2.5%
+  // (10% of a book can be hours, leaving the music far behind the reader).
+  const steps = spine === null ? 40 : 10;
+  const bucket = Math.min(steps - 1, Math.max(0, Math.floor(progress * steps)));
   const query = useQuery({
     queryKey: [
       "reader-soundtrack-v1",
@@ -83,7 +86,7 @@ export function ReaderSoundtrack({
       owner,
     ],
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ mode, vocals, progress: String(bucket / 10) });
+      const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
       if (spine !== null) params.set("spine", String(spine));
       return api<PlaylistReply>(
         "/books/" + encodeURIComponent(bookId) + "/literary-profile/playlist?" + params,
