@@ -17,6 +17,9 @@ const previewOnly = [
   "src/storefront-strangler/bootstrap-optimized.server.ts",
   "src/storefront-strangler/page-record.ts",
   "src/storefront-strangler/isolated-homepage-authority.ts",
+  // A separately deployed Worker (cove-sounds-private-rollout). The same
+  // proofs apply: nothing imports it and no production bundle contains it.
+  "src/storefront-strangler/sounds-publication.worker.ts",
 ];
 
 test("the performance gate ignores exactly the reviewed preview-only sources", () => {
