@@ -298,7 +298,12 @@ test("a refresh applies territory facts through a control owner that keeps servi
             assert.deepEqual(Object.keys(value).sort(), ["catalogSha256", "records"]);
             pages.push(value.records.length);
             clock += 300;
-            return Response.json({ records: value.records.length, cleared: value.records.length });
+            return Response.json({
+              records: value.records.length,
+              cleared: value.records.length,
+              rowsRead: value.records.length * 82,
+              rowsWritten: value.records.length * 42,
+            });
           }
           return Response.json({ titles: 450, undecidable: 0, territories: { GB: 450 } });
         }
@@ -350,7 +355,13 @@ test("a territory page that holds the owner too long stops the refresh and resto
               pages.push(value.records.length);
               // The first page is quick; the second holds the owner for 25 s.
               clock += pages.length === 2 ? 25000 : 40;
-              return Response.json({ records: value.records.length, cleared: 0, unchanged: 0 });
+              return Response.json({
+                records: value.records.length,
+                cleared: 0,
+                unchanged: 0,
+                rowsRead: 1,
+                rowsWritten: 0,
+              });
             }
             return Response.json({ titles: 450, undecidable: 0, territories: {} });
           }
@@ -366,6 +377,58 @@ test("a territory page that holds the owner too long stops the refresh and resto
       /territory_extension_page_too_slow/,
     );
     assert.deepEqual(pages, [200, 200], "no further page after the slow one");
+    assert.equal(p.active[OWNER], ORIGINAL);
+    assert.equal(p.active[VERIFIER], READINESS);
+    assert.equal(p.isPdLive(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a territory page that reads far more rows than its size stops the refresh and restores serving", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cove-positive-"));
+  try {
+    const p = provider({ servingPositive: true });
+    let clock = 0;
+    const pages = [];
+    const records = Array.from({ length: 450 }, (_, i) => ({
+      sourceId: String(i + 1),
+      recordSha256: "b".repeat(64),
+      contributors: [{ name: "A", role: "aut", death: 1800 }],
+    }));
+    await assert.rejects(
+      releasePositiveOwner({
+        ...p,
+        now: () => clock,
+        send: async (url, init) => {
+          if (url.endsWith("/cutover")) {
+            const { action, value } = JSON.parse(init.body);
+            if (action === "territory-extension-apply") {
+              pages.push(value.records.length);
+              // Fast, but the second page scans per title like the Dec 19 bug.
+              clock += 40;
+              return Response.json({
+                records: value.records.length,
+                cleared: 0,
+                unchanged: 0,
+                rowsRead: pages.length === 2 ? 22_000_000 : 200 * 82,
+                rowsWritten: 200 * 42,
+              });
+            }
+            return Response.json({ titles: 450, undecidable: 0, territories: {} });
+          }
+          return p.send(url, init);
+        },
+        sha: "c".repeat(40),
+        directory: dir,
+        bundle: "export default { refreshed: true }",
+        pause: async () => {},
+        log: () => {},
+        territoryManifest: { catalogSha256: "d".repeat(64), records },
+      }),
+      /territory_extension_page_too_costly/,
+    );
+    assert.deepEqual(pages, [200, 200], "no further page after the costly one");
     assert.equal(p.active[OWNER], ORIGINAL);
     assert.equal(p.active[VERIFIER], READINESS);
     assert.equal(p.isPdLive(), true);

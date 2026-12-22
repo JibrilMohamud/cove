@@ -1,0 +1,103 @@
+name: cloudflare-spend-guard
+# Hourly usage budget for both Cloudflare accounts. Cloudflare spending limits
+# cover only Workers and Durable Objects, and D1 budget emails arrive a day
+# late, so this reads live analytics and:
+# - QA over budget: pauses every workflow that uses the QA account, then fails
+#   (GitHub emails the failure). Resume with a manual run, resume_qa=true.
+# - Production over budget: fails and emails; it never pauses serving.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/cloudflare-spend-guard.yml"
+      - "scripts/billing/**"
+  workflow_dispatch:
+    inputs:
+      resume_qa:
+        description: Re-enable the paused QA workflows (only if QA is back within budget)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-spend-guard
+  cancel-in-progress: false
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - run: node --test scripts/billing/spend-guard.test.mjs
+  guard:
+    needs: contract
+    if: github.repository == 'JibrilMohamud/cove' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "22" }
+      - name: Production budget (alert only; serving is never paused)
+        id: production
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.COVE_CF_PROD_ANALYTICS_READ_TOKEN }}
+        # $40 cycle overage, or more than $2 of new overage in 24 hours.
+        run: node scripts/billing/spend-guard.mjs --account production --max-cycle-usd 40 --max-daily-usd 2
+      - name: QA budget (no overage at all)
+        id: qa
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.COVE_CF_QA_ANALYTICS_READ_TOKEN }}
+        # Exit 2 means over budget; any other failure (e.g. a missing token)
+        # fails and emails without pausing anything.
+        shell: bash
+        run: |
+          set +e
+          node scripts/billing/spend-guard.mjs --account qa --max-cycle-usd 0 --max-daily-usd 0
+          code=$?
+          [[ $code == 2 ]] && echo "over=true" >> "$GITHUB_OUTPUT"
+          exit $code
+      - name: Pause every QA-account workflow when QA is over budget
+        if: steps.qa.outputs.over == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          paused=()
+          for f in $(grep -l "f51e8ccbc394e2d6016ff8c2c303d54b" .github/workflows/*.yml | sort); do
+            [[ "$f" == ".github/workflows/cloudflare-spend-guard.yml" ]] && continue
+            gh workflow disable "$(basename "$f")" --repo "$GITHUB_REPOSITORY" && paused+=("$(basename "$f")")
+          done
+          {
+            echo "### QA Cloudflare spend guard tripped"
+            echo "Paused ${#paused[@]} workflows that use the QA account:"
+            printf -- '- %s\n' "${paused[@]}"
+            echo
+            echo "Resume: run this workflow manually with resume_qa=true once usage is within budget (or the billing cycle renews on the 22nd)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Resume paused QA workflows
+        if: inputs.resume_qa && steps.qa.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in $(grep -l "f51e8ccbc394e2d6016ff8c2c303d54b" .github/workflows/*.yml | sort); do
+            [[ "$f" == ".github/workflows/cloudflare-spend-guard.yml" ]] && continue
+            gh workflow enable "$(basename "$f")" --repo "$GITHUB_REPOSITORY"
+          done
+          echo "QA workflows resumed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail (and email) when any budget is exceeded or unreadable
+        if: steps.production.outcome == 'failure' || steps.qa.outcome == 'failure'
+        run: |
+          echo "::error::Cloudflare spend guard: production=${{ steps.production.outcome }} qa=${{ steps.qa.outcome }}"
+          exit 1

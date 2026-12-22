@@ -38,6 +38,11 @@ export const TERRITORY_PAGE = 200;
 // One page runs synchronously on the owner's single thread, so a slow page
 // delays scheduled work and customer requests. Stop and restore instead.
 export const TERRITORY_PAGE_BUDGET_MS = 5000;
+// Billing guard: an indexed page costs about 82 rows read and 42 written per
+// title. Stop and restore if a page costs far more than its size warrants.
+// Dec 19 2026: a per-title full scan read ~110M rows per page (42.8B total).
+export const TERRITORY_ROWS_READ_PER_RECORD = 400;
+export const TERRITORY_ROWS_WRITTEN_PER_RECORD = 200;
 
 export function controlModule() {
   return `import {WorkerEntrypoint} from "cloudflare:workers";
@@ -331,6 +336,8 @@ export async function releasePositiveOwner({
     assert.ok(Array.isArray(records) && records.length > 0, "Empty territory manifest");
     let cleared = 0;
     let unchanged = 0;
+    let rowsRead = 0;
+    let rowsWritten = 0;
     // Opening (or renewing) the control session uploads versions and waits
     // for propagation. Do that, and a first untimed owner call that builds
     // the schema and index, outside the per-page budget.
@@ -352,6 +359,20 @@ export async function releasePositiveOwner({
         "territory_extension_page_too_slow: " + pageMs + "ms at record " + i,
       );
       assert.equal(r.records, Math.min(TERRITORY_PAGE, records.length - i));
+      assert.ok(
+        Number.isSafeInteger(r.rowsRead) &&
+          Number.isSafeInteger(r.rowsWritten) &&
+          r.rowsRead <= r.records * TERRITORY_ROWS_READ_PER_RECORD &&
+          r.rowsWritten <= r.records * TERRITORY_ROWS_WRITTEN_PER_RECORD,
+        "territory_extension_page_too_costly: read " +
+          r.rowsRead +
+          ", wrote " +
+          r.rowsWritten +
+          " rows at record " +
+          i,
+      );
+      rowsRead += r.rowsRead;
+      rowsWritten += r.rowsWritten;
       cleared += r.cleared;
       unchanged += r.unchanged || 0;
       if ((i / TERRITORY_PAGE) % 50 === 0)
@@ -364,6 +385,8 @@ export async function releasePositiveOwner({
       records: records.length,
       cleared,
       unchanged,
+      rowsRead,
+      rowsWritten,
       status,
     };
     log({ event: "territory_extension_applied", ...state.territoryExtension });

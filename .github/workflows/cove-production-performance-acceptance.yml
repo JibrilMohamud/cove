@@ -90,7 +90,16 @@ jobs:
             ':(exclude,top)scripts/performance/real-catalog-preview-runtime.test.mjs' \
             ':(exclude,top)scripts/performance/real-catalog-live-reference.mjs' \
             ':(exclude,top)scripts/performance/real-catalog-live-reference.test.mjs' \
-            ':(exclude,top)scripts/check-release-staging-workflow-gates.mjs'
+            ':(exclude,top)scripts/check-release-staging-workflow-gates.mjs' \
+            ':(exclude,top)scripts/billing/spend-guard.mjs' \
+            ':(exclude,top)scripts/billing/spend-guard.test.mjs' \
+            ':(exclude,top).github/workflows/cloudflare-spend-guard.yml' \
+            ':(exclude,top)scripts/staging/workload-native-acceptance.mjs' \
+            ':(exclude,top)scripts/staging/workload-native-seed.mjs' \
+            ':(exclude,top)scripts/staging/workload-native-seed.test.mjs' \
+            ':(exclude,top).github/workflows/cove-workload-native-acceptance.yml' \
+            ':(exclude,top)scripts/release/release-positive-owner.test.mjs' \
+            ':(exclude,top)scripts/release/territory-extension.test.mjs'
           check_receipt() {
             local key="$1" sha="$2" path="$3" job="$4" run artifact digest
             run=$(jq -er ".productionPerformanceRelease.$key.runId" "$manifest")
