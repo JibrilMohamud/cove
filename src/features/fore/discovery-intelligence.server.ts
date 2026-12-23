@@ -292,6 +292,8 @@ export async function retrieveLiteraryCandidates(
     ].slice(0, 20);
     // Each feature reads at most its 80 most confident books from the index, so
     // a common feature never pulls thousands of rows (and rights checks) per request.
+    // The rights check uses the _rows view: the DISTINCT retail_product_availability
+    // view cannot be filtered first and materializes every availability row.
     const perFeature = features
       .map(
         () =>
@@ -300,7 +302,7 @@ export async function retrieveLiteraryCandidates(
       .join(" UNION ALL ");
     const rows = await db
       .prepare(
-        `SELECT f.product_id,MAX(f.confidence) confidence FROM (${perFeature}) f JOIN products p ON p.id=f.product_id WHERE p.storefront_status='active' AND EXISTS(SELECT 1 FROM retail_product_availability a WHERE a.product_id=f.product_id AND a.territory_code=upper(?)) GROUP BY f.product_id ORDER BY confidence DESC,f.product_id LIMIT 40`,
+        `SELECT f.product_id,MAX(f.confidence) confidence FROM (${perFeature}) f JOIN products p ON p.id=f.product_id WHERE p.storefront_status='active' AND EXISTS(SELECT 1 FROM retail_product_availability_rows a WHERE a.product_id=f.product_id AND a.territory_code=upper(?)) GROUP BY f.product_id ORDER BY confidence DESC,f.product_id LIMIT 40`,
       )
       .bind(...features.flatMap((feature) => [dimension, feature]), territory)
       .all<{ product_id: string }>();

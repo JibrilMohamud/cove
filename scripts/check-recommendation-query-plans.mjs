@@ -56,11 +56,22 @@ function aliases(sql) {
   return out;
 }
 
-export function fullScans(sql, planRows) {
+export function fullScans(sql, planRows, viewNames = new Set()) {
   const names = aliases(sql);
   const scans = [];
   for (const row of planRows) {
     const detail = String(row.detail);
+    // A view built in full (DISTINCT/GROUP BY views cannot be filtered first),
+    // or a temporary index SQLite builds to search one: both read everything.
+    const built = detail.match(/^(?:CO-ROUTINE|MATERIALIZE) ([a-z_][a-z0-9_]*)$/i);
+    if (built && viewNames.has(built[1].toLowerCase())) {
+      scans.push(`view ${built[1]} built in full: ${detail}`);
+      continue;
+    }
+    if (/AUTOMATIC (?:PARTIAL )?(?:COVERING )?INDEX/i.test(detail)) {
+      scans.push(`temporary index: ${detail}`);
+      continue;
+    }
     const m = detail.match(/^SCAN (?:TABLE )?([a-z_][a-z0-9_]*)(?: AS ([a-z_][a-z0-9_]*))?(.*)$/i);
     if (!m) continue;
     if (/USING (?:COVERING )?INDEX|VIRTUAL TABLE|USING INTEGER PRIMARY KEY/i.test(m[3])) continue;
@@ -70,8 +81,19 @@ export function fullScans(sql, planRows) {
   return scans;
 }
 
+/** Views hide their tables from the statement text: explain with their SQL too. */
+function withViews(sql, views, depth = 0) {
+  let text = sql;
+  for (const [name, body] of views)
+    if (depth < 3 && new RegExp(`\\b${name}\\b`, "i").test(sql))
+      text += "\n" + withViews(body, views, depth + 1);
+  return text;
+}
+
 function recordingEnv(env, raw) {
   const seen = new Map();
+  let trips = 0,
+    batching = false;
   const wrap = (statement, sql, values) => ({
     bind: (...v) => wrap(statement.bind(...v), sql, v),
     first: (...a) => (note(sql, values), statement.first(...a)),
@@ -79,22 +101,43 @@ function recordingEnv(env, raw) {
     run: (...a) => (note(sql, values), statement.run(...a)),
   });
   const note = (sql, values) => {
+    if (!batching) trips++;
     if (/^\s*(SELECT|WITH)\b/i.test(sql) && !seen.has(sql)) seen.set(sql, values);
   };
   return {
     env: {
       ...env,
-      DB: { ...env.DB, prepare: (sql) => wrap(env.DB.prepare(sql), sql, []), batch: env.DB.batch },
+      DB: {
+        ...env.DB,
+        prepare: (sql) => wrap(env.DB.prepare(sql), sql, []),
+        batch: async (statements) => {
+          trips++;
+          batching = true;
+          try {
+            return await env.DB.batch(statements);
+          } finally {
+            batching = false;
+          }
+        },
+      },
     },
     explain() {
       const problems = [];
+      const views = raw
+        .prepare("SELECT name,sql FROM sqlite_master WHERE type='view'")
+        .all()
+        .map((v) => [String(v.name), String(v.sql)]);
       for (const [sql, values] of seen) {
         const plan = raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values);
-        const scans = fullScans(sql, plan);
+        const scans = fullScans(
+          withViews(sql, views),
+          plan,
+          new Set(views.map(([name]) => name.toLowerCase())),
+        );
         if (scans.length)
           problems.push(`${scans.join("; ")}\n    ${sql.replace(/\s+/g, " ").slice(0, 260)}`);
       }
-      return { statements: seen.size, problems, sql: [...seen.keys()] };
+      return { statements: seen.size, problems, sql: [...seen.keys()], trips };
     },
   };
 }
@@ -130,6 +173,11 @@ try {
     fullScans("SELECT 1 FROM json_each(?) j", [{ detail: "SCAN j VIRTUAL TABLE INDEX 0:" }]),
     [],
   );
+  assert.equal(
+    fullScans("SELECT 1 FROM v", [{ detail: "CO-ROUTINE v" }], new Set(["v"])).length,
+    1,
+    "a view built in full is flagged",
+  );
 
   const anchor = String(
     raw
@@ -143,6 +191,18 @@ try {
     "INSERT INTO rights_grant_territories(grant_id,territory_code,snapshotted_at) VALUES(?,'US','2026-01-01T00:00:00Z')",
   );
   for (let i = 0; i < 1001; i++) fakeGrant.run(`plan-guard-${i}`);
+  // Literary features on the anchor and a few books, so feature retrieval runs.
+  const feature = raw.prepare(
+    "INSERT OR REPLACE INTO recommendation_book_features(product_id,dimension,feature,confidence,revision) VALUES(?,?,?,?,1)",
+  );
+  for (const row of raw
+    .prepare("SELECT id FROM products WHERE storefront_status='active' ORDER BY id LIMIT 8")
+    .all())
+    for (const [dimension, name] of [
+      ["moods", "dark"],
+      ["themes", "obsession"],
+    ])
+      feature.run(String(row.id), dimension, name, 0.8);
   const reader = "plan-reader";
   raw
     .prepare(
@@ -180,6 +240,8 @@ try {
         limit: 10,
       }),
   };
+  const TRIP_BUDGET = { "home (visitor)": 30, "home (reader)": 80, discover: 25, "book page": 55 };
+  const tripReport = [];
   const failures = [];
   let total = 0,
     walked = false,
@@ -187,7 +249,12 @@ try {
   for (const [name, run] of Object.entries(routes)) {
     const rec = recordingEnv(base, raw);
     await run(rec.env);
-    const { statements, problems, sql } = rec.explain();
+    const { statements, problems, sql, trips } = rec.explain();
+    // Each database round trip costs ~60 ms in production; loops over
+    // candidates or rails must batch or memoize instead.
+    if (trips > TRIP_BUDGET[name])
+      failures.push(`[${name}] ${trips} database round trips (budget ${TRIP_BUDGET[name]})`);
+    tripReport.push(`${name} ${trips}`);
     if (sql.some((q) => /FROM catalog_search_documents WHERE/.test(q))) walked = true;
     if (sql.some((q) => /FROM edition_taxonomy_nodes WHERE taxonomy_node_id=\?/.test(q)))
       genreWalked = true;
@@ -200,7 +267,7 @@ try {
     assert.fail(`${failures.length} recommendation read(s) scan a catalog-sized table`);
   }
   console.log(
-    `Recommendation query plans: ${total} statements across home, Discover and book routes, no full catalog scans: PASS`,
+    `Recommendation query plans: ${total} statements across home, Discover and book routes, no full catalog scans; round trips ${tripReport.join(", ")}: PASS`,
   );
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
