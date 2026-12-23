@@ -1,0 +1,43 @@
+name: recommendation-data-handoff
+
+# One-off handoff: copies the two reviewed recommendation build outputs into a
+# draft release so they can be imported into D1. Uses no Cloudflare secrets.
+on:
+  push:
+    branches: ["data-handoff/recommendations"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: book-profiles-ffce0c9065b4469f3e58b18c6c355074885e6d37
+          run-id: 51280561254
+          github-token: ${{ github.token }}
+          path: profiles
+      - uses: actions/download-artifact@v4
+        with:
+          name: book-signals-c126cb10d567ac3df4193d00a11250bd585c6b8f
+          run-id: 51290576326
+          github-token: ${{ github.token }}
+          path: signals
+      - name: Verify digests printed by the build runs
+        run: |
+          set -euo pipefail
+          ls -la profiles signals
+          echo "95a0d12c3ac76ff691124c1d0bf3de2522372c9a939855ccd8953aa04633fd29  profiles/book-profiles.sql.gz" | sha256sum -c
+          echo "9594f871d907789c1fb360b48d6171e89763ade09c50d6bcb22526150e379295  signals/book-signals.sql.gz" | sha256sum -c
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "recommendation-data-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "Recommendation data handoff ${GITHUB_RUN_ID}" \
+            --notes "Temporary: book profiles (run 51280561254) and Open Library signals (run 51290576326) for D1 import." \
+            profiles/book-profiles.sql.gz signals/book-signals.sql.gz profiles/report.json#profiles-report.json signals/report.json#signals-report.json
