@@ -7,6 +7,7 @@ import { ApiError, json, readBody, rateLimit } from "./service";
 import { requireStaffPermission } from "./moderation.server";
 import { requireServiceScope } from "./privileged-access.server";
 import { loadMatchingRecordings, presentMatchingRecording } from "./matching-catalog.server";
+import type { VibeDisclosure, VibeOverride } from "./vibe/context.server";
 import {
   MATCHING_POLICY,
   modes,
@@ -14,6 +15,7 @@ import {
   rankerSchema,
   scoreRecording,
   sequencePlaylist,
+  standardizeSceneScores,
   readingDuration,
   sumReadingDurations,
   listeningTarget,
@@ -52,6 +54,9 @@ export type MatchingContext = {
   chapterFallback: boolean;
   trainingEligible?: boolean;
   sections: { section_id: string; profile_json: string | null; reading_time_json: string | null }[];
+  /** Passage arc measured on the reader's device for the requested chapter. */
+  override?: VibeOverride | null;
+  vibe?: VibeDisclosure | null;
 };
 const hashText = async (value: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
@@ -108,6 +113,7 @@ export async function activeMatchingRanker(env: CoveEnv) {
   return parsed.data;
 }
 function scopedDuration(context: MatchingContext, spine: string | null) {
+  if (context.override) return context.override.duration;
   const sectionTimes = context.sections.map((s) =>
     readingDuration(s.reading_time_json ? JSON.parse(s.reading_time_json) : null),
   );
@@ -121,6 +127,7 @@ function readingUnit(context: MatchingContext, spine: string | null) {
     raw && typeof raw === "object" && "unit" in raw
       ? String((raw as { unit: unknown }).unit)
       : "words";
+  if (context.override) return "words";
   if (spine !== null && context.sections.length)
     return context.sections.every(
       (s) => !s.reading_time_json || unitOf(JSON.parse(s.reading_time_json)) === "words",
@@ -130,6 +137,7 @@ function readingUnit(context: MatchingContext, spine: string | null) {
   return unitOf(context.readingTime);
 }
 function arcSections(context: MatchingContext): ArcSection[] {
+  if (context.override) return context.override.arc;
   return context.sections
     .map((s) => ({
       sectionId: s.section_id,
@@ -204,6 +212,7 @@ export async function buildMatchingPlaylist(
           ? "literary_analysis_pending"
           : "insufficient_literary_evidence",
       options,
+      vibe: context.vibe ?? null,
     };
   const [catalog, feedbackRows] = await Promise.all([
     loadMatchingRecordings(env, territory, effective, options.mode),
@@ -216,6 +225,7 @@ export async function buildMatchingPlaylist(
       : Promise.resolve({ results: [] }),
   ]);
   const feedback = new Map(feedbackRows.results.map((v) => [v.recording_id, v]));
+  standardizeSceneScores(catalog.recordings);
   const excluded: Record<string, number> = {};
   const rankingDuration = {
     ...duration,
@@ -262,6 +272,8 @@ export async function buildMatchingPlaylist(
     readingDuration: duration,
     pace,
     sections: context.sections.map((s) => [s.section_id, s.profile_json, s.reading_time_json]),
+    passages: context.override?.arc.map((s) => [s.seconds, s.profile]) ?? null,
+    vibe: context.vibe ?? null,
     scope: spine,
     model,
     options,
@@ -279,10 +291,17 @@ export async function buildMatchingPlaylist(
       requested: spine === null ? "book" : "chapter",
       spine: spine === null ? null : Number(spine),
       duration: spine !== null && duration.method === "section_sum" ? "chapter" : "book",
-      effective: context.chapterFallback ? "book_fallback" : spine === null ? "book" : "chapter",
+      effective: context.override
+        ? "chapter_passages"
+        : context.chapterFallback
+          ? "book_fallback"
+          : spine === null
+            ? "book"
+            : "chapter",
     },
     readingTime: duration,
     readerPace: { source: pace.source, wordsPerMinute: pace.wordsPerMinute },
+    vibe: context.vibe ?? null,
     retrieval: catalog.retrieval,
     excluded,
     matches: scored.slice(0, 30).map(({ recording, ...score }) => ({
@@ -301,6 +320,18 @@ export async function buildMatchingPlaylist(
       "Compatibility scores and evidence confidence are not calibrated probabilities.",
       "Semantic audio analysis is sampled and may miss voices or changes in mood.",
       "Reading time and narrative alignment are estimates; music plays at natural recording boundaries.",
+      ...(context.vibe && context.vibe.basis !== "paid_analysis"
+        ? [
+            context.vibe.basis === "stale_paid_analysis"
+              ? "This book's analysis predates a catalog change and counts for less until refreshed."
+              : "Without a full analysis, this book's character is estimated from its catalog subjects and description.",
+          ]
+        : []),
+      ...(context.vibe?.chapter === "text_model"
+        ? [
+            "Passage moods are estimated on your device from measured text features; no book text is sent.",
+          ]
+        : []),
       ranker
         ? "The active ranker passed recorded family holdouts; live reading outcomes remain unevaluated."
         : "The default ranker has not been trained or accuracy-certified by human evaluations.",

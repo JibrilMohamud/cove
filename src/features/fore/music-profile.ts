@@ -37,6 +37,19 @@ export const musicSemanticSchema = z
       })
       .strict(),
     confidence: unit.max(0.6),
+    // Optional: CLAP similarity to each shared scene phrase ("Music for a
+    // stormy sea voyage."), keyed by lexicon category. Absent in older reports.
+    scenes: z
+      .array(
+        z
+          .object({
+            label: z.string().regex(/^[a-z_]{2,40}$/),
+            similarity: numeric.min(-1).max(1),
+          })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
   })
   .strict();
 export const musicReportSchema = z

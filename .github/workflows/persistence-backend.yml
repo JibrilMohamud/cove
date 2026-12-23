@@ -60,6 +60,10 @@ on:
       - "scripts/check-matching-engine.mjs"
       - "scripts/check-music-intensity.mjs"
       - "scripts/check-reader-pace.mjs"
+      - "scripts/check-vibe-model.mjs"
+      - "scripts/vibe/**"
+      - "src/features/fore/vibe/**"
+      - "scripts/soundtracks/scene-phrases.json"
       - "src/features/fore/music-intensity.ts"
       - "scripts/matching/**"
       - "scripts/check-store.mjs"
@@ -122,6 +126,10 @@ on:
       - "scripts/check-matching-engine.mjs"
       - "scripts/check-music-intensity.mjs"
       - "scripts/check-reader-pace.mjs"
+      - "scripts/check-vibe-model.mjs"
+      - "scripts/vibe/**"
+      - "src/features/fore/vibe/**"
+      - "scripts/soundtracks/scene-phrases.json"
       - "src/features/fore/music-intensity.ts"
       - "scripts/matching/**"
       - "scripts/check-store.mjs"
@@ -201,6 +209,8 @@ jobs:
         run: npm run test:literary-discovery
       - name: Chapter-recording matching and playlist sequencing
         run: npm run test:matching
+      - name: Cove's own literary-vibe model, passages and estimates
+        run: npm run test:vibe
       - name: Exact-master music profiling and queue safety
         run: npm run test:music-profiles
       - name: Resumable hosted BioSync

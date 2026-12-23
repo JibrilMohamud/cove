@@ -78,6 +78,7 @@ import { ensureSyncClient, loadSyncedReaderSettings, saveSyncedReaderSetting } f
 import { epubBytes, prepareEpub } from "./epub";
 import { DictionaryLookup } from "./Collections";
 import { ReaderSoundtrack } from "./ReaderSoundtrack";
+import { chapterSignal } from "./vibe/chapter-signal";
 import { readingTocTargetOmitted } from "./reading-edition";
 import { alignChapterSpreads } from "./reader-spreads";
 type Selection = { text: string; cfi: string; chapter: string };
@@ -354,6 +355,9 @@ export function ReaderPage({ id }: { id: string }) {
     [chapter, setChapter] = useState(""),
     [spineIndex, setSpineIndex] = useState<number | null>(null),
     [chapterProgress, setChapterProgress] = useState(0),
+    // Numbers measured on this device from the chapter on screen (no text);
+    // lets the soundtrack follow passages within the chapter.
+    [passageSignal, setPassageSignal] = useState<{ spine: number; value: string } | null>(null),
     [soundtrackOpen, setSoundtrackOpen] = useState(false),
     [percent, setPercent] = useState(0),
     [panel, setPanel] = useState(""),
@@ -1195,6 +1199,12 @@ export function ReaderPage({ id }: { id: string }) {
           try {
             const start = await created.getRange(loc.start.cfi),
               end = await created.getRange(loc.end.cfi);
+            const chapterSpine = Number(loc.start.index);
+            if (Number.isInteger(chapterSpine) && chapterSpine >= 0) {
+              const signal = chapterSignal(chapterSpine, start.startContainer.ownerDocument);
+              if (signal !== undefined)
+                setPassageSignal(signal === null ? null : { spine: chapterSpine, value: signal });
+            }
             if (start.startContainer.ownerDocument === end.endContainer.ownerDocument) {
               const range = start.startContainer.ownerDocument.createRange();
               range.setStart(start.startContainer, start.startOffset);
@@ -2037,6 +2047,9 @@ export function ReaderPage({ id }: { id: string }) {
           bookId={String(bookQuery.data?.productId ?? id)}
           spine={spineIndex}
           progress={spineIndex === null ? percent / 100 : chapterProgress}
+          passages={
+            passageSignal && passageSignal.spine === spineIndex ? passageSignal.value : null
+          }
           ready={ready}
           expanded={soundtrackOpen}
           onClose={() => setSoundtrackOpen(false)}

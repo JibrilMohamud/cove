@@ -139,7 +139,49 @@ export type MatchingRecording = {
   sourcePage: string;
   audioUrl: string;
   profileUrl: string;
+  /** Scene-phrase similarity standardized within the loaded catalog (see standardizeSceneScores). */
+  sceneZ?: Record<string, number>;
 };
+/**
+ * CLAP scene similarities are uncalibrated and phrase-biased, so they are only
+ * comparable after standardizing each phrase across the catalog being ranked.
+ * With fewer than 20 analyzed recordings no scene signal is used at all.
+ */
+export function standardizeSceneScores(recordings: MatchingRecording[]) {
+  const withScenes = recordings.filter((r) => r.audio.semantics?.scenes?.length);
+  if (withScenes.length < 20) return 0;
+  const stats = new Map<string, { n: number; sum: number; sq: number }>();
+  for (const r of withScenes)
+    for (const s of r.audio.semantics!.scenes!) {
+      const v = stats.get(s.label) ?? { n: 0, sum: 0, sq: 0 };
+      v.n++;
+      v.sum += s.similarity;
+      v.sq += s.similarity * s.similarity;
+      stats.set(s.label, v);
+    }
+  for (const r of withScenes) {
+    const z: Record<string, number> = {};
+    for (const s of r.audio.semantics!.scenes!) {
+      const v = stats.get(s.label)!;
+      if (v.n < 20) continue;
+      const mean = v.sum / v.n,
+        sd = Math.sqrt(Math.max(0, v.sq / v.n - mean * mean));
+      if (sd > 1e-6) z[s.label] = (s.similarity - mean) / sd;
+    }
+    r.sceneZ = z;
+  }
+  return withScenes.length;
+}
+/** 0..1 agreement between a passage's scene cues and a recording's standardized scene scores. */
+export function sceneFit(cues: string[], r: MatchingRecording) {
+  const scenes = cues.filter((t) => t.startsWith("scene:")).map((t) => t.slice(6));
+  if (!scenes.length || !r.sceneZ) return null;
+  const known = scenes.filter((k) => r.sceneZ![k] !== undefined);
+  if (!known.length) return null;
+  // Logistic of the mean z: 0.5 is a typical recording; 1 a strong fit.
+  const z = known.reduce((n, k) => n + r.sceneZ![k], 0) / known.length;
+  return 1 / (1 + Math.exp(-1.5 * z));
+}
 export type MatchOptions = {
   mode: ListeningMode;
   vocals: "none" | "limited" | "any";
@@ -265,6 +307,10 @@ function semanticFit(a: string[], b: string[]) {
   if (!x || !y) return 0;
   const d = Math.sqrt(x.reduce((n, v) => n + v * v, 0) * y.reduce((n, v) => n + v * v, 0));
   return d ? clamp(x.reduce((n, v, i) => n + v * y[i], 0) / d) : 0;
+}
+/** Mood-basis agreement between two tag sets, 0..1 (exported for the vibe model). */
+export function semanticAffinity(a: string[], b: string[]) {
+  return semanticFit(a, b);
 }
 export function retrievalMoodLabels(tags: string[]) {
   const labels = [
@@ -441,10 +487,13 @@ export function scoreRecording(
   const coverage = Math.sqrt(a.semanticFraction);
   const features: MatchFeatures = {
     mood: semanticFit(t.moods, moods) * profile.moods.confidence * semanticConfidence,
-    nuance:
-      semanticFit(t.nuance, s?.nuance ?? []) *
-      profile.sensoryAtmosphere.confidence *
-      semanticConfidence,
+    nuance: (() => {
+      const words = semanticFit(t.nuance, s?.nuance ?? []);
+      const scene = sceneFit(t.nuance, r);
+      // Scene phrases refine (never replace) the descriptor-level nuance.
+      const fit = scene === null ? words : words > 0 ? 0.5 * words + 0.5 * scene : scene;
+      return fit * profile.sensoryAtmosphere.confidence * semanticConfidence;
+    })(),
     energy: (1 - Math.abs(t.energy - a.signal.energy)) * profile.energy.confidence,
     tension:
       (1 - Math.abs(desiredTension - inferredTension)) *

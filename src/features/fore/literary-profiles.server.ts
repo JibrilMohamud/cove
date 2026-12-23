@@ -19,6 +19,7 @@ import {
   resolveLiteraryBudgetDb,
 } from "../../lib/literary-budget-domain.server";
 import { extractLiterarySections } from "./literary-extract.server";
+import { applyVibe, discountProfile, STALE_ANALYSIS_DISCOUNT } from "./vibe/context.server";
 import {
   emptyLiteraryProfile,
   provisionalLiteraryProfile,
@@ -1233,7 +1234,29 @@ export async function handleLiteraryProfiles(
       policy: PROFILE_POLICY,
       readingTime: fallbackTime,
     };
-    if (match[2] === "playlist")
+    if (match[2] === "playlist") {
+      // A paid analysis whose catalog row changed since still describes the
+      // same work: use it at reduced confidence instead of discarding it.
+      // Otherwise every book still gets Cove's catalog estimate.
+      let stale: LiteraryProfile | null = null;
+      if (current && current.policy_version === PROFILE_POLICY && current.status === "analyzed") {
+        const parsed = literaryProfileSchema.safeParse(JSON.parse(current.profile_json));
+        if (parsed.success) stale = discountProfile(parsed.data, STALE_ANALYSIS_DISCOUNT);
+      }
+      const url = new URL(request.url);
+      const spine = url.searchParams.get("spine");
+      if (spine !== null && !/^\d{1,5}$/.test(spine))
+        throw new ApiError(400, "Invalid chapter spine index");
+      const vibe = applyVibe({
+        edition,
+        base:
+          stale ??
+          (edition ? provisionalLiteraryProfile(metadataSources(edition)) : emptyLiteraryProfile()),
+        basis: stale ? "stale_paid_analysis" : "catalog_prior",
+        spine,
+        vibeParam: url.searchParams.get("vibe"),
+        paidChapter: false,
+      });
       return json({
         ...common,
         ...(await buildMatchingPlaylist(
@@ -1243,15 +1266,18 @@ export async function handleLiteraryProfiles(
           {
             productId: product.id,
             fingerprint: liveFingerprint ?? "",
-            status: "provisional",
-            profile: emptyLiteraryProfile(),
+            status: vibe ? (stale ? "stale_analysis" : "catalog_estimate") : "provisional",
+            profile: vibe?.profile ?? emptyLiteraryProfile(),
             readingTime: fallbackTime,
-            chapterFallback: false,
+            chapterFallback: spine !== null,
             sections: [],
+            override: vibe?.override ?? null,
+            vibe: vibe?.disclosure ?? null,
           },
           identity,
         )),
       });
+    }
     if (match[2] === "chapters") return json({ ...common, chapters: [], nextCursor: null });
     return json({ ...common, profile: emptyLiteraryProfile() });
   }
@@ -1375,15 +1401,25 @@ export async function handleLiteraryProfiles(
       nextCursor: null,
     });
   if (match[2] === "playlist") {
+    const estimated = current.status === "provisional" && !chapterProfiles.length;
+    const vibe = applyVibe({
+      edition,
+      base: profile,
+      basis: estimated ? "catalog_prior" : "paid_analysis",
+      spine,
+      vibeParam: url.searchParams.get("vibe"),
+      paidChapter: spine !== null && chapterProfiles.length > 0,
+    });
     const context: MatchingContext = {
       productId: product.id,
       fingerprint: current.fingerprint,
-      status:
-        current.status === "provisional" && !chapterProfiles.length ? "provisional" : common.status,
-      profile,
+      status: estimated ? (vibe ? "catalog_estimate" : "provisional") : common.status,
+      profile: vibe?.profile ?? profile,
       readingTime: common.readingTime,
       chapterFallback: common.chapterFallback,
       sections,
+      override: vibe?.override ?? null,
+      vibe: vibe?.disclosure ?? null,
     };
     const matched = await buildMatchingPlaylist(request, env, territory, context, identity);
     return json({ ...common, ...matched });

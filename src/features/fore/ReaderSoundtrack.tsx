@@ -38,6 +38,7 @@ export function ReaderSoundtrack({
   bookId,
   spine,
   progress,
+  passages = null,
   ready,
   expanded,
   onClose,
@@ -47,6 +48,8 @@ export function ReaderSoundtrack({
   bookId: string;
   spine: number | null;
   progress: number;
+  /** Encoded passage measurements of the current chapter (numbers only). */
+  passages?: string | null;
   ready: boolean;
   expanded: boolean;
   onClose: () => void;
@@ -79,6 +82,7 @@ export function ReaderSoundtrack({
       bookId,
       spine,
       bucket,
+      passages,
       mode,
       vocals,
       rightsCountry,
@@ -88,6 +92,7 @@ export function ReaderSoundtrack({
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
       if (spine !== null) params.set("spine", String(spine));
+      if (spine !== null && passages) params.set("vibe", passages);
       return api<PlaylistReply>(
         "/books/" + encodeURIComponent(bookId) + "/literary-profile/playlist?" + params,
         "GET",
