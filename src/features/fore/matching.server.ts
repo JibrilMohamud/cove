@@ -445,6 +445,23 @@ export async function handleMatchingAdministration(
     }
   }
   if (path === "/matching/listening") {
+    // A signed-in reader can see exactly what is stored (guests hold theirs).
+    if (request.method === "GET") {
+      const user = registered(identity);
+      const row = await env.DB.prepare(
+        "SELECT state_json,updated_at FROM matching_adaptation WHERE user_id=?",
+      )
+        .bind(user)
+        .first<{ state_json: string; updated_at: string }>()
+        .catch(() => null);
+      const state = row ? adaptationStateSchema.safeParse(JSON.parse(row.state_json)) : null;
+      return json({
+        policy: ADAPTATION_POLICY,
+        stored: state?.success ? state.data : null,
+        updatedAt: row?.updated_at ?? null,
+        adaptation: state?.success ? (effectiveAdaptation(state.data) ?? null) : null,
+      });
+    }
     if (request.method === "DELETE") {
       const user = registered(identity);
       try {

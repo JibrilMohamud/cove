@@ -682,7 +682,9 @@ try {
       after.target.energy <= before.target.energy + 0.2 + 1e-9,
       "Adaptation never exceeds its bound",
     );
-    assert.ok((await account.accountDataExport(env.DB, bob.id)).matching.listeningAdaptation);
+    const seen = await (await call("/matching/listening", "GET", undefined, bob)).json();
+    assert.equal(seen.stored.n, 1, "A reader can read back exactly what is stored");
+    await assert.rejects(() => call("/matching/listening", "GET", undefined, null), /Sign in/);
     await call("/matching/listening", "DELETE", undefined, bob);
     assert.equal(
       (await server.buildMatchingPlaylist(request(), env, "US", context, bob)).options.adaptation,

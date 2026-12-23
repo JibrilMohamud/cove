@@ -216,6 +216,7 @@ export function quarantineCustomerFeatureRoute(request: Request) {
         "/storefront/page",
         "/soundtracks/recordings",
         "/matching/preferences",
+        "/matching/listening",
         "/bookmarks",
         "/account/collection",
         "/preview/state",

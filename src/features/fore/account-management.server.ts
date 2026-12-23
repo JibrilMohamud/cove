@@ -707,11 +707,6 @@ export async function accountDataExport(db: AccountDB, userId: string) {
           .bind(userId)
           .all()
       ).results,
-      listeningAdaptation: await db
-        .prepare("SELECT state_json,updated_at FROM matching_adaptation WHERE user_id=?")
-        .bind(userId)
-        .first()
-        .catch(() => null),
     },
     discovery: {
       controls: await db
