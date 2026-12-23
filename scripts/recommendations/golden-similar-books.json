@@ -1,0 +1,25 @@
+{
+  "note": "Project Gutenberg ebook ids. A case passes when at least `min` (default 1) of the listed books appear in the anchor's similar-book list. Cases whose books are not in the catalog are skipped. Hand-picked, widely agreed similarities; extend rather than tune toward.",
+  "cases": [
+    { "anchor": 345, "similar": [84, 43, 10007, 6087, 174, 209, 175, 42324] },
+    { "anchor": 84, "similar": [345, 43, 174, 42324, 10007, 159, 5230] },
+    { "anchor": 1342, "similar": [161, 158, 105, 121, 141, 1260, 768, 394, 2641] },
+    { "anchor": 1260, "similar": [768, 1342, 583, 9182, 969, 767, 161] },
+    { "anchor": 768, "similar": [1260, 969, 767, 9182, 583, 1342] },
+    { "anchor": 2701, "similar": [164, 2488, 120, 521, 1074, 4045, 3070] },
+    { "anchor": 120, "similar": [421, 521, 2701, 1184, 76, 74, 164] },
+    { "anchor": 1661, "similar": [2852, 244, 2097, 834, 108, 155, 583, 3070] },
+    { "anchor": 2852, "similar": [1661, 244, 2097, 834, 108, 155] },
+    { "anchor": 36, "similar": [35, 5230, 159, 164, 18857, 62, 1013] },
+    { "anchor": 35, "similar": [36, 5230, 159, 1013, 164, 18857] },
+    { "anchor": 11, "similar": [12, 16, 55, 113, 2591, 1597] },
+    { "anchor": 16, "similar": [11, 12, 55, 113, 26654] },
+    { "anchor": 1400, "similar": [730, 766, 98, 46, 1023, 580] },
+    { "anchor": 98, "similar": [1400, 730, 766, 135, 1184, 46] },
+    { "anchor": 1184, "similar": [1257, 135, 98, 2759, 120] },
+    { "anchor": 174, "similar": [43, 84, 345, 209, 844, 1260] },
+    { "anchor": 215, "similar": [910, 1074, 271, 120] },
+    { "anchor": 2591, "similar": [1597, 503, 11, 16, 20748] },
+    { "anchor": 74, "similar": [76, 120, 11, 271, 16] }
+  ]
+}

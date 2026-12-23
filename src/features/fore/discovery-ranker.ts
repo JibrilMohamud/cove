@@ -36,7 +36,7 @@ export function rankFeatures(scores: Map<string, number>, confidence: number): n
   const sum = (keys: string[]) => keys.reduce((v, k) => v + (scores.get(k) || 0), 0);
   return [
     sum(["literary-taste"]) / 12,
-    sum(["content", "literary-neighbor", "item-neighbor"]) / 40,
+    sum(["content", "literary-neighbor", "item-neighbor", "profile-neighbor", "profile-seed"]) / 40,
     sum(["collaborative", "collaborative-item"]) / 20,
     sum(["affinity"]) / 6,
     sum(["quality"]) / 5,

@@ -30,7 +30,14 @@ export type RecommendationEnv = {
   FORE_RECOMMENDER_API_KEY?: string;
   FORE_RECOMMENDER_MODEL?: string;
   FORE_RECOMMENDER_TIMEOUT_MS?: string;
+  /** "1" for crawler renders: serve rails, record nothing (not reading behaviour). */
+  COVE_RECOMMENDATIONS_UNLOGGED?: string;
 };
+/** "Readers also read" needs this many distinct co-readers: fewer would both
+ * reveal individual reading histories and claim evidence that does not exist. */
+export const MIN_CO_READERS = 3;
+/** Ratings shown as "highly rated" need at least this many reviews. */
+const MIN_RATED_REVIEWS = 5;
 
 type Privacy = {
   personalizationEnabled: boolean;
@@ -655,10 +662,108 @@ function contentSimilarity(a: ItemMeta, b: ItemMeta) {
   return score;
 }
 
+/** Say only what the quality evidence actually is. */
+export function qualityReason(m: {
+  productId: string;
+  rating: number;
+  reviewCount: number;
+  popularity: number;
+  releaseDate: string;
+}): [string, string] {
+  if (m.rating >= 4 && m.reviewCount >= MIN_RATED_REVIEWS)
+    return ["highly-rated", "Highly rated by Cove readers"];
+  if (m.productId.startsWith("prd_gutenberg_") && m.popularity > 0)
+    return ["widely-read", "Widely read on Project Gutenberg"];
+  if (m.releaseDate && decay(m.releaseDate, 180) > 0.5) return ["new", "New to Cove"];
+  return ["catalog", "From the Cove catalog"];
+}
+export type BookFacets = {
+  y?: number | null;
+  ys?: string;
+  f?: string;
+  m?: string[];
+  s?: string[];
+  l?: string;
+};
+type BookProfile = { neighbors: Array<[string, number]>; facets: BookFacets };
+/** Offline book profiles (migration 0097); absent rows simply contribute nothing. */
+async function bookProfiles(db: CatalogDB, ids: string[]) {
+  const out = new Map<string, BookProfile>();
+  const unique = uniq(ids.filter(Boolean));
+  for (let i = 0; i < unique.length; i += 80) {
+    const batch = unique.slice(i, i + 80);
+    const rows = await db
+      .prepare(
+        `SELECT product_id,neighbors_json,facets_json FROM recommendation_book_profiles WHERE product_id IN (${batch.map(() => "?").join(",")})`,
+      )
+      .bind(...batch)
+      .all<{ product_id: string; neighbors_json: string; facets_json: string }>()
+      .catch(() => ({
+        results: [] as { product_id: string; neighbors_json: string; facets_json: string }[],
+      }));
+    for (const r of rows.results) {
+      let neighbors: unknown = [];
+      try {
+        neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
+      } catch {
+        neighbors = [];
+      }
+      out.set(String(r.product_id), {
+        neighbors: Array.isArray(neighbors)
+          ? (neighbors.filter(
+              (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
+            ) as Array<[string, number]>)
+          : [],
+        facets: parseObject<BookFacets>(r.facets_json, {}),
+      });
+    }
+  }
+  return out;
+}
+const MOOD_PHRASES: Record<string, string> = {
+  menacing: "same sense of menace",
+  tense: "same tension",
+  romantic: "same romance",
+  playful: "same playful tone",
+  heroic: "same heroic sweep",
+  melancholic: "same melancholy",
+  brooding: "same brooding mood",
+};
+function lowerFirst(text: string) {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+// "Holmes, Sherlock" -> "Sherlock Holmes"; "Whaling" stays.
+function readableTerm(term: string) {
+  const parts = term.split(", ");
+  const named =
+    parts.length === 2 && parts[1].split(" ").length <= 2 && !/\b(and|of|in)\b/i.test(term);
+  return named ? `${parts[1]} ${parts[0]}` : term;
+}
+/** Why two books are similar, from facets both actually share. Never invents
+ * a theme: with nothing specific in common it says so plainly. */
+export function profileReason(anchorTitle: string, a: BookFacets, b: BookFacets) {
+  const parts: string[] = [];
+  const theirs = new Set((b.s || []).map((t) => t.toLowerCase()));
+  const shared = (a.s || []).filter((t) => theirs.has(t.toLowerCase())).slice(0, 2);
+  if (shared.length) parts.push(`In common: ${shared.map(readableTerm).join(" and ")}`);
+  const mood = (a.m || []).find((m) => (b.m || []).includes(m) && MOOD_PHRASES[m]);
+  if (mood) parts.push(MOOD_PHRASES[mood]);
+  const dated = (f: BookFacets) => f.y != null && (f.ys === "date" || f.ys === "summary");
+  if (parts.length < 2 && dated(a) && dated(b) && Math.abs(Number(a.y) - Number(b.y)) <= 15)
+    parts.push(`also from the ${Math.floor(Number(b.y) / 10) * 10}s`);
+  if (!parts.length) return `Similar story and themes to ${anchorTitle}`;
+  const text = parts.join(" · ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+/** Scales profile similarity (about 0-1) into the engine's candidate scores. */
+const PROFILE_WEIGHT = 30;
 async function ownedSet(db: CatalogDB, userId: string | null): Promise<Set<string>> {
   if (!userId) return new Set<string>();
   const r = await db
-    .prepare("SELECT product_id FROM reading_states WHERE user_id=? AND in_library=1")
+    // Books in the library, being read or finished: never recommend them back.
+    .prepare(
+      "SELECT product_id FROM reading_states WHERE user_id=? AND (in_library=1 OR status IN ('reading','finished') OR progress>=0.05)",
+    )
     .bind(userId)
     .all<any>();
   return new Set<string>(r.results.map((x: any) => String(x.product_id)));
@@ -704,7 +809,7 @@ async function collaborativeScores(
     LEFT JOIN reviews ra ON ra.user_id=a.user_id AND ra.book_id=a.external_book_id
     LEFT JOIN reviews rb ON rb.user_id=b.user_id AND rb.book_id=b.external_book_id
     WHERE a.product_id IN (${ph}) AND a.in_library=1 AND b.in_library=1 AND (a.status='finished' OR a.progress>=0.5) AND (b.status='finished' OR b.progress>=0.5) AND (ra.rating_steps IS NULL OR ra.rating_steps>=8) AND (rb.rating_steps IS NULL OR rb.rating_steps>=8) AND p.storefront_status='active' AND COALESCE(rp.activity_personalization_enabled,1)=1${exclude}
-    GROUP BY b.product_id HAVING score>=1 ORDER BY score DESC LIMIT ?`,
+    GROUP BY b.product_id HAVING score>=${MIN_CO_READERS} ORDER BY score DESC LIMIT ?`,
     )
     .bind(...bindings)
     .all<any>();
@@ -940,6 +1045,9 @@ function diversitySelect(
       }
     const [pick] = remaining.splice(bestIndex, 1);
     if (!pick?.meta) continue;
+    // Logged so outcomes on exploration picks can be weighted by their known
+    // selection chance, instead of re-learning the ranker's own past choices.
+    if (explore) pick.sources = new Set([...pick.sources, "exploration"]);
     if (chosen.some((c) => c.meta?.workId === pick.meta?.workId)) continue;
     chosen.push(pick);
     for (const a of pick.meta.authorIds) authorCount.set(a, (authorCount.get(a) || 0) + 1);
@@ -1055,6 +1163,22 @@ async function candidatePool(
       if (!ids.includes(id)) ids.push(id);
     }
   }
+  // Book profiles: similar books for the anchor, and for the reader's recent books.
+  const seedList = anchorId ? [] : seeds.slice(0, 3);
+  const anchorProfiles = await bookProfiles(db, anchorId ? [anchorId] : seedList);
+  const profileScores = new Map<string, { score: number; from: string }>();
+  for (const [from, profile] of anchorProfiles) {
+    const discount = anchorId ? 1 : 0.8 - seedList.indexOf(from) * 0.15;
+    for (const [id, score] of profile.neighbors) {
+      const value = score * PROFILE_WEIGHT * discount;
+      if ((profileScores.get(id)?.score ?? -Infinity) < value)
+        profileScores.set(id, { score: value, from });
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  const profileFacets = await bookProfiles(db, [...profileScores.keys()]);
+  // Titles of the reader's own books, for "Because you read"; never candidates.
+  const seedMetas = seedList.length ? await productMeta(db, seedList) : new Map<string, ItemMeta>();
   const externalCandidate = await externalCandidates(env, model, {
     surface: opts.mode,
     features,
@@ -1128,7 +1252,7 @@ async function candidatePool(
       (m.rating >= 4 ? Math.min(2, m.rating - 3.5) * 0.6 : 0) +
       recency * 0.65;
     if (enabled("trending") || enabled("quality"))
-      mergeCandidate(map, id, quality, "quality", "popular", "Popular with Cove readers");
+      mergeCandidate(map, id, quality, "quality", ...qualityReason(m));
     if (enabled("affinity") && Math.abs(affinity) > 0.05)
       mergeCandidate(
         map,
@@ -1141,8 +1265,29 @@ async function candidatePool(
           : "Lower compatibility with your reading tastes",
       );
     if (anchor && enabled("content")) {
-      const sim = contentSimilarity(anchor, m);
+      // Shared catalog categories are a weak signal once a profile exists.
+      const sim = contentSimilarity(anchor, m) * (anchorProfiles.size ? 0.5 : 1);
       if (sim > 0) mergeCandidate(map, id, sim, "content", "similar", `Similar to ${anchor.title}`);
+    }
+    const profiled = profileScores.get(id);
+    if (profiled && enabled("content")) {
+      const fromMeta = metas.get(profiled.from) || seedMetas.get(profiled.from);
+      const fromFacets = anchorProfiles.get(profiled.from)?.facets || {};
+      const reason = profileReason(
+        fromMeta?.title || "this book",
+        fromFacets,
+        profileFacets.get(id)?.facets || {},
+      );
+      mergeCandidate(
+        map,
+        id,
+        profiled.score,
+        anchorId ? "profile-neighbor" : "profile-seed",
+        anchorId ? "similar" : "because-read",
+        anchorId || !fromMeta
+          ? reason
+          : `Because you read ${fromMeta.title}: ${lowerFirst(reason)}`,
+      );
     }
     const precomputed = neighborScores.get(id) || 0;
     if (precomputed > 0)
@@ -1527,22 +1672,29 @@ async function makeRail(
     controls,
   );
   if (!selected.length) return null;
-  const requestId = await requestRecord(
-    env.DB,
-    {
-      userId: opts.userId,
-      visitorId: opts.visitorId,
-      surface: opts.surface,
-      anchorProductId: opts.anchorProductId,
-      territory: opts.territory,
-      personalized: opts.personalized,
-      context: { rail: opts.key, discoveryVersion: DISCOVERY_VERSION },
-      experiment,
-      model,
-      telemetry: opts.telemetry,
-    },
-    selected,
-  );
+  const unlogged = env.COVE_RECOMMENDATIONS_UNLOGGED === "1";
+  const requestId = unlogged
+    ? ""
+    : await requestRecord(
+        env.DB,
+        {
+          userId: opts.userId,
+          visitorId: opts.visitorId,
+          surface: opts.surface,
+          anchorProductId: opts.anchorProductId,
+          territory: opts.territory,
+          personalized: opts.personalized,
+          context: {
+            rail: opts.key,
+            discoveryVersion: DISCOVERY_VERSION,
+            explorationRate: Number(controls.explorationRate ?? 0),
+          },
+          experiment,
+          model,
+          telemetry: opts.telemetry,
+        },
+        selected,
+      );
   const books = await canonicalBooksByProductIds(
     env.DB,
     selected.map((x) => x.productId),
@@ -1737,10 +1889,10 @@ export async function homeRecommendations(
   await add(
     makeRail(env, {
       key: "recommended-for-you",
-      title: personalized ? "Recommended for you" : "Popular on Cove",
+      title: personalized ? "Recommended for you" : "Widely read classics",
       subtitle: personalized
-        ? "Blended from your reading, ratings, series, authors and reader cohorts"
-        : "Strong picks from current reader activity",
+        ? "Blended from your reading, ratings, series and authors, and books like them"
+        : "Ranked by Project Gutenberg readership and catalog quality",
       surface: "home:recommended",
       userId: opts.userId,
       visitorId: opts.visitorId,
@@ -1775,6 +1927,7 @@ export async function homeRecommendations(
         candidates: related.candidates.filter(
           (x) =>
             x.sources.has("content") ||
+            x.sources.has("profile-neighbor") ||
             x.sources.has("collaborative") ||
             x.sources.has("external-candidate"),
         ),
@@ -1810,6 +1963,7 @@ export async function homeRecommendations(
         candidates: related.candidates.filter(
           (x) =>
             x.sources.has("content") ||
+            x.sources.has("profile-neighbor") ||
             x.sources.has("collaborative") ||
             x.sources.has("external-candidate"),
         ),
@@ -1999,6 +2153,7 @@ export async function bookRecommendations(
       candidates: base.candidates.filter(
         (x) =>
           x.sources.has("content") ||
+          x.sources.has("profile-neighbor") ||
           x.sources.has("item-neighbor") ||
           x.sources.has("external-candidate"),
       ),
@@ -2479,7 +2634,7 @@ export async function rebuildItemNeighbors(db: CatalogDB, limit = 100, afterProd
     }
     for (const n of coRead.results) {
       const readers = Number(n.readers || 0);
-      if (readers < 1) continue;
+      if (readers < MIN_CO_READERS) continue;
       await db
         .prepare(
           "INSERT OR REPLACE INTO recommendation_item_neighbors(product_id,neighbor_product_id,strategy,score,reason_json,model_version,updated_at) VALUES(?,?,'co-read',?,?,?,?)",
