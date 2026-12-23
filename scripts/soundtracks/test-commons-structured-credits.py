@@ -2,6 +2,7 @@
 import importlib.util
 import pathlib
 import unittest
+from urllib.parse import urlparse
 
 def load(name,path):
     spec=importlib.util.spec_from_file_location(name,pathlib.Path(__file__).with_name(path))
@@ -158,7 +159,8 @@ class CommonsSourceReconciliation(unittest.TestCase):
         class Opener:
             def open(self,req,timeout=None):
                 calls.append(req.full_url)
-                if "commons.wikimedia.org" in req.full_url:
+                host=(urlparse(req.full_url).hostname or "").lower()
+                if host=="commons.wikimedia.org":
                     return Resp({"entities":{"M5":{"id":"M5","statements":{"P175":[{"id":"M5$1","rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":{"id":"Q999"}}}}]}}}})
                 return Resp({"entities":{"Q999":{"labels":{"en":{"value":"Martha Goldstein"}}}}})
         roles=meta.structured_lookup(Opener())(5)
