@@ -171,6 +171,67 @@ type ModelRuntime = {
   algorithm: string;
   config: Record<string, unknown>;
 };
+/**
+ * One recommendation request runs several candidate pools and rails that
+ * repeat the same reads. Reads are memoized for that request only (never
+ * across requests, so privacy, hides and library changes apply at once), and
+ * every write drops the memoized reads of the tables it touches.
+ */
+type MemoStatement = ReturnType<CatalogDB["prepare"]>;
+const WRITTEN_TABLE =
+  /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([a-z_][a-z0-9_]*)/i;
+export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
+  const db = env.DB;
+  const memo = new Map<string, { sql: string; value: Promise<unknown> }>();
+  const inner = new WeakMap<object, MemoStatement>();
+  const sqlOf = new WeakMap<object, string>();
+  const invalidate = (sql: string) => {
+    const table = sql.match(WRITTEN_TABLE)?.[1]?.toLowerCase();
+    if (!table) return memo.clear();
+    const mentions = new RegExp(`\\b${table}\\b`, "i");
+    for (const [key, entry] of memo) if (mentions.test(entry.sql)) memo.delete(key);
+  };
+  const remember = (key: string, sql: string, load: () => Promise<unknown>) => {
+    const hit = memo.get(key);
+    if (hit) return hit.value;
+    const value = load();
+    memo.set(key, { sql, value });
+    value.catch(() => memo.delete(key));
+    return value;
+  };
+  const wrap = (sql: string, statement: MemoStatement, params: unknown[]): MemoStatement => {
+    const read = /^\s*(SELECT|WITH)\b/i.test(sql);
+    const wrapped = {
+      bind: (...next: unknown[]) => wrap(sql, statement.bind(...next), next),
+      first: (...args: unknown[]) => {
+        const load = () => (statement.first as (...a: unknown[]) => Promise<unknown>)(...args);
+        return read ? remember(JSON.stringify(["first", sql, params, args]), sql, load) : load();
+      },
+      all: () =>
+        read
+          ? remember(JSON.stringify(["all", sql, params]), sql, () => statement.all())
+          : statement.all(),
+      run: () => {
+        if (!read) invalidate(sql);
+        return statement.run();
+      },
+    };
+    inner.set(wrapped, statement);
+    sqlOf.set(wrapped, sql);
+    return wrapped as unknown as MemoStatement;
+  };
+  return {
+    ...env,
+    DB: {
+      prepare: (sql: string) => wrap(sql, db.prepare(sql), []),
+      batch: (statements: MemoStatement[]) => {
+        for (const st of statements) invalidate(sqlOf.get(st) ?? "");
+        return db.batch(statements.map((st) => inner.get(st) ?? st));
+      },
+    },
+  };
+}
+
 async function activeModel(db: CatalogDB): Promise<ModelRuntime> {
   const row = await db
     .prepare(
@@ -677,13 +738,14 @@ export async function rebuildUserFeatures(db: CatalogDB, userId: string) {
     .slice(0, 350);
   const at = now(),
     model = await activeModel(db);
-  for (const r of rows)
-    await db
+  const inserts = rows.map((r) =>
+    db
       .prepare(
         "INSERT INTO recommendation_user_features(user_id,feature_type,feature_key,score,positive_events,negative_events,last_event_at,model_version,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
       )
-      .bind(userId, r.type, r.key, r.score, r.positive, r.negative, r.last, model.version, at)
-      .run();
+      .bind(userId, r.type, r.key, r.score, r.positive, r.negative, r.last, model.version, at),
+  );
+  for (let i = 0; i < inserts.length; i += 50) await db.batch(inserts.slice(i, i + 50));
   return { userId, features: rows.length, disabled: false };
 }
 
@@ -1157,6 +1219,22 @@ type RankingControls = {
   diversityStrength?: number;
   sourceWeights?: Record<string, number>;
 };
+/** Separate ebooks of one book (e.g. two Gutenberg "Sense and Sensibility"):
+ * same core title and first author. Volumes and subtitles stay distinct only
+ * when the core title differs. */
+export function sameBookKey(m?: { title: string; authorNames: string[] } | null) {
+  if (!m) return "";
+  const title = m.title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[:;([]| -- /)[0]
+    .replace(/^(the|a|an)\s+/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  const author = (m.authorNames[0] || "").toLowerCase().split(",")[0].trim();
+  return `${title}|${author}`;
+}
 function diversitySelect(
   candidates: Candidate[],
   limit: number,
@@ -1211,7 +1289,13 @@ function diversitySelect(
     // Logged so outcomes on exploration picks can be weighted by their known
     // selection chance, instead of re-learning the ranker's own past choices.
     if (explore) pick.sources = new Set([...pick.sources, "exploration"]);
-    if (chosen.some((c) => c.meta?.workId === pick.meta?.workId)) continue;
+    if (
+      chosen.some(
+        (c) =>
+          c.meta?.workId === pick.meta?.workId || sameBookKey(c.meta) === sameBookKey(pick.meta),
+      )
+    )
+      continue;
     chosen.push(pick);
     for (const a of pick.meta.authorIds) authorCount.set(a, (authorCount.get(a) || 0) + 1);
     for (const s of pick.meta.seriesIds) seriesCount.set(s, (seriesCount.get(s) || 0) + 1);
@@ -1603,12 +1687,14 @@ async function candidatePool(
 }
 
 async function activeRecommendationExperiment(db: CatalogDB, surface: string, identity: string) {
-  const row = await db
+  // All live experiments in one (request-memoized) read; rails differ only by surface.
+  const live = await db
     .prepare(
-      `SELECT * FROM recommendation_experiments WHERE surface=? AND status='published' AND (starts_at IS NULL OR starts_at<=datetime('now')) AND (ends_at IS NULL OR ends_at>datetime('now')) ORDER BY updated_at DESC LIMIT 1`,
+      `SELECT * FROM recommendation_experiments WHERE status='published' AND (starts_at IS NULL OR starts_at<=datetime('now')) AND (ends_at IS NULL OR ends_at>datetime('now')) ORDER BY updated_at DESC LIMIT 200`,
     )
-    .bind(surface)
-    .first<any>();
+    .all<Record<string, unknown> & { surface: string }>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same row shape as before
+  const row = live.results.find((x) => String(x.surface) === surface) as any;
   if (!row) return null;
   let parsed: any[];
   try {
@@ -1693,53 +1779,54 @@ async function requestRecord(
     scorerMode: "local",
     fallbackReason: "",
   };
-  await db
-    .prepare(
-      "INSERT INTO recommendation_requests(id,user_id,visitor_id,surface,anchor_product_id,model_key,model_version,experiment_id,experiment_variant,algorithm,consent_mode,territory_code,context_json,candidate_count,latency_ms,scorer_mode,fallback_reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    )
-    .bind(
-      id,
-      opts.userId,
-      opts.visitorId || null,
-      opts.surface,
-      opts.anchorProductId || null,
-      opts.model.key,
-      opts.model.version,
-      experiment?.id || null,
-      experiment?.variant || null,
-      opts.model.algorithm,
-      consentMode,
-      opts.territory,
-      JSON.stringify({
-        ...opts.context,
-        experimentKey: experiment?.key || null,
-        candidateSources: telemetry.candidateCounts || {},
-      }),
-      telemetry.candidateCount,
-      telemetry.latencyMs,
-      telemetry.scorerMode,
-      telemetry.fallbackReason,
-      at,
-    )
-    .run();
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i];
-    await db
+  const statements = [
+    db
       .prepare(
-        "INSERT INTO recommendation_impressions(request_id,product_id,position,score,reason_code,reason_text,candidate_sources_json,feature_snapshot_json) VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO recommendation_requests(id,user_id,visitor_id,surface,anchor_product_id,model_key,model_version,experiment_id,experiment_variant,algorithm,consent_mode,territory_code,context_json,candidate_count,latency_ms,scorer_mode,fallback_reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .bind(
         id,
-        c.productId,
-        i + 1,
-        c.score,
-        c.reasonCode,
-        c.reasonText,
-        JSON.stringify([...c.sources]),
-        JSON.stringify(c.rankFeatures || []),
-      )
-      .run();
-  }
+        opts.userId,
+        opts.visitorId || null,
+        opts.surface,
+        opts.anchorProductId || null,
+        opts.model.key,
+        opts.model.version,
+        experiment?.id || null,
+        experiment?.variant || null,
+        opts.model.algorithm,
+        consentMode,
+        opts.territory,
+        JSON.stringify({
+          ...opts.context,
+          experimentKey: experiment?.key || null,
+          candidateSources: telemetry.candidateCounts || {},
+        }),
+        telemetry.candidateCount,
+        telemetry.latencyMs,
+        telemetry.scorerMode,
+        telemetry.fallbackReason,
+        at,
+      ),
+    ...candidates.map((c, i) =>
+      db
+        .prepare(
+          "INSERT INTO recommendation_impressions(request_id,product_id,position,score,reason_code,reason_text,candidate_sources_json,feature_snapshot_json) VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .bind(
+          id,
+          c.productId,
+          i + 1,
+          c.score,
+          c.reasonCode,
+          c.reasonText,
+          JSON.stringify([...c.sources]),
+          JSON.stringify(c.rankFeatures || []),
+        ),
+    ),
+  ];
+  // One transactional round trip for the request and all its impressions.
+  await db.batch(statements);
   return id;
 }
 
@@ -2059,9 +2146,10 @@ async function augmentMeta(db: CatalogDB, candidates: Candidate[]) {
 }
 
 export async function homeRecommendations(
-  env: RecommendationEnv,
+  requestEnv: RecommendationEnv,
   opts: { userId: string | null; visitorId: string; territory: string; limit?: number },
 ) {
+  const env = withRequestReads(requestEnv);
   const limit = Math.max(4, Math.min(20, opts.limit || 12)),
     privacy = await recommendationPrivacy(env.DB, opts.userId),
     personalized = !!opts.userId && privacy.personalizationEnabled,
@@ -2309,7 +2397,7 @@ export async function homeRecommendations(
 }
 
 export async function bookRecommendations(
-  env: RecommendationEnv,
+  requestEnv: RecommendationEnv,
   opts: {
     userId: string | null;
     visitorId: string;
@@ -2318,6 +2406,7 @@ export async function bookRecommendations(
     limit?: number;
   },
 ) {
+  const env = withRequestReads(requestEnv);
   const limit = Math.max(4, Math.min(20, opts.limit || 10)),
     model = await activeModel(env.DB),
     base = await candidatePool(env, {
@@ -3298,10 +3387,11 @@ export async function recommendationPlacementBooks(
 
 /** Session intent uses the same candidates, eligibility, attribution, experiments and UI rails. */
 export async function literaryDiscovery(
-  env: RecommendationEnv,
+  requestEnv: RecommendationEnv,
   opts: { userId: string | null; visitorId: string; territory: string },
   raw: unknown,
 ) {
+  const env = withRequestReads(requestEnv);
   const input = z
     .object({
       query: z.string().trim().max(500).default(""),

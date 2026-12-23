@@ -457,6 +457,72 @@ try {
     "anonymous rail does not claim reader activity",
   );
 
+  // --- Separate ebooks of the same book never appear twice in a rail.
+  const K = server.sameBookKey;
+  assert.equal(
+    K({ title: "Sense and Sensibility", authorNames: ["Austen, Jane"] }),
+    K({ title: "Sense and sensibility: a novel", authorNames: ["Austen, Jane"] }),
+  );
+  assert.notEqual(
+    K({ title: "Emma", authorNames: ["Austen, Jane"] }),
+    K({ title: "Persuasion", authorNames: ["Austen, Jane"] }),
+  );
+  assert.notEqual(
+    K({ title: "Poems", authorNames: ["Dickinson, Emily"] }),
+    K({ title: "Poems", authorNames: ["Keats, John"] }),
+  );
+
+  // --- Request read cache: repeated reads are served once; writes are never stale.
+  {
+    const counted = { n: 0 };
+    const spy = {
+      ...env,
+      DB: {
+        prepare: (sql) => {
+          const st = env.DB.prepare(sql);
+          const wrap = (inner) => ({
+            bind: (...v) => wrap(inner.bind(...v)),
+            first: (...a) => (counted.n++, inner.first(...a)),
+            all: () => (counted.n++, inner.all()),
+            run: () => (counted.n++, inner.run()),
+          });
+          return wrap(st);
+        },
+        batch: (sts) => (counted.n++, env.DB.batch(sts)),
+      },
+    };
+    const cached = server.withRequestReads(spy);
+    const read = () =>
+      cached.DB.prepare(
+        "SELECT preferences_json FROM recommendation_taste_controls WHERE user_id=?",
+      )
+        .bind("cache-user")
+        .first();
+    assert.equal(await read(), null);
+    assert.equal(await read(), null);
+    assert.equal(counted.n, 1, "identical read served from the request cache");
+    await cached.DB.prepare(
+      "INSERT OR REPLACE INTO recommendation_taste_controls(user_id,preferences_json,updated_at) VALUES(?,?,?)",
+    )
+      .bind("cache-user", "{}", at)
+      .run();
+    assert.equal((await read())?.preferences_json, "{}", "a write drops cached reads of its table");
+    await cached.DB.batch([
+      cached.DB.prepare("DELETE FROM recommendation_taste_controls WHERE user_id=?").bind(
+        "cache-user",
+      ),
+    ]);
+    assert.equal(await read(), null, "batched writes invalidate too");
+    const other = server.withRequestReads(spy);
+    const before = counted.n;
+    await other.DB.prepare(
+      "SELECT preferences_json FROM recommendation_taste_controls WHERE user_id=?",
+    )
+      .bind("cache-user")
+      .first();
+    assert.equal(counted.n, before + 1, "a new request never sees another request's cache");
+  }
+
   // --- Open Library signals: honest quality reasons and co-listing.
   const Q = server.qualityReason;
   const plain = {
