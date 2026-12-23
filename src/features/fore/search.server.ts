@@ -1640,7 +1640,7 @@ async function retailEligibleIdSet(db: CatalogDB, productIds: string[], territor
   const placeholders = unique.map(() => "?").join(",");
   const rows = await db
     .prepare(
-      `SELECT DISTINCT product_id FROM retail_product_availability WHERE territory_code=upper(?) AND product_id IN (${placeholders})`,
+      `SELECT DISTINCT product_id FROM retail_product_availability_rows WHERE territory_code=upper(?) AND product_id IN (${placeholders})`,
     )
     .bind(territory, ...unique)
     .all<any>();
@@ -2155,7 +2155,7 @@ async function searchDocuments(db: CatalogDB, productIds: string[]): Promise<Sea
     (SELECT json_group_array(n.path) FROM edition_taxonomy_nodes et JOIN storefront_taxonomy_nodes n ON n.id=et.taxonomy_node_id WHERE et.edition_id=e.id) taxonomy_json,
     (SELECT json_group_array(el.language_code) FROM edition_languages el WHERE el.edition_id=e.id AND el.kind='content') language_json,
     (SELECT json_group_array(k.value) FROM edition_keywords ek JOIN keywords k ON k.id=ek.keyword_id WHERE ek.edition_id=e.id) keyword_json,
-    (SELECT json_group_array(DISTINCT rpa.territory_code) FROM retail_product_availability rpa WHERE rpa.product_id=p.id) territories_json,
+    (SELECT json_group_array(DISTINCT rpa.territory_code) FROM retail_product_availability_rows rpa WHERE rpa.product_id=p.id) territories_json,
     COALESCE((SELECT SUM(m.boost) FROM search_merchandising_rules m WHERE m.product_id=p.id AND m.active=1 AND (m.starts_at IS NULL OR m.starts_at<=datetime('now')) AND (m.ends_at IS NULL OR m.ends_at>datetime('now'))),0) active_boost,
     CASE WHEN EXISTS(SELECT 1 FROM offers deal_offer JOIN promotions deal_promo ON deal_promo.offer_id=deal_offer.id WHERE deal_offer.product_id=p.id AND deal_offer.active=1 AND (deal_offer.starts_at IS NULL OR deal_offer.starts_at<=datetime('now')) AND (deal_offer.ends_at IS NULL OR deal_offer.ends_at>datetime('now')) AND deal_promo.active=1 AND deal_promo.starts_at<=datetime('now') AND deal_promo.ends_at>datetime('now')) THEN 1 ELSE 0 END active_deal
     FROM catalog_search_documents d JOIN products p ON p.id=d.product_id JOIN editions e ON e.id=p.edition_id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN imprints imp ON imp.id=e.imprint_id
