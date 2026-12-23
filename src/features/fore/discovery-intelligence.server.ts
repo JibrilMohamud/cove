@@ -1,4 +1,5 @@
 import type { CatalogDB } from "./catalog-model.server";
+import { batchedAll, cachedByIds, chunk } from "./d1-batched-reads";
 import {
   tasteControlsSchema,
   literaryKey,
@@ -26,41 +27,44 @@ export async function saveTasteControls(db: CatalogDB, userId: string, raw: unkn
     .run();
   return controls;
 }
+const literaryFeatureSql = (ids: string[]) =>
+  `SELECT product_id,dimension,feature,confidence FROM recommendation_book_features WHERE product_id IN (${ids.map(() => "?").join(",")})`;
+const genreFeatureSql = (ids: string[]) =>
+  `SELECT p.id product_id,lower(n.name) feature,MIN(0.5,e.confidence) confidence FROM products p JOIN edition_taxonomy_nodes e ON e.edition_id=p.edition_id JOIN storefront_taxonomy_nodes n ON n.id=e.taxonomy_node_id WHERE p.id IN (${ids.map(() => "?").join(",")}) AND n.visible=1 AND e.confidence>=0.25`;
+type FeatureRow = LiteraryFeature & { product_id: string };
+type GenreRow = { product_id: string; feature: string; confidence: number };
+
 export async function loadLiteraryFeatures(db: CatalogDB, ids: string[]) {
   const result = new Map<string, LiteraryFeature[]>();
-  // D1 has a small bind parameter budget. Keep all new multi-ID queries bounded.
-  for (let i = 0; i < ids.length; i += 80) {
-    const chunk = ids.slice(i, i + 80);
-    if (!chunk.length) continue;
-    const rows = await db
-      .prepare(
-        `SELECT product_id,dimension,feature,confidence FROM recommendation_book_features WHERE product_id IN (${chunk.map(() => "?").join(",")})`,
-      )
-      .bind(...chunk)
-      .all<LiteraryFeature & { product_id: string }>();
-    for (const row of rows.results)
-      result.set(row.product_id, [...(result.get(row.product_id) || []), row]);
-  }
+  // D1 has a small bind parameter budget: 80 ids per statement, all sent in one batch.
+  const parts = chunk(ids.filter(Boolean), 80);
+  const rows = await batchedAll<FeatureRow>(
+    db,
+    parts.map((part) => db.prepare(literaryFeatureSql(part)).bind(...part)),
+  );
+  for (const row of rows.flat())
+    result.set(row.product_id, [...(result.get(row.product_id) || []), row]);
   return result;
 }
 /** Catalog genres are metadata evidence, never substitutes for inferred themes or style. */
 export async function loadDiscoveryFeatures(db: CatalogDB, ids: string[]) {
-  const features = await loadLiteraryFeatures(db, ids);
-  for (let offset = 0; offset < ids.length; offset += 80) {
-    const chunk = ids.slice(offset, offset + 80);
-    const rows = await db
-      .prepare(
-        `SELECT p.id product_id,lower(n.name) feature,MIN(0.5,e.confidence) confidence FROM products p JOIN edition_taxonomy_nodes e ON e.edition_id=p.edition_id JOIN storefront_taxonomy_nodes n ON n.id=e.taxonomy_node_id WHERE p.id IN (${chunk.map(() => "?").join(",")}) AND n.visible=1 AND e.confidence>=0.25`,
-      )
-      .bind(...chunk)
-      .all<{ product_id: string; feature: string; confidence: number }>();
-    for (const row of rows.results)
+  return cachedByIds(db, "discovery-features", ids, async (missing) => {
+    const parts = chunk(missing, 80);
+    // Inferred features and catalog genres for every chunk in one round trip.
+    const rows = await batchedAll<FeatureRow | GenreRow>(db, [
+      ...parts.map((part) => db.prepare(literaryFeatureSql(part)).bind(...part)),
+      ...parts.map((part) => db.prepare(genreFeatureSql(part)).bind(...part)),
+    ]);
+    const features = new Map<string, LiteraryFeature[]>();
+    for (const row of rows.slice(0, parts.length).flat() as FeatureRow[])
+      features.set(row.product_id, [...(features.get(row.product_id) || []), row]);
+    for (const row of rows.slice(parts.length).flat() as GenreRow[])
       features.set(row.product_id, [
         ...(features.get(row.product_id) || []),
         { dimension: "genres", feature: row.feature, confidence: row.confidence },
       ]);
-  }
-  return features;
+    return features;
+  });
 }
 export async function buildLiteraryTaste(
   db: CatalogDB,
