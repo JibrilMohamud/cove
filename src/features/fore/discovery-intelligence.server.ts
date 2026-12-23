@@ -146,15 +146,75 @@ export async function buildLiteraryTaste(
     }
   return taste;
 }
+const TAXONOMY_PAGE = 200;
+const TAXONOMY_WALK_LIMIT = 3000;
 /**
- * An exact, live-rights ranking of the first 60 taxonomy candidates.
+ * Large markets: walk each genre's (taxonomy_node_id, edition_id) index in
+ * bounded pages instead of collecting the whole genre (tens of thousands of
+ * rows for broad genres). Every page is checked against the CURRENT live
+ * rights view. An unread member of a genre sorts after that genre's last read
+ * edition, so the 60 lowest eligible editions are final once they sit at or
+ * below every open boundary; an exhausted genre was read completely. Product
+ * ids mirror edition ids (prd_x / ed_x), so this is the first 60 by product id.
+ */
+async function taxonomyWalk(db: CatalogDB, nodeIds: string[], territory: string) {
+  const nodes = [...new Set(nodeIds)].slice(0, 20);
+  const last = new Map<string, string>(nodes.map((n) => [n, ""]));
+  const open = new Set(nodes);
+  const eligible = new Map<string, string>(); // product id -> edition_id
+  const byEdition = (a: [string, string], b: [string, string]) =>
+    a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1;
+  const ids = (rows: Array<[string, string]>) =>
+    rows
+      .slice(0, 60)
+      .map(([id]) => id)
+      .sort();
+  let read = 0;
+  const readPage = async (node: string) => {
+    const rows = await db
+      .prepare(
+        "SELECT edition_id FROM edition_taxonomy_nodes WHERE taxonomy_node_id=? AND edition_id>? AND confidence>=0.25 ORDER BY edition_id LIMIT ?",
+      )
+      .bind(node, last.get(node) || "", TAXONOMY_PAGE)
+      .all<{ edition_id: string }>();
+    const editions = rows.results.map((r) => String(r.edition_id));
+    read += editions.length;
+    if (editions.length < TAXONOMY_PAGE) open.delete(node);
+    if (editions.length) last.set(node, editions[editions.length - 1]);
+    if (!editions.length) return;
+    const live = await db
+      .prepare(
+        `SELECT p.id,p.edition_id FROM json_each(?) j JOIN products p ON p.edition_id=j.value
+        WHERE p.storefront_status='active' AND EXISTS(
+          SELECT 1 FROM retail_product_availability_rows live
+          WHERE live.product_id=p.id AND live.territory_code=upper(?))`,
+      )
+      .bind(JSON.stringify(editions), territory)
+      .all<{ id: string; edition_id: string }>();
+    for (const r of live.results) eligible.set(String(r.id), String(r.edition_id));
+  };
+  for (const node of nodes) await readPage(node);
+  for (;;) {
+    const boundary = [...open].reduce<string | null>(
+      (low, n) => (low === null || last.get(n)! < low ? last.get(n)! : low),
+      null,
+    );
+    const all = [...eligible.entries()].sort(byEdition);
+    const settled = boundary === null ? all : all.filter(([, edition]) => edition <= boundary);
+    if (settled.length >= 60 || !open.size) return ids(settled);
+    // Pathological genre (nearly everything unavailable): best effort, bounded.
+    if (read >= TAXONOMY_WALK_LIMIT) return ids(all);
+    const next = [...open].find((n) => last.get(n) === boundary) ?? [...open][0];
+    await readPage(next);
+  }
+}
+
+/**
+ * An exact, live-rights selection of the first 60 taxonomy candidates.
  *
- * First choose the <=110 lexicographically earliest taxonomy matches, then
- * run the authoritative current retail rights view on that shortlist. It
- * cannot yield an approximate result: if fewer than 60 survive, the complete
- * territory-seeded query runs instead. In markets with <=1000 live grant rows,
- * skip global ranking entirely. This avoids O(catalog) correlated rights scans
- * during popular genre browsing without caching revoked licenses.
+ * Large markets walk each genre's index in bounded pages (taxonomyWalk). In
+ * markets with <=1000 live grant rows, the territory-seeded query is already
+ * bounded by those grants. Neither reads a whole genre or the whole catalog.
  */
 async function rightsExactTaxonomyCandidates(
   db: CatalogDB,
@@ -169,26 +229,7 @@ async function rightsExactTaxonomyCandidates(
     )
     .bind(territory)
     .first<{ grants: number }>();
-  if (Number(threshold?.grants || 0) > 1000) {
-    const fast = await db
-      .prepare(
-        `WITH ranked AS MATERIALIZED (
-          SELECT DISTINCT p.id FROM edition_taxonomy_nodes e
-          JOIN products p ON p.edition_id=e.edition_id
-          WHERE e.taxonomy_node_id IN (${marks}) AND e.confidence>=0.25
-            AND p.storefront_status='active'
-          ORDER BY p.id LIMIT 110
-        )
-        SELECT ranked.id FROM ranked
-        WHERE EXISTS(
-          SELECT 1 FROM retail_product_availability_rows live
-          WHERE live.product_id=ranked.id AND live.territory_code=upper(?)
-        ) ORDER BY ranked.id LIMIT 60`,
-      )
-      .bind(...nodeIds, territory)
-      .all<{ id: string }>();
-    if (fast.results.length === 60) return fast.results.map((r) => r.id);
-  }
+  if (Number(threshold?.grants || 0) > 1000) return taxonomyWalk(db, nodeIds, territory);
 
   // Grant rows are a superset for the territory, never authorization.
   // All contract dates/languages, format, status, revocation and evidence
@@ -249,11 +290,19 @@ export async function retrieveLiteraryCandidates(
     const features = [
       ...new Set(terms.filter((t) => t.dimension === dimension).map((t) => t.feature)),
     ].slice(0, 20);
+    // Each feature reads at most its 80 most confident books from the index, so
+    // a common feature never pulls thousands of rows (and rights checks) per request.
+    const perFeature = features
+      .map(
+        () =>
+          "SELECT * FROM (SELECT product_id,confidence FROM recommendation_book_features WHERE dimension=? AND feature=? ORDER BY confidence DESC LIMIT 80)",
+      )
+      .join(" UNION ALL ");
     const rows = await db
       .prepare(
-        `SELECT f.product_id,MAX(f.confidence) confidence FROM recommendation_book_features f JOIN products p ON p.id=f.product_id WHERE f.dimension=? AND f.feature IN (${features.map(() => "?").join(",")}) AND p.storefront_status='active' AND EXISTS(SELECT 1 FROM retail_product_availability a WHERE a.product_id=f.product_id AND a.territory_code=upper(?)) GROUP BY f.product_id ORDER BY confidence DESC,f.product_id LIMIT 40`,
+        `SELECT f.product_id,MAX(f.confidence) confidence FROM (${perFeature}) f JOIN products p ON p.id=f.product_id WHERE p.storefront_status='active' AND EXISTS(SELECT 1 FROM retail_product_availability a WHERE a.product_id=f.product_id AND a.territory_code=upper(?)) GROUP BY f.product_id ORDER BY confidence DESC,f.product_id LIMIT 40`,
       )
-      .bind(dimension, ...features, territory)
+      .bind(...features.flatMap((feature) => [dimension, feature]), territory)
       .all<{ product_id: string }>();
     for (const row of rows.results) ids.add(row.product_id);
   }

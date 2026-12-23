@@ -5,7 +5,7 @@ import { transform } from "esbuild";
 
 // Test production SQL/branching, not a rewritten test-only implementation.
 const file = fs.readFileSync("src/features/fore/discovery-intelligence.server.ts", "utf8");
-const start = file.indexOf("async function rightsExactTaxonomyCandidates(");
+const start = file.indexOf("const TAXONOMY_PAGE =");
 const end = file.indexOf("export async function retrieveLiteraryCandidates(", start);
 assert.ok(start >= 0 && end > start, "Missing rights-preserving genre selector");
 const isolated = file
@@ -62,6 +62,13 @@ function adapter(log) {
     prepare(statement) {
       return {
         bind(...params) {
+          for (const row of db.prepare("EXPLAIN QUERY PLAN " + statement).all(...params))
+            assert.ok(
+              !/^SCAN (?:TABLE )?(products|p|edition_taxonomy_nodes|e|rights_grants|rg|rights_grant_territories|rgt)\b(?!.*USING)/.test(
+                String(row.detail),
+              ),
+              `Full scan: ${row.detail}`,
+            );
           return {
             async first() {
               log.push("first");
@@ -84,16 +91,45 @@ async function checkMarket(market, expectedCalls) {
   assert.deepEqual(actual, expected, `Exact ordered rights differ for ${market}`);
   assert.equal(calls.length, expectedCalls, `Unexpected query plan for ${market}`);
 }
-await checkMarket("US", 2);
+await checkMarket("US", 3);
 await checkMarket("CA", 2);
 await checkMarket("GB", 2);
 // A large market with the first 250 grants revoked must not silently truncate
-// to zero candidates. It must retry the complete live rights projection.
+// to zero candidates: the walk reads one more bounded page.
 db.prepare("UPDATE rights_grants SET status='revoked' WHERE edition_id<=?").run("book-0250");
-await checkMarket("US", 3);
+await checkMarket("US", 5);
+// Two genres walked together, one small: still the exact first 60.
+const tax2 = db.prepare("INSERT INTO edition_taxonomy_nodes VALUES (?,'genre-2',1)");
+for (const n of [5, 260, 261, 900]) tax2.run("book-" + String(n).padStart(4, "0"));
+{
+  const actual = await rightsExactTaxonomyCandidates(adapter([]), ["genre-1", "genre-2"], "US");
+  const expected = db
+    .prepare(
+      `SELECT DISTINCT p.id FROM edition_taxonomy_nodes e JOIN products p ON p.edition_id=e.edition_id
+      WHERE e.taxonomy_node_id IN ('genre-1','genre-2') AND e.confidence>=0.25 AND p.storefront_status='active'
+      AND EXISTS(SELECT 1 FROM retail_product_availability a WHERE a.product_id=p.id AND a.territory_code='US')
+      ORDER BY p.id LIMIT 60`,
+    )
+    .all()
+    .map((r) => r.id);
+  assert.deepEqual(actual, expected, "two genres");
+}
+// Nearly everything unavailable: bounded best effort, never the whole genre.
+db.prepare("UPDATE rights_grants SET status='revoked'").run();
+db.prepare("UPDATE rights_grants SET status='active' WHERE edition_id>=?").run("book-1150");
+{
+  const calls = [];
+  const actual = await rightsExactTaxonomyCandidates(adapter(calls), ["genre-1"], "US");
+  assert.deepEqual(
+    actual,
+    reference.all("genre-1", "US").map((r) => r.id),
+    "exhausted genre is exact",
+  );
+  assert.ok(calls.length <= 14, `bounded (${calls.length} statements)`);
+}
 assert.deepEqual(await rightsExactTaxonomyCandidates(adapter([]), [], "US"), []);
 assert.match(isolated, /retail_product_availability_rows/);
-assert.match(isolated, /fast\.results\.length === 60/);
+assert.doesNotMatch(isolated, /ORDER BY p\.id LIMIT 110/);
 console.log(
-  "Literary genre rights: exact US/CA/GB order, revocation, fallback and empty inputs PASS",
+  "Literary genre rights: exact US/CA/GB order from bounded genre walks, revocation, multiple genres, exhausted genres and empty inputs, no full scans: PASS",
 );
