@@ -37,7 +37,7 @@ export function rankFeatures(scores: Map<string, number>, confidence: number): n
   return [
     sum(["literary-taste"]) / 12,
     sum(["content", "literary-neighbor", "item-neighbor", "profile-neighbor", "profile-seed"]) / 40,
-    sum(["collaborative", "collaborative-item"]) / 20,
+    sum(["collaborative", "collaborative-item", "co-listed"]) / 20,
     sum(["affinity"]) / 6,
     sum(["quality"]) / 5,
     confidence,

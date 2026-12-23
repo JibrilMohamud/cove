@@ -20,7 +20,6 @@ import {
 import { z } from "zod/v3";
 import type { CatalogBook } from "./client";
 import { canonicalBooksByProductIds, type CatalogDB } from "./catalog-model.server";
-import { replicaEligiblePresentationRead } from "./presentation-replica.server";
 import { ApiError, now } from "./service";
 import { setWishlistItem } from "./retail.server";
 
@@ -367,73 +366,151 @@ async function productMeta(db: CatalogDB, productIds: string[]): Promise<Map<str
  * out-of-territory, revoked or unlicensed item can never displace a valid one.
  * Rights are checked at read time; no grants or eligibility are cached.
  */
+type RankKey = { t: number; p: number };
+type RankedRow = { id: string; t: number; pop: number; u: string };
+/** A candidate source read in its own index order: (trend DESC, popularity DESC). */
+type RankSource = {
+  table: string;
+  id: string;
+  trend: string;
+  pop: string;
+  where: string;
+  params: unknown[];
+};
+const RANK_WALK_LIMIT = 4000;
+const byRank = (a: RankedRow, b: RankedRow) =>
+  b.t - a.t || b.pop - a.pop || (a.u < b.u ? 1 : a.u > b.u ? -1 : 0) || (a.id < b.id ? -1 : 1);
+const keyAbove = (a: RankKey, b: RankKey) => a.t > b.t || (a.t === b.t && a.p > b.p);
+
+/**
+ * The live catalog ranking (territory metrics, then global metrics, then
+ * search documents) without scanning the catalog. Each source is walked from
+ * the top of its index in tie-complete pages; the union is ranked by the same
+ * composite key with the CURRENT primary rights check. A book not yet read
+ * from any source ranks strictly below that source's last key, so the result
+ * is exact once enough eligible books sit at or above every open boundary.
+ */
+async function rankedCandidateIds(db: CatalogDB, territory: string, wanted: number) {
+  const sources: RankSource[] = [
+    {
+      table: "recommendation_regional_item_metrics",
+      id: "product_id",
+      trend: "trend_score",
+      pop: "popularity_score",
+      where: "territory_code=upper(?)",
+      params: [territory],
+    },
+    {
+      table: "recommendation_item_metrics",
+      id: "product_id",
+      trend: "trend_score",
+      pop: "popularity_score",
+      where: "1=1",
+      params: [],
+    },
+    {
+      table: "catalog_search_documents",
+      id: "product_id",
+      trend: "sales_velocity",
+      pop: "download_count",
+      where: "1=1",
+      params: [],
+    },
+  ];
+  const page = Math.min(1000, Math.max(wanted + 100, Math.ceil(wanted * 1.375)));
+  const boundary: Array<RankKey | null> = sources.map(() => null); // null: not started
+  const done = sources.map(() => false);
+  const seen = new Set<string>();
+  const ranked = new Map<string, RankedRow>();
+  const readPage = async (i: number) => {
+    const s = sources[i],
+      last = boundary[i];
+    const cols = `${s.id} id,${s.trend} t,${s.pop} p`;
+    const below = last ? `AND (${s.trend},${s.pop})<(?,?)` : "";
+    const rows = await db
+      .prepare(
+        `SELECT ${cols} FROM ${s.table} WHERE ${s.where} ${below} ORDER BY ${s.trend} DESC,${s.pop} DESC LIMIT ?`,
+      )
+      .bind(...s.params, ...(last ? [last.t, last.p] : []), page)
+      .all<{ id: string; t: number; p: number }>();
+    const found = rows.results.map((r) => ({ id: String(r.id), t: Number(r.t), p: Number(r.p) }));
+    if (found.length < page) {
+      done[i] = true;
+    } else {
+      // Complete the tie group at the page edge so the next page starts strictly below it.
+      const edge = found[found.length - 1];
+      const ties = await db
+        .prepare(
+          `SELECT ${s.id} id FROM ${s.table} WHERE ${s.where} AND ${s.trend}=? AND ${s.pop}=?`,
+        )
+        .bind(...s.params, edge.t, edge.p)
+        .all<{ id: string }>();
+      for (const r of ties.results) found.push({ id: String(r.id), t: edge.t, p: edge.p });
+    }
+    if (found.length) boundary[i] = found[found.length - 1];
+    const fresh = [...new Set(found.map((r) => r.id))].filter((id) => !seen.has(id));
+    for (const id of fresh) seen.add(id);
+    // CURRENT primary rights check and the true composite key, in bounded chunks.
+    for (let at = 0; at < fresh.length; at += 400) {
+      const chunk = fresh.slice(at, at + 400);
+      const live = await db
+        .prepare(
+          `SELECT p.id,COALESCE(rm.trend_score,m.trend_score,d.sales_velocity,0) t,
+            COALESCE(rm.popularity_score,m.popularity_score,d.download_count,0) pop,p.updated_at u
+          FROM json_each(?) j JOIN products p ON p.id=j.value JOIN editions e ON e.id=p.edition_id
+            LEFT JOIN recommendation_item_metrics m ON m.product_id=p.id
+            LEFT JOIN recommendation_regional_item_metrics rm
+              ON rm.product_id=p.id AND rm.territory_code=upper(?)
+            LEFT JOIN catalog_search_documents d ON d.product_id=p.id
+          WHERE p.storefront_status='active' AND p.source_name<>'upload'
+            AND e.release_status IN ('available','preorder')
+            AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa
+              WHERE rpa.product_id=p.id AND rpa.territory_code=upper(?))`,
+        )
+        .bind(JSON.stringify(chunk), territory, territory)
+        .all<{ id: string; t: number; pop: number; u: string }>();
+      for (const r of live.results)
+        ranked.set(String(r.id), {
+          id: String(r.id),
+          t: Number(r.t),
+          pop: Number(r.pop),
+          u: String(r.u ?? ""),
+        });
+    }
+  };
+  for (;;) {
+    for (let i = 0; i < sources.length; i++)
+      if (boundary[i] === null && !done[i]) await readPage(i);
+    const open = sources.map((_, i) => i).filter((i) => !done[i] && boundary[i]);
+    const sorted = [...ranked.values()].sort(byRank);
+    // Highest key any unread book could still have (strictly below its source's boundary).
+    const ceiling = open.reduce<RankKey | null>(
+      (top, i) => (!top || keyAbove(boundary[i]!, top) ? boundary[i] : top),
+      null,
+    );
+    const safe = ceiling ? sorted.filter((r) => !keyAbove(ceiling, { t: r.t, p: r.pop })) : sorted;
+    if (safe.length >= wanted || !open.length) return safe.slice(0, wanted).map((r) => r.id);
+    // Pathological markets (nearly everything near the top unavailable): best
+    // effort from the books already checked, never a per-request catalog scan.
+    if (seen.size >= RANK_WALK_LIMIT) return sorted.slice(0, wanted).map((r) => r.id);
+    // Read further down the source whose boundary limits the answer.
+    const next = open.find((i) => boundary[i] === ceiling) ?? open[0];
+    await readPage(next);
+  }
+}
+
 async function activeCandidateIds(db: CatalogDB, territory: string, limit = 400) {
   const wanted = Math.max(0, Math.min(MAX_CANDIDATES, Math.floor(limit)));
   if (!wanted) return [];
-  // Bounded index probe counts at most 1001 grants; never scan 50k just to\n  // choose an execution plan. It is a live read, not a cached rights hint.
-  // For small markets, seed directly from territorial grants instead of
-  // scanning and ranking the whole worldwide catalog first.
+  // Bounded index probe counts at most 1001 grants. Large markets walk the
+  // ranked indexes; small markets seed directly from their territorial grants.
   const grantCount = await db
     .prepare(
       "SELECT COUNT(*) grant_count FROM (SELECT 1 FROM rights_grant_territories WHERE territory_code=upper(?) LIMIT 1001)",
     )
     .bind(territory)
     .first<{ grant_count: number }>();
-  if (Number(grantCount?.grant_count || 0) > 1000) {
-    // The extra headroom is never authorization; insufficient live-rights
-    // results always force the exact full-catalog fallback.
-    const shortlist = Math.min(1000, Math.max(wanted + 100, Math.ceil(wanted * 1.375)));
-    const presentationDb = replicaEligiblePresentationRead(db);
-    const fast = await presentationDb
-      .prepare(
-        `WITH ranked AS MATERIALIZED (
-        SELECT p.id,
-          COALESCE(rm.trend_score,m.trend_score,d.sales_velocity,0) trend_rank,
-          COALESCE(rm.popularity_score,m.popularity_score,d.download_count,0) popularity_rank,
-          p.updated_at rank_updated
-        FROM products p JOIN editions e ON e.id=p.edition_id
-          LEFT JOIN recommendation_item_metrics m ON m.product_id=p.id
-          LEFT JOIN recommendation_regional_item_metrics rm
-            ON rm.product_id=p.id AND rm.territory_code=upper(?)
-          LEFT JOIN catalog_search_documents d ON d.product_id=p.id
-        WHERE p.storefront_status='active'
-          AND e.release_status IN ('available','preorder') AND p.source_name<>'upload'
-        ORDER BY trend_rank DESC,popularity_rank DESC,p.updated_at DESC,p.id ASC
-        LIMIT ?
-      )
-      SELECT ranked.id FROM ranked WHERE EXISTS(
-        SELECT 1 FROM retail_product_availability_rows rpa
-        WHERE rpa.product_id=ranked.id AND rpa.territory_code=upper(?)
-      )
-      ORDER BY ranked.trend_rank DESC,ranked.popularity_rank DESC,
-        ranked.rank_updated DESC,ranked.id ASC LIMIT ?`,
-      )
-      .bind(territory, shortlist, territory, wanted)
-      .all<{ id: string }>();
-    // Replica candidates carry only presentation ranking; their legal
-    // eligibility can be stale. Before displaying any title, perform a
-    // separate CURRENT primary-D1 rights check on every selected ID.
-    // If a grant/withdrawal has changed, fall back to full primary selection.
-    if (fast.results.length === wanted) {
-      const ids = fast.results.map((x) => String(x.id));
-      if (presentationDb === db) return ids; // Non-replicated fixture/engine.
-      // The home pool contains up to 500 IDs; D1 permits only 100 bound
-      // parameters. One JSON array keeps the whole CURRENT primary rights
-      // check in one statement without truncating the pool or adding trips.
-      const current = await db
-        .prepare(
-          `SELECT COUNT(*) eligible FROM products p JOIN editions e ON e.id=p.edition_id
-          WHERE p.id IN (SELECT value FROM json_each(?))
-            AND p.storefront_status='active' AND p.source_name<>'upload'
-            AND e.release_status IN ('available','preorder')
-            AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa
-              WHERE rpa.product_id=p.id AND rpa.territory_code=upper(?))`,
-        )
-        .bind(JSON.stringify(ids), territory)
-        .first<{ eligible: number }>();
-      if (Number(current?.eligible || 0) === ids.length) return ids;
-    }
-  }
+  if (Number(grantCount?.grant_count || 0) > 1000) return rankedCandidateIds(db, territory, wanted);
 
   // No truncation when a market has sparse live grants. The territory/grant
   // seed is only a superset; the full live rights view still makes the final
@@ -662,16 +739,36 @@ function contentSimilarity(a: ItemMeta, b: ItemMeta) {
   return score;
 }
 
+export type BookSignal = {
+  shelved: number;
+  finished: number;
+  ratingCount: number;
+  ratingBayes: number | null;
+  neighbors: Array<[string, number, number]>;
+};
+const MIN_OPEN_LIBRARY_RATINGS = 20;
+const MIN_OPEN_LIBRARY_SHELVED = 50;
+const formatCount = (n: number) => Math.round(n).toLocaleString("en-US");
 /** Say only what the quality evidence actually is. */
-export function qualityReason(m: {
-  productId: string;
-  rating: number;
-  reviewCount: number;
-  popularity: number;
-  releaseDate: string;
-}): [string, string] {
+export function qualityReason(
+  m: {
+    productId: string;
+    rating: number;
+    reviewCount: number;
+    popularity: number;
+    releaseDate: string;
+  },
+  signal?: BookSignal,
+): [string, string] {
   if (m.rating >= 4 && m.reviewCount >= MIN_RATED_REVIEWS)
     return ["highly-rated", "Highly rated by Cove readers"];
+  if (signal && signal.ratingCount >= MIN_OPEN_LIBRARY_RATINGS && (signal.ratingBayes ?? 0) >= 4)
+    return [
+      "highly-rated",
+      `Rated ${(signal.ratingBayes as number).toFixed(1)}/5 by ${formatCount(signal.ratingCount)} Open Library readers`,
+    ];
+  if (signal && signal.shelved >= MIN_OPEN_LIBRARY_SHELVED)
+    return ["widely-read", `On ${formatCount(signal.shelved)} Open Library readers' shelves`];
   if (m.productId.startsWith("prd_gutenberg_") && m.popularity > 0)
     return ["widely-read", "Widely read on Project Gutenberg"];
   if (m.releaseDate && decay(m.releaseDate, 180) > 0.5) return ["new", "New to Cove"];
@@ -755,6 +852,72 @@ export function profileReason(anchorTitle: string, a: BookFacets, b: BookFacets)
   const text = parts.join(" · ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+/** Open Library signals (migration 0098); absent rows simply contribute nothing. */
+async function bookSignals(db: CatalogDB, ids: string[]) {
+  const out = new Map<string, BookSignal>();
+  const unique = uniq(ids.filter(Boolean));
+  type Row = {
+    product_id: string;
+    shelved: number;
+    finished: number;
+    rating_count: number;
+    rating_bayes: number | null;
+    neighbors_json: string;
+  };
+  for (let i = 0; i < unique.length; i += 80) {
+    const batch = unique.slice(i, i + 80);
+    const rows = await db
+      .prepare(
+        `SELECT product_id,shelved,finished,rating_count,rating_bayes,neighbors_json FROM recommendation_book_signals WHERE product_id IN (${batch.map(() => "?").join(",")})`,
+      )
+      .bind(...batch)
+      .all<Row>()
+      .catch(() => ({ results: [] as Row[] }));
+    for (const r of rows.results) {
+      let neighbors: unknown = [];
+      try {
+        neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
+      } catch {
+        neighbors = [];
+      }
+      out.set(String(r.product_id), {
+        shelved: Number(r.shelved || 0),
+        finished: Number(r.finished || 0),
+        ratingCount: Number(r.rating_count || 0),
+        ratingBayes: r.rating_bayes == null ? null : Number(r.rating_bayes),
+        neighbors: Array.isArray(neighbors)
+          ? (neighbors.filter(
+              (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
+            ) as Array<[string, number, number]>)
+          : [],
+      });
+    }
+  }
+  return out;
+}
+/** Books Open Library readers shelve most (indexed; a few dozen rows read). */
+async function widelyShelvedIds(db: CatalogDB, limit: number) {
+  const rows = await db
+    .prepare(
+      "SELECT product_id FROM recommendation_book_signals WHERE shelved>0 ORDER BY shelved DESC LIMIT ?",
+    )
+    .bind(limit)
+    .all<{ product_id: string }>()
+    .catch(() => ({ results: [] as { product_id: string }[] }));
+  return rows.results.map((r) => String(r.product_id));
+}
+/** Readership and smoothed rating from Open Library, on the quality scale. */
+export function openLibraryQuality(signal?: BookSignal) {
+  if (!signal) return 0;
+  const shelved = Math.log1p(Math.max(0, signal.shelved)) * 0.12;
+  const rated =
+    signal.ratingBayes != null && signal.ratingCount > 0
+      ? Math.max(-0.4, Math.min(0.8, (signal.ratingBayes - 3.6) * 0.8))
+      : 0;
+  return shelved + rated;
+}
+/** Scales Open Library co-listing (about 0-1) into candidate scores. */
+const CO_LIST_WEIGHT = 26;
 /** Scales profile similarity (about 0-1) into the engine's candidate scores. */
 const PROFILE_WEIGHT = 30;
 async function ownedSet(db: CatalogDB, userId: string | null): Promise<Set<string>> {
@@ -1139,7 +1302,8 @@ async function candidatePool(
     opts.territory,
     Math.min(MAX_CANDIDATES, Math.max(100, Number(model.config.maxCandidates || 450))),
   );
-  const ids = [...new Set([...literaryIds, ...fallbackIds])].slice(0, 450);
+  const shelvedIds = anchorId ? [] : await widelyShelvedIds(db, 60);
+  const ids = [...new Set([...literaryIds, ...fallbackIds, ...shelvedIds])].slice(0, 450);
   if (anchorId && !ids.includes(anchorId)) ids.unshift(anchorId);
   const collab =
     enabled("collaborative") && (!opts.userId || privacy.activityPersonalizationEnabled)
@@ -1177,6 +1341,20 @@ async function candidatePool(
     }
   }
   const profileFacets = await bookProfiles(db, [...profileScores.keys()]);
+  // Open Library co-listing: books the same people put on their lists.
+  const coListScores = new Map<string, { score: number; from: string; accounts: number }>();
+  if (enabled("collaborative")) {
+    const fromSignals = await bookSignals(db, anchorId ? [anchorId] : seedList);
+    for (const [from, signal] of fromSignals) {
+      const discount = anchorId ? 1 : 0.8 - seedList.indexOf(from) * 0.15;
+      for (const [id, score, accounts] of signal.neighbors) {
+        const value = score * CO_LIST_WEIGHT * discount;
+        if ((coListScores.get(id)?.score ?? -Infinity) < value)
+          coListScores.set(id, { score: value, from, accounts: Number(accounts) || 0 });
+        if (!ids.includes(id)) ids.push(id);
+      }
+    }
+  }
   // Titles of the reader's own books, for "Because you read"; never candidates.
   const seedMetas = seedList.length ? await productMeta(db, seedList) : new Map<string, ItemMeta>();
   const externalCandidate = await externalCandidates(env, model, {
@@ -1189,6 +1367,7 @@ async function candidatePool(
   for (const id of externalCandidate.scores.keys())
     if (!ids.includes(id) && ids.length < MAX_CANDIDATES) ids.push(id);
   const literaryFeatures = await loadDiscoveryFeatures(db, ids);
+  const signals = await bookSignals(db, ids);
   const metas = await productMeta(db, ids),
     anchor = anchorId ? metas.get(anchorId) : undefined,
     owned = await ownedSet(db, personalizationUserId),
@@ -1250,9 +1429,10 @@ async function candidatePool(
       Math.log1p(Math.max(0, m.popularity)) * 0.09 +
       Math.log1p(Math.max(0, m.trend)) * 0.35 +
       (m.rating >= 4 ? Math.min(2, m.rating - 3.5) * 0.6 : 0) +
-      recency * 0.65;
+      recency * 0.65 +
+      openLibraryQuality(signals.get(id));
     if (enabled("trending") || enabled("quality"))
-      mergeCandidate(map, id, quality, "quality", ...qualityReason(m));
+      mergeCandidate(map, id, quality, "quality", ...qualityReason(m, signals.get(id)));
     if (enabled("affinity") && Math.abs(affinity) > 0.05)
       mergeCandidate(
         map,
@@ -1287,6 +1467,20 @@ async function candidatePool(
         anchorId || !fromMeta
           ? reason
           : `Because you read ${fromMeta.title}: ${lowerFirst(reason)}`,
+      );
+    }
+    const coListed = coListScores.get(id);
+    if (coListed) {
+      const fromTitle = (metas.get(coListed.from) || seedMetas.get(coListed.from))?.title;
+      mergeCandidate(
+        map,
+        id,
+        coListed.score,
+        "co-listed",
+        anchorId ? "readers-also" : "because-read",
+        anchorId || !fromTitle
+          ? `Often on the same reading lists as ${fromTitle || "this book"} (Open Library readers)`
+          : `Because you read ${fromTitle}: often on the same reading lists`,
       );
     }
     const precomputed = neighborScores.get(id) || 0;
@@ -1929,6 +2123,7 @@ export async function homeRecommendations(
             x.sources.has("content") ||
             x.sources.has("profile-neighbor") ||
             x.sources.has("collaborative") ||
+            x.sources.has("co-listed") ||
             x.sources.has("external-candidate"),
         ),
         limit,
@@ -1965,6 +2160,7 @@ export async function homeRecommendations(
             x.sources.has("content") ||
             x.sources.has("profile-neighbor") ||
             x.sources.has("collaborative") ||
+            x.sources.has("co-listed") ||
             x.sources.has("external-candidate"),
         ),
         limit,
@@ -2173,7 +2369,9 @@ export async function bookRecommendations(
       visitorId: opts.visitorId,
       territory: opts.territory,
       anchorProductId: opts.anchorProductId,
-      candidates: base.candidates.filter((x) => x.sources.has("collaborative")),
+      candidates: base.candidates.filter(
+        (x) => x.sources.has("collaborative") || x.sources.has("co-listed"),
+      ),
       limit,
       personalized: base.personalized,
       model,

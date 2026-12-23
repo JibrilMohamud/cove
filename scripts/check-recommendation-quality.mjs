@@ -457,8 +457,101 @@ try {
     "anonymous rail does not claim reader activity",
   );
 
+  // --- Open Library signals: honest quality reasons and co-listing.
+  const Q = server.qualityReason;
+  const plain = {
+    productId: "prd_gutenberg_1",
+    rating: 0,
+    reviewCount: 0,
+    popularity: 10,
+    releaseDate: "",
+  };
+  const signal = (o) => ({
+    shelved: 0,
+    finished: 0,
+    ratingCount: 0,
+    ratingBayes: null,
+    neighbors: [],
+    ...o,
+  });
+  assert.deepEqual(Q(plain, signal({ ratingCount: 120, ratingBayes: 4.14, shelved: 2400 })), [
+    "highly-rated",
+    "Rated 4.1/5 by 120 Open Library readers",
+  ]);
+  assert.deepEqual(
+    Q(plain, signal({ ratingCount: 19, ratingBayes: 4.6, shelved: 1234 })),
+    ["widely-read", "On 1,234 Open Library readers' shelves"],
+    "too few ratings to claim a rating",
+  );
+  assert.deepEqual(
+    Q(plain, signal({ ratingCount: 300, ratingBayes: 3.7, shelved: 49 })),
+    ["widely-read", "Widely read on Project Gutenberg"],
+    "weak evidence falls back to what is true",
+  );
+  assert.equal(server.openLibraryQuality(undefined), 0);
+  assert.ok(
+    server.openLibraryQuality(signal({ shelved: 5000, ratingCount: 200, ratingBayes: 4.3 })) >
+      server.openLibraryQuality(signal({ shelved: 50, ratingCount: 200, ratingBayes: 3.2 })),
+  );
+  const pride = await byExt("1342");
+  assert.ok(pride, "fixture Pride and Prejudice present");
+  const olSignal = (id, o) =>
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO recommendation_book_signals(product_id,source_version,ol_works,shelved,finished,rating_count,rating_mean,rating_bayes,list_owners,neighbors_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind(
+        id,
+        "test",
+        1,
+        o.shelved || 0,
+        0,
+        o.ratings || 0,
+        o.bayes ?? null,
+        o.bayes ?? null,
+        10,
+        JSON.stringify(o.neighbors || []),
+        at,
+      )
+      .run();
+  await olSignal(dracula, { shelved: 900, neighbors: [[pride, 0.6, 7]] });
+  await olSignal(dorian, { shelved: 2400, ratings: 120, bayes: 4.14 });
+  const listed = await server.bookRecommendations(env, {
+    userId: null,
+    visitorId: crypto.randomUUID(),
+    territory: "US",
+    anchorProductId: dracula,
+    limit: 10,
+  });
+  const prideItem = listed.rails.flatMap((r) => r.items).find((i) => i.productId === pride);
+  assert.ok(prideItem, "co-listed book is recommended");
+  assert.equal(
+    prideItem.reason,
+    "Often on the same reading lists as Dracula (Open Library readers)",
+  );
+  const front = await server.homeRecommendations(env, {
+    userId: null,
+    visitorId: crypto.randomUUID(),
+    territory: "US",
+    limit: 20,
+  });
+  const dorianFront = front.rails.flatMap((r) => r.items).find((i) => i.productId === dorian);
+  assert.ok(dorianFront, "widely shelved book reaches the front page");
+  assert.equal(dorianFront.reason, "Rated 4.1/5 by 120 Open Library readers");
+  const readerHome = await server.homeRecommendations(env, {
+    userId: reader,
+    visitorId: crypto.randomUUID(),
+    territory: "US",
+    limit: 20,
+  });
+  const prideForReader = readerHome.rails
+    .flatMap((r) => r.items)
+    .find((i) => i.productId === pride);
+  assert.ok(prideForReader, "a reader's book brings in what its readers also listed");
+  assert.match(prideForReader.reason, /^Because you read Dracula/);
+
   console.log(
-    "Recommendation quality: production rights checks, crawler handling, honest reasons, visibility tracking, co-reader privacy floor and explained book-profile similarity passed.",
+    "Recommendation quality: production rights checks, crawler handling, honest reasons, visibility tracking, co-reader privacy floor, explained book-profile similarity and Open Library signals passed.",
   );
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

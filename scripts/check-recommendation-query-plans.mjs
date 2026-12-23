@@ -1,0 +1,207 @@
+// Production-scale guard for recommendation reads. The fixture catalog is tiny,
+// so slow queries look fast in tests; query *plans* do not depend on size.
+// Every statement the engine runs for the public routes is explained with the
+// same parameters, and any full scan of a catalog-sized table fails the check.
+// (A full scan of the 82k-book catalog read ~330k D1 rows per request.)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+import { localBindings } from "./local-api.mjs";
+
+// Tables that grow with the catalog or with readers.
+const LARGE = new Set([
+  "products",
+  "editions",
+  "works",
+  "catalog_search_documents",
+  "retail_product_availability",
+  "retail_product_availability_rows",
+  "rights_grants",
+  "rights_grant_territories",
+  "recommendation_book_features",
+  "recommendation_book_profiles",
+  "recommendation_book_signals",
+  "recommendation_impressions",
+  "recommendation_requests",
+  "recommendation_events",
+  "recommendation_item_neighbors",
+  "literary_profiles",
+  "gutenberg_source_cache",
+  "edition_contributors",
+  "edition_subjects",
+  "edition_taxonomy_nodes",
+  "series_memberships",
+  "reading_states",
+]);
+
+/** Map each alias in a statement to its table, so "SCAN p" resolves to products. */
+function aliases(sql) {
+  const out = new Map();
+  for (const m of sql.matchAll(
+    /\b(?:FROM|JOIN)\s+([a-z_][a-z0-9_]*)(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?/gi,
+  )) {
+    const table = m[1].toLowerCase();
+    out.set(table, table);
+    const alias = (m[2] || "").toLowerCase();
+    if (
+      alias &&
+      !/^(on|where|join|left|inner|cross|group|order|limit|using|natural|as|set|values)$/.test(
+        alias,
+      )
+    )
+      out.set(alias, table);
+  }
+  return out;
+}
+
+export function fullScans(sql, planRows) {
+  const names = aliases(sql);
+  const scans = [];
+  for (const row of planRows) {
+    const detail = String(row.detail);
+    const m = detail.match(/^SCAN (?:TABLE )?([a-z_][a-z0-9_]*)(?: AS ([a-z_][a-z0-9_]*))?(.*)$/i);
+    if (!m) continue;
+    if (/USING (?:COVERING )?INDEX|VIRTUAL TABLE|USING INTEGER PRIMARY KEY/i.test(m[3])) continue;
+    const table = names.get((m[2] || m[1]).toLowerCase()) || m[1].toLowerCase();
+    if (LARGE.has(table)) scans.push(`${table}: ${detail}`);
+  }
+  return scans;
+}
+
+function recordingEnv(env, raw) {
+  const seen = new Map();
+  const wrap = (statement, sql, values) => ({
+    bind: (...v) => wrap(statement.bind(...v), sql, v),
+    first: (...a) => (note(sql, values), statement.first(...a)),
+    all: (...a) => (note(sql, values), statement.all(...a)),
+    run: (...a) => (note(sql, values), statement.run(...a)),
+  });
+  const note = (sql, values) => {
+    if (/^\s*(SELECT|WITH)\b/i.test(sql) && !seen.has(sql)) seen.set(sql, values);
+  };
+  return {
+    env: {
+      ...env,
+      DB: { ...env.DB, prepare: (sql) => wrap(env.DB.prepare(sql), sql, []), batch: env.DB.batch },
+    },
+    explain() {
+      const problems = [];
+      for (const [sql, values] of seen) {
+        const plan = raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values);
+        const scans = fullScans(sql, plan);
+        if (scans.length)
+          problems.push(`${scans.join("; ")}\n    ${sql.replace(/\s+/g, " ").slice(0, 260)}`);
+      }
+      return { statements: seen.size, problems, sql: [...seen.keys()] };
+    },
+  };
+}
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "cove-rec-plans-"));
+try {
+  fs.cpSync("drizzle", path.join(root, "drizzle"), { recursive: true });
+  await build({
+    entryPoints: ["src/features/fore/recommendations.server.ts", "src/features/fore/api.server.ts"],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    outdir: root,
+    outExtension: { ".js": ".mjs" },
+    logLevel: "silent",
+  });
+  const server = await import(path.join(root, "recommendations.server.mjs"));
+  const api = await import(path.join(root, "api.server.mjs"));
+  const base = localBindings(root);
+  await api.handleCoveApi(new Request("https://cove.test/api/fore/catalog"), base);
+  const { DatabaseSync } = await import("node:sqlite");
+  const raw = new DatabaseSync(path.join(root, ".sites-runtime", "fore.sqlite"));
+
+  // Unit check of the detector itself.
+  assert.deepEqual(
+    fullScans("SELECT p.id FROM products p JOIN editions e ON e.id=p.edition_id", [
+      { detail: "SCAN p" },
+      { detail: "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)" },
+    ]),
+    ["products: SCAN p"],
+  );
+  assert.deepEqual(
+    fullScans("SELECT 1 FROM json_each(?) j", [{ detail: "SCAN j VIRTUAL TABLE INDEX 0:" }]),
+    [],
+  );
+
+  const anchor = String(
+    raw
+      .prepare("SELECT id FROM products WHERE storefront_status='active' ORDER BY id LIMIT 1")
+      .get().id,
+  );
+  // Production's large markets (over 1,000 grants) take the ranked-walk branch;
+  // the fixture is small, so add inert grant rows to exercise it.
+  raw.exec("PRAGMA foreign_keys=OFF");
+  const fakeGrant = raw.prepare(
+    "INSERT INTO rights_grant_territories(grant_id,territory_code,snapshotted_at) VALUES(?,'US','2026-01-01T00:00:00Z')",
+  );
+  for (let i = 0; i < 1001; i++) fakeGrant.run(`plan-guard-${i}`);
+  const reader = "plan-reader";
+  raw
+    .prepare(
+      "INSERT INTO reading_states(user_id,product_id,external_book_id,status,progress,in_library,updated_at) VALUES(?,?,?,'reading',0.4,1,?)",
+    )
+    .run(reader, anchor, "1", new Date().toISOString());
+
+  const routes = {
+    "home (visitor)": (env) =>
+      server.homeRecommendations(env, {
+        userId: null,
+        visitorId: crypto.randomUUID(),
+        territory: "US",
+        limit: 12,
+      }),
+    "home (reader)": (env) =>
+      server.homeRecommendations(env, {
+        userId: reader,
+        visitorId: crypto.randomUUID(),
+        territory: "US",
+        limit: 12,
+      }),
+    discover: (env) =>
+      server.literaryDiscovery(
+        env,
+        { userId: null, visitorId: crypto.randomUUID(), territory: "US" },
+        { query: "a dark gothic horror or mystery novel I can finish in 3 hours", limit: 12 },
+      ),
+    "book page": (env) =>
+      server.bookRecommendations(env, {
+        userId: null,
+        visitorId: crypto.randomUUID(),
+        territory: "US",
+        anchorProductId: anchor,
+        limit: 10,
+      }),
+  };
+  const failures = [];
+  let total = 0,
+    walked = false,
+    genreWalked = false;
+  for (const [name, run] of Object.entries(routes)) {
+    const rec = recordingEnv(base, raw);
+    await run(rec.env);
+    const { statements, problems, sql } = rec.explain();
+    if (sql.some((q) => /FROM catalog_search_documents WHERE/.test(q))) walked = true;
+    if (sql.some((q) => /FROM edition_taxonomy_nodes WHERE taxonomy_node_id=\?/.test(q)))
+      genreWalked = true;
+    total += statements;
+    for (const p of problems) failures.push(`[${name}] ${p}`);
+  }
+  assert.ok(total > 20, "the guard saw the engine's statements");
+  if (failures.length) {
+    console.error(failures.join("\n\n"));
+    assert.fail(`${failures.length} recommendation read(s) scan a catalog-sized table`);
+  }
+  console.log(
+    `Recommendation query plans: ${total} statements across home, Discover and book routes, no full catalog scans: PASS`,
+  );
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}

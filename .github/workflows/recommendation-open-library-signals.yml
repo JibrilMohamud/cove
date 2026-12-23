@@ -1,0 +1,98 @@
+name: recommendation-open-library-signals
+# Reader signals from Open Library's public data dumps (CC0) for Cove's catalog.
+# Pull requests: unit tests on small dumps in Open Library's formats.
+# Dispatch on reviewed main: SELECT-only export of public catalog fields, then
+# the dumps are streamed (never stored) and matched. Output is an artifact for
+# review; this workflow never writes to any database.
+on:
+  pull_request:
+    paths:
+      - "scripts/recommendations/build_open_library_signals.py"
+      - "scripts/recommendations/test_build_open_library_signals.py"
+      - "scripts/recommendations/export-book-catalog.mjs"
+      - "drizzle/0098_recommendation_book_signals.sql"
+      - ".github/workflows/recommendation-open-library-signals.yml"
+  workflow_dispatch:
+    inputs:
+      reviewed_main_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      confirm_public_catalog_readonly:
+        description: Confirm a SELECT-only export of public catalog fields (no reader data, no writes)
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: recommendation-open-library-signals-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  signals-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.2.6
+      - name: Matching, counts, privacy floor and evaluation
+        run: python -W ignore scripts/recommendations/test_build_open_library_signals.py
+
+  build-signals:
+    needs: signals-contract
+    if: >-
+      github.repository == 'JibrilMohamud/cove' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.reviewed_main_sha == github.sha &&
+      inputs.confirm_public_catalog_readonly == true
+    environment: cove-production-release-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Open Library dumps are reachable
+        run: |
+          for name in lists redirects editions works authors ratings reading-log; do
+            url="https://openlibrary.org/data/ol_dump_${name}_latest.txt.gz"
+            curl -sSfL --retry 3 -r 0-0 -o /dev/null -w "${name}: %{http_code} %{url_effective}\n" "$url"
+          done
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Export public catalog fields (fixed SELECTs, paced)
+        run: node --no-warnings scripts/recommendations/export-book-catalog.mjs --out "$RUNNER_TEMP/books.jsonl"
+        env:
+          CF_ACCOUNT_ID: d26430caa63ec55f6612e32f36aca5e9
+          COVE_PRODUCTION_D1_ID: 4bd657ac-8789-403e-a28c-93aba8d0a989
+          COVE_CF_PRODUCTION_AUDIT_READ_TOKEN: ${{ secrets.COVE_CF_PRODUCTION_AUDIT_READ_TOKEN }}
+      # Third-party packages are installed only after the token-bearing step.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.2.6
+      - name: Stream dumps and build signals
+        run: |
+          python -W ignore scripts/recommendations/build_open_library_signals.py "$RUNNER_TEMP/books.jsonl" \
+            --out "$RUNNER_TEMP/signals" --min-matched-share 0.2
+          gzip -9 "$RUNNER_TEMP/signals/book-signals.sql"
+          sha256sum "$RUNNER_TEMP/signals/book-signals.sql.gz" | tee "$RUNNER_TEMP/signals/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: book-signals-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/signals/book-signals.sql.gz
+            ${{ runner.temp }}/signals/report.json
+            ${{ runner.temp }}/signals/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: warn
