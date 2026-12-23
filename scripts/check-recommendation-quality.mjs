@@ -14,6 +14,7 @@ try {
       "src/storefront-strangler/recommendation-rights.ts",
       "src/features/fore/recommendations.server.ts",
       "src/features/fore/api.server.ts",
+      "src/features/fore/d1-batched-reads.ts",
     ],
     bundle: true,
     platform: "node",
@@ -423,6 +424,74 @@ try {
       !more.items.some((i) => i.productId === dorian),
     "closer profile ranks first",
   );
+  // --- Translations and other editions of the anchor stay out of its rails.
+  let copy;
+  {
+    const edition = async (id) =>
+      (await db.prepare("SELECT edition_id FROM products WHERE id=?").bind(id).first()).edition_id;
+    const setLanguage = async (id, code) => {
+      const ed = await edition(id);
+      await db
+        .prepare("DELETE FROM edition_languages WHERE edition_id=? AND kind='content'")
+        .bind(ed)
+        .run();
+      await db
+        .prepare(
+          "INSERT INTO edition_languages(edition_id,language_code,kind) VALUES(?,?,'content')",
+        )
+        .bind(ed, code)
+        .run();
+    };
+    await setLanguage(dracula, "en");
+    await setLanguage(frankenstein, "de");
+    const rails = async () =>
+      (
+        await server.bookRecommendations(env, {
+          userId: null,
+          visitorId: crypto.randomUUID(),
+          territory: "US",
+          anchorProductId: dracula,
+          limit: 10,
+        })
+      ).rails.flatMap((r) => r.items.map((i) => i.productId));
+    assert.ok(
+      !(await rails()).includes(frankenstein),
+      "a German edition is not offered on an English book",
+    );
+    await setLanguage(frankenstein, "en");
+    assert.ok(
+      (await rails()).includes(frankenstein),
+      "the same book in the anchor's language is offered",
+    );
+    // A second ebook of Dracula itself, as the closest neighbour, is never shown.
+    const catalog = JSON.parse(
+      fs.readFileSync("src/features/fore/catalog-seed.json", "utf8"),
+    ).results;
+    const original = catalog.find((b) => String(b.id) === "345");
+    assert.ok(original, "Dracula in the seed catalog");
+    env.seedAdditionalLocalCatalogBooks([{ ...original, id: 990345, copyright: false }]);
+    copy = await byExt("990345");
+    assert.ok(copy, "second Dracula edition seeded");
+    const draculaProfile = await db
+      .prepare(
+        "SELECT neighbors_json,facets_json FROM recommendation_book_profiles WHERE product_id=?",
+      )
+      .bind(dracula)
+      .first();
+    await profile(
+      dracula,
+      [[copy, 0.99], ...JSON.parse(draculaProfile.neighbors_json)],
+      JSON.parse(draculaProfile.facets_json),
+    );
+    const ids = await rails();
+    assert.ok(!ids.includes(copy), "another edition of the book being viewed is not recommended");
+    assert.ok(ids.includes(frankenstein), "real neighbours still are");
+    assert.equal(server.readableInScope(["de"], ["en"]), false);
+    assert.equal(server.readableInScope(["en", "de"], ["en"]), true);
+    assert.equal(server.readableInScope([], ["en"]), true, "unknown language is never excluded");
+    assert.equal(server.readableInScope(["de"], []), true, "no scope, no filter");
+  }
+
   // A reader of Dracula: similar books arrive with the book they came from,
   // and the book they are reading is never recommended back to them.
   const reader = "profile-reader";
@@ -445,6 +514,10 @@ try {
   assert.ok(
     !homeItems.some((i) => i.productId === dracula),
     "the book being read is not recommended",
+  );
+  assert.ok(
+    !homeItems.some((i) => i.productId === copy),
+    "another edition of the book being read is not recommended",
   );
   const anonymous = await server.homeRecommendations(env, {
     userId: null,
@@ -471,6 +544,58 @@ try {
     K({ title: "Poems", authorNames: ["Dickinson, Emily"] }),
     K({ title: "Poems", authorNames: ["Keats, John"] }),
   );
+
+  // --- Per-request id cache and batched reads.
+  {
+    const reads = await import(path.join(root, "features", "fore", "d1-batched-reads.mjs"));
+    let loads = 0;
+    const load = async (ids) => {
+      loads += ids.length;
+      return new Map(ids.filter((id) => id !== "missing").map((id) => [id, `v-${id}`]));
+    };
+    const scoped = { prepare() {}, batch() {} };
+    reads.markRequestScoped(scoped);
+    assert.deepEqual(
+      [...(await reads.cachedByIds(scoped, "t", ["a", "b", "missing"], load))],
+      [
+        ["a", "v-a"],
+        ["b", "v-b"],
+      ],
+    );
+    await reads.cachedByIds(scoped, "t", ["a", "b", "c", "missing"], load);
+    assert.equal(loads, 4, "only ids not yet read in this request are loaded (absent ids too)");
+    reads.clearRequestIdCaches(scoped);
+    await reads.cachedByIds(scoped, "t", ["a"], load);
+    assert.equal(loads, 5, "a catalog write clears the request's cache");
+    const longLived = { prepare() {}, batch() {} };
+    await reads.cachedByIds(longLived, "t", ["a"], load);
+    await reads.cachedByIds(longLived, "t", ["a"], load);
+    assert.equal(loads, 7, "an unscoped (long-lived) database is never cached");
+    // Several chunks go out as one batch round trip, results in order.
+    const calls = [];
+    const fake = {
+      prepare: (sql) => ({ sql, all: async () => (calls.push("all"), { results: [sql] }) }),
+      batch: async (sts) => (
+        calls.push(`batch:${sts.length}`),
+        sts.map((st) => ({ results: [st.sql] }))
+      ),
+    };
+    const out = await reads.batchedAll(
+      fake,
+      ["q1", "q2", "q3"].map((q) => fake.prepare(q)),
+    );
+    assert.deepEqual(out, [["q1"], ["q2"], ["q3"]]);
+    assert.deepEqual(calls, ["batch:3"]);
+    await reads.batchedAll(
+      fake,
+      Array.from({ length: 90 }, (_, i) => fake.prepare(`q${i}`)),
+    );
+    assert.deepEqual(
+      calls.slice(1),
+      ["batch:40", "batch:40", "batch:10"],
+      "batches stay well under D1's 100",
+    );
+  }
 
   // --- Request read cache: repeated reads are served once; writes are never stale.
   {

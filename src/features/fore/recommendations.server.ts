@@ -1,3 +1,10 @@
+import {
+  batchedAll,
+  cachedByIds,
+  chunk,
+  clearRequestIdCaches,
+  markRequestScoped,
+} from "./d1-batched-reads";
 import { discoveryRankerSchema, rankFeatures, satisfactionPrediction } from "./discovery-ranker";
 import {
   DISCOVERY_VERSION,
@@ -178,6 +185,12 @@ type ModelRuntime = {
  * every write drops the memoized reads of the tables it touches.
  */
 type MemoStatement = ReturnType<CatalogDB["prepare"]>;
+/** Tables a recommendation request writes to log itself. */
+const REQUEST_LOG_TABLES = new Set([
+  "recommendation_requests",
+  "recommendation_impressions",
+  "recommendation_user_features",
+]);
 const WRITTEN_TABLE =
   /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([a-z_][a-z0-9_]*)/i;
 export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
@@ -187,6 +200,8 @@ export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
   const sqlOf = new WeakMap<object, string>();
   const invalidate = (sql: string) => {
     const table = sql.match(WRITTEN_TABLE)?.[1]?.toLowerCase();
+    // The request's own logging never changes the catalog rows cached by id.
+    if (!table || !REQUEST_LOG_TABLES.has(table)) clearRequestIdCaches(wrapped);
     if (!table) return memo.clear();
     const mentions = new RegExp(`\\b${table}\\b`, "i");
     for (const [key, entry] of memo) if (mentions.test(entry.sql)) memo.delete(key);
@@ -220,16 +235,18 @@ export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
     sqlOf.set(wrapped, sql);
     return wrapped as unknown as MemoStatement;
   };
-  return {
-    ...env,
-    DB: {
-      prepare: (sql: string) => wrap(sql, db.prepare(sql), []),
-      batch: (statements: MemoStatement[]) => {
-        for (const st of statements) invalidate(sqlOf.get(st) ?? "");
-        return db.batch(statements.map((st) => inner.get(st) ?? st));
-      },
+  const wrapped: CatalogDB = {
+    prepare: (sql: string) => wrap(sql, db.prepare(sql), []),
+    batch: (statements: MemoStatement[]) => {
+      for (const st of statements) {
+        const sql = sqlOf.get(st) ?? "";
+        if (!/^\s*(SELECT|WITH)\b/i.test(sql)) invalidate(sql);
+      }
+      return db.batch(statements.map((st) => inner.get(st) ?? st));
     },
   };
+  markRequestScoped(wrapped);
+  return { ...env, DB: wrapped };
 }
 
 async function activeModel(db: CatalogDB): Promise<ModelRuntime> {
@@ -361,18 +378,19 @@ async function queueRecommendationJob(db: CatalogDB, jobType: string, entityId?:
 
 async function productMeta(db: CatalogDB, productIds: string[]): Promise<Map<string, ItemMeta>> {
   if (!productIds.length) return new Map();
-  if (productIds.length > 80) {
-    const combined = new Map<string, ItemMeta>();
-    for (let offset = 0; offset < productIds.length; offset += 80)
-      for (const [id, meta] of await productMeta(db, productIds.slice(offset, offset + 80)))
-        combined.set(id, meta);
-    return combined;
-  }
-  const ids = uniq(productIds),
-    placeholders = ids.map(() => "?").join(",");
-  const rows = await db
-    .prepare(
-      `SELECT p.id product_id,p.source_external_id,p.format,e.id edition_id,e.work_id,e.release_date,
+  return cachedByIds(db, "product-meta", productIds, async (missing) => {
+    const parts = chunk(missing, 80);
+    const rows = await batchedAll<any>(
+      db,
+      parts.map((part) => db.prepare(productMetaSql(part.map(() => "?").join(","))).bind(...part)),
+    );
+    const map = new Map<string, ItemMeta>();
+    for (const r of rows.flat()) map.set(String(r.product_id), productMetaRow(r));
+    return map;
+  });
+}
+const productMetaSql = (placeholders: string) =>
+  `SELECT p.id product_id,p.source_external_id,p.format,e.id edition_id,e.work_id,e.release_date,
     COALESCE(pub.id,'') publisher_id,COALESCE(pub.name,'') publisher_name,
     COALESCE(d.title,e.title) title,COALESCE(d.price_minor,0) price_minor,COALESCE(d.currency,'USD') currency,
     COALESCE(m.popularity_score,d.download_count,0) popularity_score,COALESCE(m.trend_score,d.sales_velocity,0) trend_score,
@@ -386,39 +404,34 @@ async function productMeta(db: CatalogDB, productIds: string[]): Promise<Map<str
     (SELECT json_group_array(n.path) FROM edition_taxonomy_nodes et JOIN storefront_taxonomy_nodes n ON n.id=et.taxonomy_node_id WHERE et.edition_id=e.id AND n.visible=1) taxonomy_paths,
     (SELECT json_group_array(el.language_code) FROM edition_languages el WHERE el.edition_id=e.id AND el.kind='content') languages
     FROM products p JOIN editions e ON e.id=p.edition_id LEFT JOIN publishers pub ON pub.id=e.publisher_id LEFT JOIN catalog_search_documents d ON d.product_id=p.id LEFT JOIN recommendation_item_metrics m ON m.product_id=p.id LEFT JOIN literary_profiles lp ON lp.product_id=p.id
-    WHERE p.id IN (${placeholders})`,
-    )
-    .bind(...ids)
-    .all<any>();
-  const map = new Map<string, ItemMeta>();
-  for (const r of rows.results) {
-    map.set(String(r.product_id), {
-      productId: String(r.product_id),
-      externalBookId: String(r.source_external_id),
-      editionId: String(r.edition_id),
-      workId: String(r.work_id),
-      title: String(r.title || ""),
-      format: String(r.format || "ebook"),
-      authorIds: parseArray(r.author_ids),
-      authorNames: parseArray(r.author_names),
-      seriesIds: parseArray(r.series_ids),
-      seriesNames: parseArray(r.series_names),
-      seriesPositions: parseObject<Record<string, number>>(r.series_positions, {}),
-      publisherId: String(r.publisher_id || ""),
-      publisherName: String(r.publisher_name || ""),
-      taxonomyPaths: parseArray(r.taxonomy_paths),
-      languages: parseArray(r.languages),
-      priceMinor: Number(r.price_minor || 0),
-      currency: String(r.currency || "USD"),
-      releaseDate: String(r.release_date || ""),
-      popularity: Number(r.popularity_score || 0),
-      trend: Number(r.trend_score || 0),
-      rating: Number(r.average_rating || 0),
-      reviewCount: Number(r.review_count || 0),
-      readingMinutesMax: r.reading_minutes_max == null ? null : Number(r.reading_minutes_max),
-    });
-  }
-  return map;
+    WHERE p.id IN (${placeholders})`;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw D1 row, as before
+function productMetaRow(r: any): ItemMeta {
+  return {
+    productId: String(r.product_id),
+    externalBookId: String(r.source_external_id),
+    editionId: String(r.edition_id),
+    workId: String(r.work_id),
+    title: String(r.title || ""),
+    format: String(r.format || "ebook"),
+    authorIds: parseArray(r.author_ids),
+    authorNames: parseArray(r.author_names),
+    seriesIds: parseArray(r.series_ids),
+    seriesNames: parseArray(r.series_names),
+    seriesPositions: parseObject<Record<string, number>>(r.series_positions, {}),
+    publisherId: String(r.publisher_id || ""),
+    publisherName: String(r.publisher_name || ""),
+    taxonomyPaths: parseArray(r.taxonomy_paths),
+    languages: parseArray(r.languages),
+    priceMinor: Number(r.price_minor || 0),
+    currency: String(r.currency || "USD"),
+    releaseDate: String(r.release_date || ""),
+    popularity: Number(r.popularity_score || 0),
+    trend: Number(r.trend_score || 0),
+    rating: Number(r.average_rating || 0),
+    reviewCount: Number(r.review_count || 0),
+    readingMinutesMax: r.reading_minutes_max == null ? null : Number(r.reading_minutes_max),
+  };
 }
 
 /** Ranked candidate selection preserves exact current rights, with bounded work.
@@ -847,37 +860,40 @@ export type BookFacets = {
 type BookProfile = { neighbors: Array<[string, number]>; facets: BookFacets };
 /** Offline book profiles (migration 0097); absent rows simply contribute nothing. */
 async function bookProfiles(db: CatalogDB, ids: string[]) {
-  const out = new Map<string, BookProfile>();
-  const unique = uniq(ids.filter(Boolean));
-  for (let i = 0; i < unique.length; i += 80) {
-    const batch = unique.slice(i, i + 80);
-    const rows = await db
-      .prepare(
-        `SELECT product_id,neighbors_json,facets_json FROM recommendation_book_profiles WHERE product_id IN (${batch.map(() => "?").join(",")})`,
-      )
-      .bind(...batch)
-      .all<{ product_id: string; neighbors_json: string; facets_json: string }>()
-      .catch(() => ({
-        results: [] as { product_id: string; neighbors_json: string; facets_json: string }[],
-      }));
-    for (const r of rows.results) {
-      let neighbors: unknown = [];
-      try {
-        neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
-      } catch {
-        neighbors = [];
+  return cachedByIds(db, "book-profiles", ids, async (missing) => {
+    const out = new Map<string, BookProfile>();
+    type Row = { product_id: string; neighbors_json: string; facets_json: string };
+    const parts = chunk(missing, 80);
+    const rows = await batchedAll<Row>(
+      db,
+      parts.map((part) =>
+        db
+          .prepare(
+            `SELECT product_id,neighbors_json,facets_json FROM recommendation_book_profiles WHERE product_id IN (${part.map(() => "?").join(",")})`,
+          )
+          .bind(...part),
+      ),
+    ).catch(() => [] as Row[][]);
+    {
+      for (const r of rows.flat()) {
+        let neighbors: unknown = [];
+        try {
+          neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
+        } catch {
+          neighbors = [];
+        }
+        out.set(String(r.product_id), {
+          neighbors: Array.isArray(neighbors)
+            ? (neighbors.filter(
+                (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
+              ) as Array<[string, number]>)
+            : [],
+          facets: parseObject<BookFacets>(r.facets_json, {}),
+        });
       }
-      out.set(String(r.product_id), {
-        neighbors: Array.isArray(neighbors)
-          ? (neighbors.filter(
-              (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
-            ) as Array<[string, number]>)
-          : [],
-        facets: parseObject<BookFacets>(r.facets_json, {}),
-      });
     }
-  }
-  return out;
+    return out;
+  });
 }
 const MOOD_PHRASES: Record<string, string> = {
   menacing: "same sense of menace",
@@ -916,46 +932,50 @@ export function profileReason(anchorTitle: string, a: BookFacets, b: BookFacets)
 }
 /** Open Library signals (migration 0098); absent rows simply contribute nothing. */
 async function bookSignals(db: CatalogDB, ids: string[]) {
-  const out = new Map<string, BookSignal>();
-  const unique = uniq(ids.filter(Boolean));
-  type Row = {
-    product_id: string;
-    shelved: number;
-    finished: number;
-    rating_count: number;
-    rating_bayes: number | null;
-    neighbors_json: string;
-  };
-  for (let i = 0; i < unique.length; i += 80) {
-    const batch = unique.slice(i, i + 80);
-    const rows = await db
-      .prepare(
-        `SELECT product_id,shelved,finished,rating_count,rating_bayes,neighbors_json FROM recommendation_book_signals WHERE product_id IN (${batch.map(() => "?").join(",")})`,
-      )
-      .bind(...batch)
-      .all<Row>()
-      .catch(() => ({ results: [] as Row[] }));
-    for (const r of rows.results) {
-      let neighbors: unknown = [];
-      try {
-        neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
-      } catch {
-        neighbors = [];
+  return cachedByIds(db, "book-signals", ids, async (missing) => {
+    const out = new Map<string, BookSignal>();
+    type Row = {
+      product_id: string;
+      shelved: number;
+      finished: number;
+      rating_count: number;
+      rating_bayes: number | null;
+      neighbors_json: string;
+    };
+    const parts = chunk(missing, 80);
+    const rows = await batchedAll<Row>(
+      db,
+      parts.map((part) =>
+        db
+          .prepare(
+            `SELECT product_id,shelved,finished,rating_count,rating_bayes,neighbors_json FROM recommendation_book_signals WHERE product_id IN (${part.map(() => "?").join(",")})`,
+          )
+          .bind(...part),
+      ),
+    ).catch(() => [] as Row[][]);
+    {
+      for (const r of rows.flat()) {
+        let neighbors: unknown = [];
+        try {
+          neighbors = JSON.parse(String(r.neighbors_json ?? "[]"));
+        } catch {
+          neighbors = [];
+        }
+        out.set(String(r.product_id), {
+          shelved: Number(r.shelved || 0),
+          finished: Number(r.finished || 0),
+          ratingCount: Number(r.rating_count || 0),
+          ratingBayes: r.rating_bayes == null ? null : Number(r.rating_bayes),
+          neighbors: Array.isArray(neighbors)
+            ? (neighbors.filter(
+                (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
+              ) as Array<[string, number, number]>)
+            : [],
+        });
       }
-      out.set(String(r.product_id), {
-        shelved: Number(r.shelved || 0),
-        finished: Number(r.finished || 0),
-        ratingCount: Number(r.rating_count || 0),
-        ratingBayes: r.rating_bayes == null ? null : Number(r.rating_bayes),
-        neighbors: Array.isArray(neighbors)
-          ? (neighbors.filter(
-              (n) => Array.isArray(n) && typeof n[0] === "string" && Number.isFinite(n[1]),
-            ) as Array<[string, number, number]>)
-          : [],
-      });
     }
-  }
-  return out;
+    return out;
+  });
 }
 /** Books Open Library readers shelve most (indexed; a few dozen rows read). */
 async function widelyShelvedIds(db: CatalogDB, limit: number) {
@@ -1219,6 +1239,12 @@ type RankingControls = {
   diversityStrength?: number;
   sourceWeights?: Record<string, number>;
 };
+/** A book with unknown language, or no scope, always passes. */
+export function readableInScope(languages: string[], scope: string[]) {
+  if (!languages.length || !scope.length) return true;
+  const wanted = new Set(scope.map((l) => l.toLowerCase()));
+  return languages.some((l) => wanted.has(l.toLowerCase()));
+}
 /** Separate ebooks of one book (e.g. two Gutenberg "Sense and Sensibility"):
  * same core title and first author. Volumes and subtitles stay distinct only
  * when the core title differs. */
@@ -1457,6 +1483,19 @@ async function candidatePool(
     owned = await ownedSet(db, personalizationUserId),
     hidden = await hiddenSet(db, opts.userId),
     map = new Map<string, Candidate>();
+  // Readers see books in the language of the book they're looking at (or of
+  // their recent reading), so translations don't crowd out the original.
+  // An explicit language choice in taste controls takes precedence.
+  const anchorKey = anchor ? sameBookKey(anchor) : "";
+  // Other editions of books the reader has, is reading or finished.
+  const ownedKeys = opts.includeOwned
+    ? new Set<string>()
+    : new Set([...(await productMeta(db, [...owned].slice(0, 300))).values()].map(sameBookKey));
+  const languageScope = controls.languages.length
+    ? []
+    : anchor
+      ? anchor.languages
+      : [...new Set([...seedMetas.values()].flatMap((x) => x.languages))];
   for (const [id, m] of metas) {
     if (
       id === anchorId ||
@@ -1466,6 +1505,10 @@ async function candidatePool(
     )
       continue;
     if (!opts.includeOwned && owned.has(id)) continue;
+    // Another edition of the book being viewed is not a recommendation.
+    if (anchorKey && sameBookKey(m) === anchorKey) continue;
+    if (ownedKeys.size && ownedKeys.has(sameBookKey(m))) continue;
+    if (!readableInScope(m.languages, languageScope)) continue;
     const lf = literaryFeatures.get(id) || [];
     if (
       controls.maxMinutes !== null &&
@@ -1837,27 +1880,31 @@ async function eligibleRecommendationIds(
   userId: string | null,
 ) {
   if (!ids.length) return new Set<string>();
-  if (ids.length > 80) {
-    const combined = new Set<string>();
-    for (let offset = 0; offset < ids.length; offset += 80)
-      for (const id of await eligibleRecommendationIds(
-        db,
-        ids.slice(offset, offset + 80),
-        territory,
-        userId,
-      ))
-        combined.add(id);
-    return combined;
-  }
-  const unique = uniq(ids),
-    ph = unique.map(() => "?").join(",");
-  const rows = await db
-    .prepare(
-      `SELECT p.id FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.id IN (${ph}) AND p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa WHERE rpa.product_id=p.id AND rpa.territory_code=upper(?))`,
-    )
-    .bind(...unique, territory)
-    .all<any>();
-  const allowed = new Set<string>(rows.results.map((x) => String(x.id))),
+  // Current rights and series order for every chunk in one round trip (read
+  // now, never cached).
+  const parts = chunk(uniq(ids), 80);
+  const results = await batchedAll<{ id?: string; edition_id?: string }>(db, [
+    ...parts.map((part) =>
+      db
+        .prepare(
+          `SELECT p.id FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.id IN (${part.map(() => "?").join(",")}) AND p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa WHERE rpa.product_id=p.id AND rpa.territory_code=upper(?))`,
+        )
+        .bind(...part, territory),
+    ),
+    ...parts.map((part) =>
+      db
+        .prepare(
+          `SELECT sm.edition_id FROM series_memberships sm JOIN products p ON p.edition_id=sm.edition_id WHERE p.id IN (${part.map(() => "?").join(",")}) AND sm.position>1 AND EXISTS(SELECT 1 FROM series_memberships previous WHERE previous.series_id=sm.series_id AND previous.position<sm.position AND NOT EXISTS(SELECT 1 FROM reading_states rs JOIN products rp ON rp.id=rs.product_id WHERE rs.user_id=? AND rp.edition_id=previous.edition_id AND rs.status='finished'))`,
+        )
+        .bind(...part, userId || ""),
+    ),
+  ]);
+  const allowed = new Set<string>(
+      results
+        .slice(0, parts.length)
+        .flat()
+        .map((x) => String(x.id)),
+    ),
     hidden = await hiddenSet(db, userId),
     metas = await productMeta(db, [...allowed]);
   for (const id of [...allowed]) {
@@ -1869,13 +1916,12 @@ async function eligibleRecommendationIds(
     )
       allowed.delete(id);
   }
-  const series = await db
-    .prepare(
-      `SELECT sm.edition_id FROM series_memberships sm JOIN products p ON p.edition_id=sm.edition_id WHERE p.id IN (${ph}) AND sm.position>1 AND EXISTS(SELECT 1 FROM series_memberships previous WHERE previous.series_id=sm.series_id AND previous.position<sm.position AND NOT EXISTS(SELECT 1 FROM reading_states rs JOIN products rp ON rp.id=rs.product_id WHERE rs.user_id=? AND rp.edition_id=previous.edition_id AND rs.status='finished'))`,
-    )
-    .bind(...unique, userId || "")
-    .all<{ edition_id: string }>();
-  const blockedEditions = new Set(series.results.map((r) => r.edition_id));
+  const blockedEditions = new Set(
+    results
+      .slice(parts.length)
+      .flat()
+      .map((r) => String(r.edition_id)),
+  );
   for (const id of allowed)
     if (blockedEditions.has(metas.get(id)?.editionId || "")) allowed.delete(id);
   return allowed;

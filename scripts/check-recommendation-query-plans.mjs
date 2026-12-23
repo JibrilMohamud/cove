@@ -261,6 +261,47 @@ try {
     total += statements;
     for (const p of problems) failures.push(`[${name}] ${p}`);
   }
+  // Production book pages gather ~700 candidates (ranked books, item and
+  // profile neighbours), so every per-chunk lookup there runs ~9 times. Grow
+  // the catalog past that and require the round trips to stay flat: a loader
+  // that issues one call per 80-id chunk instead of one batch fails here.
+  const seed = JSON.parse(fs.readFileSync("src/features/fore/catalog-seed.json", "utf8"))
+    .results[0];
+  for (let b = 0; b < 8; b++)
+    base.seedAdditionalLocalCatalogBooks(
+      Array.from({ length: 100 }, (_, i) => ({
+        ...seed,
+        id: 880001 + b * 100 + i,
+        title: `Plan guard ${b * 100 + i}`,
+        copyright: false,
+      })),
+    );
+  const neighbor = raw.prepare(
+    "INSERT OR REPLACE INTO recommendation_item_neighbors(product_id,neighbor_product_id,strategy,score,model_version,updated_at) VALUES(?,?,'content',?,'plan-guard',?)",
+  );
+  const synthetic = raw
+    .prepare("SELECT id FROM products WHERE source_external_id LIKE '88%' ORDER BY id LIMIT 220")
+    .all()
+    .map((r) => String(r.id));
+  for (const [i, id] of synthetic.entries())
+    neighbor.run(anchor, id, 1 - i / 1000, new Date().toISOString());
+  const small = Number(
+    tripReport
+      .find((x) => x.startsWith("book page "))
+      ?.split(" ")
+      .pop(),
+  );
+  const large = recordingEnv(base, raw);
+  await routes["book page"](large.env);
+  const big = large.explain();
+  for (const p of big.problems) failures.push(`[book page, large catalog] ${p}`);
+  total += big.statements;
+  if (big.trips > small + 4)
+    failures.push(
+      `[book page, large catalog] ${big.trips} round trips vs ${small} on the small catalog: a lookup is not batched`,
+    );
+  tripReport.push(`book page with ${synthetic.length} more candidates ${big.trips}`);
+  assert.ok(synthetic.length >= 200, "large-catalog books were seeded");
   assert.ok(total > 20, "the guard saw the engine's statements");
   if (failures.length) {
     console.error(failures.join("\n\n"));
