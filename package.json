@@ -19,7 +19,7 @@
     "test:biosync": "node scripts/check-biosync.mjs",
     "test:biosync-chunks": "node scripts/check-hosted-biosync-chunks.mjs",
     "test:auth": "node scripts/check-auth.mjs",
-    "test:recommendations": "node scripts/check-recommendations.mjs",
+    "test:recommendations": "node scripts/check-recommendations.mjs && node scripts/check-recommendation-quality.mjs",
     "test:retail": "node scripts/check-retail.mjs",
     "test:commerce": "node scripts/check-commerce.mjs",
     "test:rights": "node scripts/check-rights.mjs",

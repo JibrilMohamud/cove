@@ -28,7 +28,13 @@ import {
   recoveryAvailableBook,
   recoveryAudioPath,
   recoveryAudioIds,
+  type RecoveryPresentationRow,
 } from "./production-existing-free-recovery";
+import {
+  crawlerRequest,
+  recommendationRoute,
+  rightsCheckedRecommendations,
+} from "./recommendation-rights";
 /* eslint-disable prettier/prettier -- private production persistence candidate */
 import {
   createCurrentLegalOwnerServiceSchema,
@@ -1196,7 +1202,8 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           }
           if (Array.isArray(data.editions))
             data.editions = data.editions.filter((e) => e.productId === id);
-          return project({ ...data, recommendationsEnabled: false });
+          // Recommendations are re-checked per book by the route below.
+          return project({ ...data, recommendationsEnabled: true });
         }
         return project(recoveryAvailableBook(data, current));
       }
@@ -1230,6 +1237,29 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           return recoveryJson({ error: "This edition is no longer available." }, 451);
         return response;
       }
+      const recommendation = recommendationRoute(request);
+      if (recommendation === "event" && crawlerRequest(request))
+        return recoveryJson({ recorded: false, deduplicated: false, learned: false });
+      if (recommendation === "read") {
+        const territory = recoveryTerritory(request);
+        if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
+        const response = await businessFetch(
+          request,
+          {
+            ...nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT)),
+            // Crawler renders still get links, but are not reading behaviour.
+            ...(crawlerRequest(request) ? { COVE_RECOMMENDATIONS_UNLOGGED: "1" } : {}),
+          } as BackendEnv,
+          this.ctx,
+        );
+        if (!response.ok) return response;
+        const checked = await rightsCheckedRecommendations(
+          (await response.json()) as { rails?: unknown },
+          (ids) => recoveryOwnerRows(env, territory, ids),
+          (book, row) => recoveryAvailableBook(book, row as RecoveryPresentationRow),
+        );
+        return recoveryJson(checked);
+      }
       const customer = [
         "GET /api/fore/taxonomy",
         "GET /api/fore/search/suggest",
@@ -1243,6 +1273,7 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
       ].includes(request.method + " " + path);
       if (
         !customer &&
+        recommendation !== "event" &&
         !recordingAudio &&
         !quarantineBusinessRoute(request) &&
         !(productionPositiveConfigured(env) && positiveCommerceRoute(request))

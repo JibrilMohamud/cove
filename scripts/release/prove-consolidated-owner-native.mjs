@@ -764,7 +764,40 @@ try {
       assert.equal(detail.book.editionId, approved.editionId);
       assert.equal(detail.commerce.offer.type, "public-domain");
       assert.equal(detail.commerce.offer.amountMinor, 0);
-      assert.equal(detail.recommendationsEnabled, false);
+      assert.equal(detail.recommendationsEnabled, true);
+      // Recommendations pass the same per-book rights projection as detail.
+      for (const agent of [
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      ]) {
+        const recResponse = await client.fetch(
+          "https://fixture.invalid/api/fore/recommendations/book?visitor=" +
+            crypto.randomUUID() +
+            "&bookId=" +
+            encodeURIComponent(approved.id),
+          {
+            headers: {
+              "x-cove-backend-token": backendToken,
+              "x-cove-client-country": "US",
+              "user-agent": agent,
+            },
+          },
+        );
+        assert.equal(recResponse.status, 200, await recResponse.clone().text());
+        const recs = await recResponse.json();
+        assert.ok(Array.isArray(recs.rails));
+        for (const rail of recs.rails)
+          for (const book of rail.books) {
+            assert.equal(book.sourceName, "gutenberg");
+            assert.equal(book.offer.type, "public-domain");
+            assert.ok(rail.items.some((item) => item.productId === book.productId));
+          }
+      }
+      const noTerritory = await client.fetch(
+        "https://fixture.invalid/api/fore/recommendations/home?visitor=" + crypto.randomUUID(),
+        { headers: { "x-cove-backend-token": backendToken } },
+      );
+      assert.equal(noTerritory.status, 451, "Recommendations require a rights territory");
       assert.ok(detail.editions.every((e) => e.productId === approved.productId));
       quarantineReaderRows = await proveNativeOwnerReader({
         client,

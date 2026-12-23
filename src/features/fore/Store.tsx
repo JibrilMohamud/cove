@@ -570,7 +570,7 @@ function RecommendationCard({
   useEffect(() => {
     const node = ref.current,
       productId = book.productId;
-    if (!node || !productId || !visitor) return;
+    if (!node || !productId || !visitor || !rail.requestId) return;
     let sent = false;
     const fire = () => {
       if (sent) return;
@@ -607,7 +607,7 @@ function RecommendationCard({
       <BookCard
         book={book}
         onOpen={() => {
-          if (book.productId)
+          if (book.productId && rail.requestId)
             void api("/recommendations/event", "POST", {
               type: "recommendation_click",
               productId: book.productId,
@@ -626,7 +626,7 @@ function RecommendationCard({
             try {
               await api("/recommendations/event", "POST", {
                 type: "loved",
-                requestId: rail.requestId,
+                requestId: rail.requestId || undefined,
                 productId: book.productId,
                 eventId: crypto.randomUUID(),
                 visitorId: visitor,
