@@ -765,7 +765,7 @@
   "Musical and reading-time estimates are not guarantees. Rights and regional eligibility are checked again whenever the original recording is played.": "Les estimations musicales et de temps de lecture ne sont pas garanties. Les droits et la disponibilité régionale sont revérifiés à chaque lecture.",
   "New chapter music queued for the next recording.": "La musique du nouveau chapitre sera appliquée au prochain morceau.",
   "No eligible recording is available for the new passage.": "Aucun enregistrement admissible pour le nouveau passage.",
-  "Playlist finished. Refresh to check for more matching music.": "Liste terminée. Actualisez pour chercher d’autres morceaux adaptés.",
+  "Music could not continue. Check your connection and press play.": "La musique n’a pas pu continuer. Vérifiez votre connexion et appuyez sur lecture.",
   "Playback was paused by your browser. Use the audio controls to resume.": "Votre navigateur a interrompu la lecture. Utilisez les commandes audio pour reprendre.",
   "Feedback saved privately for your matching preferences.": "Avis enregistré de manière privée pour vos préférences.",
   "Feedback could not be saved. Check your connection and try again.": "Impossible d’enregistrer l’avis. Vérifiez la connexion et réessayez.",

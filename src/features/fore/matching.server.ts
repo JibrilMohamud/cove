@@ -9,6 +9,7 @@ import { requireServiceScope } from "./privileged-access.server";
 import { loadMatchingRecordings, presentMatchingRecording } from "./matching-catalog.server";
 import type { VibeDisclosure, VibeOverride } from "./vibe/context.server";
 import { emptyLiteraryProfile } from "./literary-profile";
+import { PLAYED_LIMIT } from "./soundtrack-limits";
 import {
   ADAPTATION_POLICY,
   adaptationStateSchema,
@@ -26,6 +27,7 @@ import {
   matchQuerySchema,
   rankerSchema,
   scoreRecording,
+  continueWithoutRepeats,
   sequencePlaylist,
   standardizeSceneScores,
   trackLabels,
@@ -196,6 +198,18 @@ export async function buildMatchingPlaylist(
     ),
   );
   if (!parsed.success) throw new ApiError(400, "Invalid playlist options");
+  // Continuation: recordings this reader already heard in this book are left
+  // out while unheard matches remain, so the music can keep going without
+  // looping. Bounded and validated; ids only, never stored.
+  const playedParam = url.searchParams.get("played");
+  const played = new Set(
+    playedParam ? playedParam.split(",").filter(Boolean).slice(-PLAYED_LIMIT) : [],
+  );
+  if (
+    playedParam !== null &&
+    (playedParam.length > 4000 || [...played].some((id) => !/^[\w:-]{1,80}$/.test(id)))
+  )
+    throw new ApiError(400, "Invalid playlist options");
   const options: MatchOptions = {
     ...parsed.data,
     preferredInstruments: preferences.preferredInstruments,
@@ -279,7 +293,7 @@ export async function buildMatchingPlaylist(
       options.sessionSeconds ?? Infinity,
     ),
   };
-  const scored = catalog.recordings
+  const ranked = catalog.recordings
     .flatMap((r) => {
       if (preferences.avoidRecordingIds.includes(r.id)) {
         excluded.reader_avoidance = (excluded.reader_avoidance ?? 0) + 1;
@@ -305,6 +319,8 @@ export async function buildMatchingPlaylist(
       return [result];
     })
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  const { scored, repeats, skipped } = continueWithoutRepeats(ranked, played);
+  if (skipped) excluded.already_played = skipped;
   const playlist = sequencePlaylist(
     scored,
     effective,
@@ -323,6 +339,7 @@ export async function buildMatchingPlaylist(
     passages: context.override?.arc.map((s) => [s.seconds, s.profile]) ?? null,
     vibe: context.vibe ?? null,
     scope: spine,
+    played: [...played].sort(),
     model,
     options,
     preferences,
@@ -335,6 +352,7 @@ export async function buildMatchingPlaylist(
     inputFingerprint: snapshot,
     model,
     options,
+    continuation: { played: played.size, repeats },
     scope: {
       requested: spine === null ? "book" : "chapter",
       spine: spine === null ? null : Number(spine),
