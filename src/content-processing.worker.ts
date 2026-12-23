@@ -13,6 +13,7 @@ import {
 import { dispatchOneLiteraryPreparationHandoff } from "./lib/literary-prepare-outbox.server";
 import { publishOnePrivateLiteraryInference } from "./lib/literary-private-publication.server";
 import { reconcileOneLegacyLiteraryJob } from "./lib/literary-legacy-reconcile.server";
+import { literaryDemandOnly, seedDemandedLiteraryPreparation } from "./lib/literary-demand.server";
 import {
   consumePreparationQueue,
   type PreparationBatch,
@@ -86,9 +87,14 @@ export async function runBoundedLiteraryHandoffTick(
   env: ContentProcessorEnv,
   reconcile: typeof reconcileOneLegacyLiteraryJob = reconcileOneLegacyLiteraryJob,
   dispatch: typeof dispatchOneLiteraryPreparationHandoff = dispatchOneLiteraryPreparationHandoff,
+  demand: typeof seedDemandedLiteraryPreparation = seedDemandedLiteraryPreparation,
 ) {
   const reconciliation: Awaited<ReturnType<typeof reconcileOneLegacyLiteraryJob>>[] = [];
-  if (env.FORE_LITERARY_DRAIN_RECONCILE_ENABLED === "1") {
+  // Demand mode (the default): only books readers open are prepared for paid
+  // analysis; the catalog-wide legacy walk is not resumed.
+  const demandOnly = await literaryDemandOnly(env.DB);
+  const demanded = demandOnly ? [await demand(env)] : [];
+  if (!demandOnly && env.FORE_LITERARY_DRAIN_RECONCILE_ENABLED === "1") {
     for (let i = 0; i < LITERARY_HANDOFF_RECONCILE_CAP; i++) {
       const result = await reconcile(env);
       reconciliation.push(result);
@@ -101,7 +107,7 @@ export async function runBoundedLiteraryHandoffTick(
     handoffs.push(result);
     if ("skipped" in result) break;
   }
-  return { reconciliation, handoffs };
+  return { demanded, reconciliation, handoffs };
 }
 const defaultRunners: ProcessorRunners = {
   assets: (env) =>

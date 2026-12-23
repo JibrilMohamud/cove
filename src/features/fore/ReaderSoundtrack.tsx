@@ -5,6 +5,23 @@ import { api, useAccount } from "./client";
 import { useStorefrontLocale } from "./localization";
 import { useUiText } from "./ui-text";
 
+/** A guest's listening adaptation stays on this device (see listening-adaptation.ts). */
+const ADAPTATION_KEY = "cove-listening-adaptation-v1";
+const readGuestAdaptation = () => {
+  try {
+    return localStorage.getItem(ADAPTATION_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+type ListeningEvent = {
+  recordingId: string;
+  outcome: "completed" | "skipped" | "stopped";
+  listenedSeconds: number;
+  durationSeconds: number;
+  targetEnergy: number;
+};
+
 type Recording = {
   id: string;
   title: string;
@@ -26,6 +43,7 @@ type PlaylistReply = {
   scope?: { requested: string; effective: string; duration: string };
   readingTime?: { estimatedSeconds: number; lowerBoundOnly: boolean };
   playlist: { tracks: PlaylistTrack[]; completion: string } | null;
+  target?: { energy?: number };
   limitations?: string[];
 };
 type Mode = "focus" | "atmosphere" | "immersion";
@@ -38,6 +56,7 @@ export function ReaderSoundtrack({
   bookId,
   spine,
   progress,
+  passages = null,
   ready,
   expanded,
   onClose,
@@ -47,6 +66,8 @@ export function ReaderSoundtrack({
   bookId: string;
   spine: number | null;
   progress: number;
+  /** Encoded passage measurements of the current chapter (numbers only). */
+  passages?: string | null;
   ready: boolean;
   expanded: boolean;
   onClose: () => void;
@@ -69,6 +90,13 @@ export function ReaderSoundtrack({
   const audio = useRef<HTMLAudioElement>(null);
   const pending = useRef<PlaylistTrack[] | null>(null);
   const resumeAfterBoundary = useRef(false);
+  // Listening outcomes (finished, skipped, stopped) adapt future playlists.
+  const [guestAdaptation, setGuestAdaptation] = useState(readGuestAdaptation);
+  const listening = useRef<ListeningEvent[]>([]);
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reported = useRef<string | null>(null);
+  // Last playback position, still known after the audio element unmounts.
+  const position = useRef(0);
   // Re-plan every 10% of a chapter; a whole-book scope re-plans every 2.5%
   // (10% of a book can be hours, leaving the music far behind the reader).
   const steps = spine === null ? 40 : 10;
@@ -79,6 +107,8 @@ export function ReaderSoundtrack({
       bookId,
       spine,
       bucket,
+      passages,
+      registered ? "" : guestAdaptation,
       mode,
       vocals,
       rightsCountry,
@@ -88,6 +118,8 @@ export function ReaderSoundtrack({
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
       if (spine !== null) params.set("spine", String(spine));
+      if (spine !== null && passages) params.set("vibe", passages);
+      if (!registered && guestAdaptation) params.set("adapt", guestAdaptation);
       return api<PlaylistReply>(
         "/books/" + encodeURIComponent(bookId) + "/literary-profile/playlist?" + params,
         "GET",
@@ -133,6 +165,71 @@ export function ReaderSoundtrack({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data]);
   const current = tracks[index];
+  const flushListening = () => {
+    flushTimer.current = null;
+    const events = listening.current.splice(0, 20);
+    if (!events.length) return;
+    void api<{ state: string | null }>("/matching/listening", "POST", {
+      events,
+      ...(registered ? {} : { state: readGuestAdaptation() || undefined }),
+    })
+      .then((reply) => {
+        if (!registered && reply.state) {
+          try {
+            localStorage.setItem(ADAPTATION_KEY, reply.state);
+          } catch {
+            // Private browsing: adaptation lasts for this page only.
+          }
+          setGuestAdaptation(reply.state);
+        } else if (registered && events.some((e) => e.outcome === "skipped")) void query.refetch();
+      })
+      .catch(() => {
+        // Listening signals are optional; never interrupt the music for them.
+      });
+  };
+  const recordListening = (outcome: ListeningEvent["outcome"]) => {
+    if (!current || reported.current === current.id + ":" + current.recording.fingerprint) return;
+    const listenedSeconds = Math.max(
+      0,
+      Math.min(7200, audio.current?.currentTime || position.current || 0),
+    );
+    if (outcome !== "completed" && listenedSeconds < 1) return;
+    reported.current = current.id + ":" + current.recording.fingerprint;
+    listening.current.push({
+      recordingId: current.id,
+      outcome,
+      listenedSeconds,
+      durationSeconds: Math.max(
+        1,
+        Math.min(7200, duration || current.recording.durationSeconds || listenedSeconds || 1),
+      ),
+      targetEnergy: Math.max(0, Math.min(1, query.data?.target?.energy ?? 0.4)),
+    });
+    if (flushTimer.current) clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(flushListening, 1500);
+  };
+  const recordRef = useRef(recordListening);
+  recordRef.current = recordListening;
+  useEffect(() => {
+    // Leaving the book (or the reader) mid-track counts as a stop.
+    return () => {
+      recordRef.current("stopped");
+      if (flushTimer.current) {
+        clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+      }
+      const events = listening.current.splice(0, 20);
+      if (events.length)
+        void api("/matching/listening", "POST", {
+          events,
+          ...(registered ? {} : { state: readGuestAdaptation() || undefined }),
+        }).catch(() => undefined);
+    };
+  }, [bookId, registered]);
+  useEffect(() => {
+    reported.current = null;
+    position.current = 0;
+  }, [current?.id, current?.recording.fingerprint]);
   const advance = (autoPlay: boolean) => {
     const next = pending.current;
     if (next !== null) {
@@ -253,7 +350,10 @@ export function ReaderSoundtrack({
                 Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0,
               )
             }
-            onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
+            onTimeUpdate={(event) => {
+              position.current = event.currentTarget.currentTime;
+              setElapsed(event.currentTarget.currentTime);
+            }}
             onPlay={(event) => {
               setPlaying(true);
               setMessage("");
@@ -262,7 +362,10 @@ export function ReaderSoundtrack({
               });
             }}
             onPause={() => setPlaying(false)}
-            onEnded={() => advance(true)}
+            onEnded={() => {
+              recordListening("completed");
+              advance(true);
+            }}
             onError={() => {
               setMessage(ui("This recording is unavailable. Choose another track."));
               void query.refetch();
@@ -300,7 +403,10 @@ export function ReaderSoundtrack({
             <button
               type="button"
               aria-label={ui("Skip to next soundtrack recording")}
-              onClick={() => advance(playing)}
+              onClick={() => {
+                recordListening("skipped");
+                advance(playing);
+              }}
             >
               <SkipForward size={18} />
             </button>

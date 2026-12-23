@@ -33,6 +33,10 @@ GROUPS={
  'instruments':['piano','organ','harp','lyre','guitar','violin','cello','flute','oboe','clarinet','bassoon','brass','percussion','voice'],
 }
 
+# Shared scene phrases (single source: src/features/fore/vibe/lexicon.ts). A
+# chapter's strongest cue families are compared with these per-recording scores.
+SCENES=json.loads((pathlib.Path(__file__).with_name('scene-phrases.json')).read_text())['scenes']
+
 def unit(x): return round(float(np.clip(x,0,1)),6)
 def finite(x,default=0): return float(x) if math.isfinite(float(x)) else default
 
@@ -55,19 +59,39 @@ class AudioSemantics:
         with torch.inference_mode(): self.text=self.model.get_text_features(**encoded)
         if not isinstance(self.text,torch.Tensor): self.text=self.text.pooler_output
         self.text=torch.nn.functional.normalize(self.text,dim=-1)
-    def analyze(self,file,duration):
+        self.scene_ids=sorted(SCENES)
+        encoded=self.processor(text=['Music for '+SCENES[k]+'.' for k in self.scene_ids],return_tensors='pt',padding=True)
+        with torch.inference_mode(): scene=self.model.get_text_features(**encoded)
+        if not isinstance(scene,torch.Tensor): scene=scene.pooler_output
+        self.scene_text=torch.nn.functional.normalize(scene,dim=-1)
+    def embed(self,file,start,end):
         t=self.torch
+        raw=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-i',str(file),'-t',str(end-start),'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'],timeout=90)
+        pcm=np.frombuffer(raw,dtype='<f4').copy()
+        encoded=self.processor(audio=pcm,sampling_rate=48000,return_tensors='pt',padding=True)
+        with t.inference_mode(): audio=self.model.get_audio_features(**encoded)
+        if not isinstance(audio,t.Tensor): audio=audio.pooler_output
+        return t.nn.functional.normalize(audio,dim=-1)
+    def scene_list(self,scene_average):
+        return [dict(label=k,similarity=round(float(np.clip(scene_average[i],-1,1)),6)) for i,k in enumerate(self.scene_ids)]
+    def scenes(self,file,windows):
+        """Scene similarities only, over the exact windows of an earlier analysis."""
+        if not isinstance(windows,list) or not 1<=len(windows)<=8:raise ValueError('Invalid analysis windows')
+        rows=[]
+        for w in windows:
+            start,end=float(w['start']),float(w['end'])
+            if not (math.isfinite(start) and math.isfinite(end) and 0<=start<end<=7200):raise ValueError('Invalid analysis window')
+            rows.append((self.embed(file,start,end)@self.scene_text.T).detach().cpu().numpy()[0])
+        return self.scene_list(np.mean(rows,axis=0))
+    def analyze(self,file,duration):
         windows=model_windows(duration)
-        scores=[]
+        scores=[];scene_scores=[]
         for start,end in windows:
-            raw=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-i',str(file),'-t',str(end-start),'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'],timeout=90)
-            pcm=np.frombuffer(raw,dtype='<f4').copy()
-            encoded=self.processor(audio=pcm,sampling_rate=48000,return_tensors='pt',padding=True)
-            with t.inference_mode(): audio=self.model.get_audio_features(**encoded)
-            if not isinstance(audio,t.Tensor): audio=audio.pooler_output
-            audio=t.nn.functional.normalize(audio,dim=-1)
+            audio=self.embed(file,start,end)
             scores.append((audio@self.text.T).detach().cpu().numpy()[0])
+            scene_scores.append((audio@self.scene_text.T).detach().cpu().numpy()[0])
         averages=np.mean(scores,axis=0)
+        scene_average=np.mean(scene_scores,axis=0)
         index={label:float(averages[i]) for i,label in enumerate(self.labels)}
         def ranked(group): return sorted(GROUPS[group],key=lambda x:-index[x])
         def choose(group,margin=.015):
@@ -86,7 +110,8 @@ class AudioSemantics:
             dimensions=dict(valence=dimension('valence'),arousal=dimension('arousal'),acousticness=dimension('acousticness'),vocalPresence=dimension('vocalPresence'),
                 ensembleSize={'solo instrument':'solo','small chamber ensemble':'chamber','large orchestra':'orchestra'}.get(ensemble,'unknown'),
                 scale={'intimate small room performance':'intimate','grand expansive performance':'grand'}.get(scale,'unknown'),
-                texture=[label for label in ranked('texture')[:3] if index[label]>=.18],instruments=[label for label in ranked('instruments')[:3] if index[label]>=.22]),confidence=.6)
+                texture=[label for label in ranked('texture')[:3] if index[label]>=.18],instruments=[label for label in ranked('instruments')[:3] if index[label]>=.22]),confidence=.6,
+            scenes=self.scene_list(scene_average))
 
 def analyze(file,semantic_model=None):
     file=pathlib.Path(file)

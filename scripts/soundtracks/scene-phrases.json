@@ -1,0 +1,32 @@
+{
+  "version": "cove-lexicon-v1",
+  "scenes": {
+    "calm": "a calm, peaceful afternoon",
+    "tension": "a tense, suspenseful moment",
+    "fear": "a frightening, ominous night",
+    "violence": "a violent battle",
+    "motion": "a fast chase on horseback",
+    "sadness": "a sorrowful farewell",
+    "joy": "a joyful celebration",
+    "tenderness": "a tender love scene",
+    "humor": "a playful, comic scene",
+    "grandeur": "a majestic royal procession",
+    "mystery": "a mysterious investigation",
+    "supernatural": "a haunted, supernatural place",
+    "sacred": "a solemn church service",
+    "death": "a funeral",
+    "darkness": "a dark, gloomy night",
+    "light": "a bright sunny morning",
+    "pastoral": "a pastoral countryside landscape",
+    "sea": "a stormy sea voyage",
+    "city": "a busy city street",
+    "domestic": "a quiet, candlelit room at home",
+    "society": "an elegant ballroom",
+    "war": "a military march",
+    "journey": "an adventurous journey into the wilderness",
+    "storm": "a raging thunderstorm",
+    "winter": "a snowy winter landscape",
+    "music": "a musical evening",
+    "childhood": "children playing"
+  }
+}

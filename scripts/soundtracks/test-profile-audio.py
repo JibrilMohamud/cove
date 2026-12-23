@@ -36,6 +36,11 @@ class ProfileTests(unittest.TestCase):
                 call.assert_called_once_with('status',None)
         with patch.object(runner,'api_call',return_value={'jobs':[{'status':'queued','count':'1'}]}):
             with self.assertRaises(ValueError):runner.queue_pending()
+        # Recordings analyzed before scene phrases existed also wake the model.
+        with patch.object(runner,'api_call',return_value={'jobs':[{'status':'done','count':5}],'sceneDue':3}):
+            self.assertTrue(runner.queue_pending())
+        with patch.object(runner,'api_call',return_value={'jobs':[],'sceneDue':'3'}):
+            with self.assertRaises(ValueError):runner.queue_pending()
     def test_status_retries_only_transient_reads(self):
         def http_error(code):
             return urllib.error.HTTPError(runner.ORIGIN,code,'synthetic',{},None)

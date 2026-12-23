@@ -1,4 +1,5 @@
 import { z } from "zod/v3";
+import { adaptedPreference, type Adaptation } from "./listening-adaptation";
 import type { LiteraryProfile } from "./literary-profile";
 import { musicReportSchema } from "./music-profile";
 
@@ -139,7 +140,65 @@ export type MatchingRecording = {
   sourcePage: string;
   audioUrl: string;
   profileUrl: string;
+  /** Scene-phrase similarity standardized within the loaded catalog (see standardizeSceneScores). */
+  sceneZ?: Record<string, number>;
 };
+/**
+ * CLAP scene similarities are uncalibrated and phrase-biased, so they are only
+ * comparable after standardizing each phrase across the catalog being ranked.
+ * With fewer than 20 analyzed recordings no scene signal is used at all.
+ */
+export function standardizeSceneScores(recordings: MatchingRecording[]) {
+  const withScenes = recordings.filter((r) => r.audio.semantics?.scenes?.length);
+  if (withScenes.length < 20) return 0;
+  const stats = new Map<string, { n: number; sum: number; sq: number }>();
+  for (const r of withScenes)
+    for (const s of r.audio.semantics!.scenes!) {
+      const v = stats.get(s.label) ?? { n: 0, sum: 0, sq: 0 };
+      v.n++;
+      v.sum += s.similarity;
+      v.sq += s.similarity * s.similarity;
+      stats.set(s.label, v);
+    }
+  for (const r of withScenes) {
+    const z: Record<string, number> = {};
+    for (const s of r.audio.semantics!.scenes!) {
+      const v = stats.get(s.label)!;
+      if (v.n < 20) continue;
+      const mean = v.sum / v.n,
+        sd = Math.sqrt(Math.max(0, v.sq / v.n - mean * mean));
+      if (sd > 1e-6) z[s.label] = (s.similarity - mean) / sd;
+    }
+    r.sceneZ = z;
+  }
+  return withScenes.length;
+}
+/** Traits a reader's listening adapts to: measured moods and instruments, plus declared tags. */
+export function trackLabels(r: MatchingRecording) {
+  const s = r.audio.semantics;
+  return [
+    ...new Set(
+      [
+        ...(s?.moods.filter((m) => m.similarity >= 0.18).map((m) => m.label) ?? []),
+        ...(s?.dimensions.instruments ?? []),
+        ...r.moods,
+        ...r.instruments,
+      ]
+        .map((v) => normalized(v))
+        .filter(Boolean),
+    ),
+  ].slice(0, 12);
+}
+/** 0..1 agreement between a passage's scene cues and a recording's standardized scene scores. */
+export function sceneFit(cues: string[], r: MatchingRecording) {
+  const scenes = cues.filter((t) => t.startsWith("scene:")).map((t) => t.slice(6));
+  if (!scenes.length || !r.sceneZ) return null;
+  const known = scenes.filter((k) => r.sceneZ![k] !== undefined);
+  if (!known.length) return null;
+  // Logistic of the mean z: 0.5 is a typical recording; 1 a strong fit.
+  const z = known.reduce((n, k) => n + r.sceneZ![k], 0) / known.length;
+  return 1 / (1 + Math.exp(-1.5 * z));
+}
 export type MatchOptions = {
   mode: ListeningMode;
   vocals: "none" | "limited" | "any";
@@ -148,6 +207,8 @@ export type MatchOptions = {
   maxTracks: number;
   preferredInstruments?: string[];
   intensityCeiling?: number;
+  /** Learned from this reader's skips, stops and completions (bounded). */
+  adaptation?: Adaptation;
 };
 export const matchQuerySchema = z.object({
   mode: z.enum(modes).default("atmosphere"),
@@ -266,6 +327,10 @@ function semanticFit(a: string[], b: string[]) {
   const d = Math.sqrt(x.reduce((n, v) => n + v * v, 0) * y.reduce((n, v) => n + v * v, 0));
   return d ? clamp(x.reduce((n, v, i) => n + v * y[i], 0) / d) : 0;
 }
+/** Mood-basis agreement between two tag sets, 0..1 (exported for the vibe model). */
+export function semanticAffinity(a: string[], b: string[]) {
+  return semanticFit(a, b);
+}
 export function retrievalMoodLabels(tags: string[]) {
   const labels = [
     "serene",
@@ -333,6 +398,7 @@ export function listeningTarget(
   profile: LiteraryProfile,
   mode: ListeningMode,
   intensityCeiling = 1,
+  energyOffset = 0,
 ) {
   const reliable = (key: "moods" | "sensoryAtmosphere" | "literaryStyle") =>
     profile[key].confidence > 0 ? profile[key].value : [];
@@ -346,9 +412,14 @@ export function listeningTarget(
     mode === "focus" ? 0.5 : mode === "atmosphere" ? 0.65 : 0.8,
     dense ? 0.45 : 1,
   );
+  // A reader's learned offset (±0.2 at most) never passes the ceilings above.
   const energy = Math.min(
     maxEnergy,
-    (narrative ?? 0.25) * (mode === "focus" ? 0.65 : mode === "atmosphere" ? 0.85 : 1),
+    Math.max(
+      0,
+      (narrative ?? 0.25) * (mode === "focus" ? 0.65 : mode === "atmosphere" ? 0.85 : 1) +
+        Math.max(-0.2, Math.min(0.2, energyOffset)),
+    ),
   );
   const evidence = Math.max(
     profile.moods.value.length ? profile.moods.confidence : 0,
@@ -385,7 +456,12 @@ export function scoreRecording(
   feedback?: PersonalFeedback,
   ranker?: LearnedRanker,
 ) {
-  const t = listeningTarget(profile, options.mode, options.intensityCeiling),
+  const t = listeningTarget(
+      profile,
+      options.mode,
+      options.intensityCeiling,
+      options.adaptation?.energyOffset,
+    ),
     a = r.audio,
     s = a.semantics;
   if (t.evidence < 0.15) return { excluded: "insufficient_literary_evidence" } as const;
@@ -441,10 +517,13 @@ export function scoreRecording(
   const coverage = Math.sqrt(a.semanticFraction);
   const features: MatchFeatures = {
     mood: semanticFit(t.moods, moods) * profile.moods.confidence * semanticConfidence,
-    nuance:
-      semanticFit(t.nuance, s?.nuance ?? []) *
-      profile.sensoryAtmosphere.confidence *
-      semanticConfidence,
+    nuance: (() => {
+      const words = semanticFit(t.nuance, s?.nuance ?? []);
+      const scene = sceneFit(t.nuance, r);
+      // Scene phrases refine (never replace) the descriptor-level nuance.
+      const fit = scene === null ? words : words > 0 ? 0.5 * words + 0.5 * scene : scene;
+      return fit * profile.sensoryAtmosphere.confidence * semanticConfidence;
+    })(),
     energy: (1 - Math.abs(t.energy - a.signal.energy)) * profile.energy.confidence,
     tension:
       (1 - Math.abs(desiredTension - inferredTension)) *
@@ -481,7 +560,14 @@ export function scoreRecording(
       Math.min(a.durationSeconds, duration.estimatedSeconds) /
         Math.max(a.durationSeconds, duration.estimatedSeconds),
     ),
-    preference: feedback === "good_fit" ? 1 : feedback === undefined ? 0.5 : 0.1,
+    preference:
+      feedback === "good_fit"
+        ? 1
+        : feedback !== undefined
+          ? 0.1
+          : options.adaptation
+            ? adaptedPreference(options.adaptation, trackLabels(r))
+            : 0.5,
     evidence: clamp((t.evidence + semanticConfidence + coverage) / 3),
     focusStability:
       stability * (options.mode === "focus" ? 1 : options.mode === "atmosphere" ? 0.7 : 0.4),
@@ -685,7 +771,12 @@ export function sequencePlaylist(
               state.seconds +
                 Math.min((bin.start + bin.end) / 2, Math.max(0, target - state.seconds)),
             );
-            const desired = listeningTarget(passage, options.mode, options.intensityCeiling).energy;
+            const desired = listeningTarget(
+              passage,
+              options.mode,
+              options.intensityCeiling,
+              options.adaptation?.energyOffset,
+            ).energy;
             const relativeEnergy = clamp(
               audio.signal.energy +
                 0.02 * (bin.rmsDbfs - averageRms) +

@@ -69,6 +69,7 @@
     "test:literary-profiles": "node scripts/check-literary-profiles.mjs",
     "test:music-profiles": "node scripts/check-music-profiles.mjs",
     "test:matching": "node scripts/check-matching-engine.mjs",
+    "test:vibe": "node scripts/check-vibe-model.mjs",
     "test:literary-discovery": "node scripts/check-literary-discovery.mjs",
     "test:reading-reliability": "node scripts/check-reading-reliability.mjs && node scripts/check-offline-shell.mjs",
     "build:content-processing": "node scripts/build-content-processing.mjs",

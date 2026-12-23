@@ -7,6 +7,19 @@ import { ApiError, json, readBody, rateLimit } from "./service";
 import { requireStaffPermission } from "./moderation.server";
 import { requireServiceScope } from "./privileged-access.server";
 import { loadMatchingRecordings, presentMatchingRecording } from "./matching-catalog.server";
+import type { VibeDisclosure, VibeOverride } from "./vibe/context.server";
+import { emptyLiteraryProfile } from "./literary-profile";
+import {
+  ADAPTATION_POLICY,
+  adaptationStateSchema,
+  decodeAdaptation,
+  effectiveAdaptation,
+  emptyAdaptation,
+  encodeAdaptation,
+  listeningEventSchema,
+  updateAdaptation,
+  type AdaptationState,
+} from "./listening-adaptation";
 import {
   MATCHING_POLICY,
   modes,
@@ -14,6 +27,8 @@ import {
   rankerSchema,
   scoreRecording,
   sequencePlaylist,
+  standardizeSceneScores,
+  trackLabels,
   readingDuration,
   sumReadingDurations,
   listeningTarget,
@@ -52,6 +67,9 @@ export type MatchingContext = {
   chapterFallback: boolean;
   trainingEligible?: boolean;
   sections: { section_id: string; profile_json: string | null; reading_time_json: string | null }[];
+  /** Passage arc measured on the reader's device for the requested chapter. */
+  override?: VibeOverride | null;
+  vibe?: VibeDisclosure | null;
 };
 const hashText = async (value: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
@@ -107,7 +125,22 @@ export async function activeMatchingRanker(env: CoveEnv) {
   }
   return parsed.data;
 }
+/** A signed-in reader's stored adaptation; a guest's comes from their device. */
+async function storedAdaptation(env: CoveEnv, userId: string): Promise<AdaptationState | null> {
+  try {
+    const row = await env.DB.prepare("SELECT state_json FROM matching_adaptation WHERE user_id=?")
+      .bind(userId)
+      .first<{ state_json: string }>();
+    if (!row) return null;
+    const parsed = adaptationStateSchema.safeParse(JSON.parse(row.state_json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    // Before the adaptation migration is applied, playlists simply do not adapt.
+    return null;
+  }
+}
 function scopedDuration(context: MatchingContext, spine: string | null) {
+  if (context.override) return context.override.duration;
   const sectionTimes = context.sections.map((s) =>
     readingDuration(s.reading_time_json ? JSON.parse(s.reading_time_json) : null),
   );
@@ -121,6 +154,7 @@ function readingUnit(context: MatchingContext, spine: string | null) {
     raw && typeof raw === "object" && "unit" in raw
       ? String((raw as { unit: unknown }).unit)
       : "words";
+  if (context.override) return "words";
   if (spine !== null && context.sections.length)
     return context.sections.every(
       (s) => !s.reading_time_json || unitOf(JSON.parse(s.reading_time_json)) === "words",
@@ -130,6 +164,7 @@ function readingUnit(context: MatchingContext, spine: string | null) {
   return unitOf(context.readingTime);
 }
 function arcSections(context: MatchingContext): ArcSection[] {
+  if (context.override) return context.override.arc;
   return context.sections
     .map((s) => ({
       sectionId: s.section_id,
@@ -170,6 +205,11 @@ export async function buildMatchingPlaylist(
       parsed.data.vocals ??
       (identity?.registered ? preferences.vocals : context.profile.listening.vocals),
   };
+  options.adaptation = effectiveAdaptation(
+    identity?.registered
+      ? await storedAdaptation(env, identity.id)
+      : decodeAdaptation(url.searchParams.get("adapt")),
+  );
   const effective = structuredClone(context.profile);
   effective.listening.maxEnergy = Math.min(
     effective.listening.maxEnergy,
@@ -190,7 +230,12 @@ export async function buildMatchingPlaylist(
     method: ranker?.method ?? "versioned_heuristic",
     calibrated: false,
   };
-  const target = listeningTarget(effective, options.mode, options.intensityCeiling);
+  const target = listeningTarget(
+    effective,
+    options.mode,
+    options.intensityCeiling,
+    options.adaptation?.energyOffset,
+  );
   if (!duration || context.status === "provisional" || target.evidence < 0.15)
     return {
       matchingPolicy: MATCHING_POLICY,
@@ -204,9 +249,17 @@ export async function buildMatchingPlaylist(
           ? "literary_analysis_pending"
           : "insufficient_literary_evidence",
       options,
+      vibe: context.vibe ?? null,
     };
   const [catalog, feedbackRows] = await Promise.all([
-    loadMatchingRecordings(env, territory, effective, options.mode),
+    loadMatchingRecordings(
+      env,
+      territory,
+      effective,
+      options.mode,
+      undefined,
+      options.adaptation?.energyOffset,
+    ),
     identity?.registered
       ? env.DB.prepare(
           "SELECT recording_id,music_fingerprint,reason FROM matching_feedback WHERE user_id=? AND product_id=? AND book_fingerprint=? AND spine=? AND mode=? ORDER BY recording_id",
@@ -216,6 +269,7 @@ export async function buildMatchingPlaylist(
       : Promise.resolve({ results: [] }),
   ]);
   const feedback = new Map(feedbackRows.results.map((v) => [v.recording_id, v]));
+  standardizeSceneScores(catalog.recordings);
   const excluded: Record<string, number> = {};
   const rankingDuration = {
     ...duration,
@@ -229,6 +283,10 @@ export async function buildMatchingPlaylist(
     .flatMap((r) => {
       if (preferences.avoidRecordingIds.includes(r.id)) {
         excluded.reader_avoidance = (excluded.reader_avoidance ?? 0) + 1;
+        return [];
+      }
+      if (options.adaptation?.avoid.includes(r.id)) {
+        excluded.recently_skipped = (excluded.recently_skipped ?? 0) + 1;
         return [];
       }
       const f = feedback.get(r.id);
@@ -262,6 +320,8 @@ export async function buildMatchingPlaylist(
     readingDuration: duration,
     pace,
     sections: context.sections.map((s) => [s.section_id, s.profile_json, s.reading_time_json]),
+    passages: context.override?.arc.map((s) => [s.seconds, s.profile]) ?? null,
+    vibe: context.vibe ?? null,
     scope: spine,
     model,
     options,
@@ -279,10 +339,17 @@ export async function buildMatchingPlaylist(
       requested: spine === null ? "book" : "chapter",
       spine: spine === null ? null : Number(spine),
       duration: spine !== null && duration.method === "section_sum" ? "chapter" : "book",
-      effective: context.chapterFallback ? "book_fallback" : spine === null ? "book" : "chapter",
+      effective: context.override
+        ? "chapter_passages"
+        : context.chapterFallback
+          ? "book_fallback"
+          : spine === null
+            ? "book"
+            : "chapter",
     },
     readingTime: duration,
     readerPace: { source: pace.source, wordsPerMinute: pace.wordsPerMinute },
+    vibe: context.vibe ?? null,
     retrieval: catalog.retrieval,
     excluded,
     matches: scored.slice(0, 30).map(({ recording, ...score }) => ({
@@ -301,12 +368,30 @@ export async function buildMatchingPlaylist(
       "Compatibility scores and evidence confidence are not calibrated probabilities.",
       "Semantic audio analysis is sampled and may miss voices or changes in mood.",
       "Reading time and narrative alignment are estimates; music plays at natural recording boundaries.",
+      ...(context.vibe && context.vibe.basis !== "paid_analysis"
+        ? [
+            context.vibe.basis === "stale_paid_analysis"
+              ? "This book's analysis predates a catalog change and counts for less until refreshed."
+              : "Without a full analysis, this book's character is estimated from its catalog subjects and description.",
+          ]
+        : []),
+      ...(context.vibe?.chapter === "text_model"
+        ? [
+            "Passage moods are estimated on your device from measured text features; no book text is sent.",
+          ]
+        : []),
       ranker
         ? "The active ranker passed recorded family holdouts; live reading outcomes remain unevaluated."
         : "The default ranker has not been trained or accuracy-certified by human evaluations.",
     ],
   };
 }
+const listeningInput = z
+  .object({
+    events: z.array(listeningEventSchema).min(1).max(20),
+    state: z.string().max(2400).optional(),
+  })
+  .strict();
 type ContextResolver = (productId: string, spine: number | null) => Promise<MatchingContext>;
 const contextInput = z.object({
   productId: z.string().min(1).max(150),
@@ -337,6 +422,7 @@ export async function handleMatchingAdministration(
     ![
       "/matching/preferences",
       "/matching/feedback",
+      "/matching/listening",
       "/admin/matching/evaluations",
       "/admin/matching/models",
     ].includes(path)
@@ -357,6 +443,83 @@ export async function handleMatchingAdministration(
         .run();
       return json({ saved: true });
     }
+  }
+  if (path === "/matching/listening") {
+    // A signed-in reader can see exactly what is stored (guests hold theirs).
+    if (request.method === "GET") {
+      const user = registered(identity);
+      const row = await env.DB.prepare(
+        "SELECT state_json,updated_at FROM matching_adaptation WHERE user_id=?",
+      )
+        .bind(user)
+        .first<{ state_json: string; updated_at: string }>()
+        .catch(() => null);
+      const state = row ? adaptationStateSchema.safeParse(JSON.parse(row.state_json)) : null;
+      return json({
+        policy: ADAPTATION_POLICY,
+        stored: state?.success ? state.data : null,
+        updatedAt: row?.updated_at ?? null,
+        adaptation: state?.success ? (effectiveAdaptation(state.data) ?? null) : null,
+      });
+    }
+    if (request.method === "DELETE") {
+      const user = registered(identity);
+      try {
+        await env.DB.prepare("DELETE FROM matching_adaptation WHERE user_id=?").bind(user).run();
+      } catch {
+        // Nothing stored before the adaptation migration.
+      }
+      return json({ deleted: true });
+    }
+    if (request.method === "POST") {
+      const actor = identity?.id || request.headers.get("cf-connecting-ip") || "anonymous";
+      await rateLimit(env, "matching-listening:" + (await hash(actor)), 30);
+      const parsed = listeningInput.safeParse(await readBody(request, 12000));
+      if (!parsed.success) throw new ApiError(400, "Invalid listening events");
+      let state =
+        (identity?.registered
+          ? await storedAdaptation(env, identity.id)
+          : decodeAdaptation(parsed.data.state)) ?? emptyAdaptation();
+      const ids = [...new Set(parsed.data.events.map((e) => e.recordingId))];
+      // Traits come from Cove's own analysis of rights-cleared recordings,
+      // never from the client.
+      const recordings = new Map(
+        (
+          await loadMatchingRecordings(env, territory, emptyLiteraryProfile(), "atmosphere", ids)
+        ).recordings.map((r) => [r.id, r]),
+      );
+      let applied = 0;
+      for (const event of parsed.data.events) {
+        const r = recordings.get(event.recordingId);
+        if (!r) continue;
+        state = updateAdaptation(state, event, {
+          energy: r.audio.signal.energy,
+          labels: trackLabels(r),
+        });
+        applied++;
+      }
+      let saved = false;
+      if (identity?.registered && applied)
+        try {
+          await env.DB.prepare(
+            "INSERT INTO matching_adaptation(user_id,state_json,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at",
+          )
+            .bind(identity.id, JSON.stringify(state), new Date().toISOString())
+            .run();
+          saved = true;
+        } catch {
+          saved = false;
+        }
+      return json({
+        policy: ADAPTATION_POLICY,
+        applied,
+        saved,
+        // Guests keep their own state on their device.
+        state: identity?.registered ? null : encodeAdaptation(state),
+        adaptation: effectiveAdaptation(state) ?? null,
+      });
+    }
+    throw new ApiError(405, "Method not allowed");
   }
   if (path === "/matching/feedback") {
     const user = registered(identity);

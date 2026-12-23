@@ -9,6 +9,7 @@ on:
         "src/features/fore/music-profiles.server.ts",
         "scripts/soundtracks/run-profiles.py",
         "scripts/soundtracks/test-profile-audio.py",
+        "scripts/soundtracks/scene-phrases.json",
         ".github/workflows/profile-music.yml",
       ]
   push:
@@ -21,6 +22,7 @@ on:
         "src/features/fore/music-profiles.server.ts",
         "scripts/soundtracks/run-profiles.py",
         "scripts/soundtracks/test-profile-audio.py",
+        "scripts/soundtracks/scene-phrases.json",
         ".github/workflows/profile-music.yml",
       ]
   schedule:
@@ -97,7 +99,7 @@ jobs:
         run: |
           ffmpeg -nostdin -v error -f lavfi -i 'sine=frequency=440:duration=231.170748:sample_rate=44100' -c:a libvorbis /tmp/clap-fixture.ogg -y
           python scripts/soundtracks/profile-audio.py /tmp/clap-fixture.ogg --semantic-model --output /tmp/clap-fixture-profile.json
-          python -c 'import json; r=json.load(open("/tmp/clap-fixture-profile.json")); assert r["semantics"]["model"] == "laion/clap-htsat-unfused" and len(r["semantics"]["windows"]) == 8'
+          python -c 'import json; r=json.load(open("/tmp/clap-fixture-profile.json")); assert r["semantics"]["model"] == "laion/clap-htsat-unfused" and len(r["semantics"]["windows"]) == 8 and len(r["semantics"]["scenes"]) == len(json.load(open("scripts/soundtracks/scene-phrases.json"))["scenes"])'
       - uses: actions/setup-node@v6
         if: matrix.consumer == 0
         with:
@@ -111,11 +113,16 @@ jobs:
       - name: Analyze already released original recordings
         if: env.COVE_SOUNDTRACK_REVIEW_TOKEN != ''
         run: python scripts/soundtracks/run-profiles.py --max-tracks 40 --max-minutes 24 --output music-profile-receipt.json
+      - name: Add scene scores to earlier analyses (additive; status unchanged)
+        if: matrix.consumer == 0 && env.COVE_SOUNDTRACK_REVIEW_TOKEN != ''
+        run: python scripts/soundtracks/run-profiles.py --scenes --max-tracks 40 --max-minutes 15 --output music-scene-receipt.json
       - name: Keep non-secret analysis receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: music-profile-receipt-${{ matrix.consumer }}
-          path: music-profile-receipt.json
+          path: |
+            music-profile-receipt.json
+            music-scene-receipt.json
           if-no-files-found: ignore
           retention-days: 30

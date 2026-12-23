@@ -253,6 +253,88 @@ try {
     "nothing_due",
   );
 
+  // Scene backfill adds CLAP scene similarities to an earlier analysis without
+  // changing its status or fingerprint (the recording never leaves matching).
+  const semantics = {
+    model: "laion/clap-htsat-unfused",
+    windows: [{ start: 0, end: 10 }],
+    moods: [],
+    nuance: [],
+  };
+  await env.DB.prepare(
+    "UPDATE music_profiles SET profile_json=json_set(profile_json,'$.audioAnalysis.semantics',json(?)) WHERE recording_id=?",
+  )
+    .bind(JSON.stringify(semantics), first.recordingId)
+    .run();
+  assert.equal((await (await call("/admin/music-profiles/status")).json()).sceneDue, 1);
+  const due = await (await call("/admin/music-profiles/scene-due")).json();
+  assert.deepEqual(due.scenes, lib.SCENE_IDS);
+  assert.equal(due.due.length, 1);
+  assert.deepEqual(due.due[0].windows, semantics.windows, "Scores reuse the analyzed windows");
+  const sceneScores = lib.SCENE_IDS.map((label, i) => ({ label, similarity: 0.01 * i }));
+  const sceneIdentity = {
+    recordingId: first.recordingId,
+    fingerprint: due.due[0].fingerprint,
+    sourceSha1: due.due[0].sourceSha1,
+  };
+  await assert.rejects(
+    () =>
+      call("/admin/music-profiles/scene-complete", {
+        ...sceneIdentity,
+        scenes: sceneScores.slice(1),
+      }),
+    /every scene phrase/,
+  );
+  await assert.rejects(
+    () =>
+      call("/admin/music-profiles/scene-complete", {
+        ...sceneIdentity,
+        scenes: sceneScores.map((x, i) => (i ? x : { ...x, similarity: 2 })),
+      }),
+    /Invalid scene score/,
+  );
+  assert.equal(
+    (
+      await (
+        await call("/admin/music-profiles/scene-complete", {
+          ...sceneIdentity,
+          sourceSha1: "0".repeat(40),
+          scenes: sceneScores,
+        })
+      ).json()
+    ).saved,
+    false,
+    "A changed master is never annotated",
+  );
+  assert.equal(
+    (
+      await (
+        await call("/admin/music-profiles/scene-complete", {
+          ...sceneIdentity,
+          scenes: sceneScores,
+        })
+      ).json()
+    ).saved,
+    true,
+  );
+  const indexed = await env.DB.prepare(
+    "SELECT p.status,json_extract(a.compact_json,'$.semantics.scenes') scenes FROM music_profiles p JOIN matching_audio_index a ON a.recording_id=p.recording_id WHERE p.recording_id=?",
+  )
+    .bind(first.recordingId)
+    .first();
+  assert.equal(indexed.status, "analyzed", "Backfill never changes analysis status");
+  assert.equal(
+    JSON.parse(indexed.scenes).length,
+    lib.SCENE_IDS.length,
+    "Matching index sees scenes",
+  );
+  assert.equal((await (await call("/admin/music-profiles/status")).json()).sceneDue, 0);
+  await env.DB.prepare(
+    "UPDATE music_profiles SET profile_json=json_set(profile_json,'$.audioAnalysis.semantics',json('null')) WHERE recording_id=?",
+  )
+    .bind(first.recordingId)
+    .run();
+
   assert.ok(
     ["quiet_focus", "gentle_background", "distracting", "needs_vocal_evidence"].includes(
       published.profile.quietReading.tier,
