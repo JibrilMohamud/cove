@@ -22,6 +22,7 @@ try {
       "music-profile",
       "account-management.server",
       "listening-adaptation",
+      "soundtrack-alignment",
       "api.server",
     ].map((n) => `src/features/fore/${n}.ts`),
     bundle: true,
@@ -41,6 +42,7 @@ try {
   const account = await import(path.join(root, "account-management.server.mjs"));
   const api = await import(path.join(root, "api.server.mjs"));
   const adapt = await import(path.join(root, "listening-adaptation.mjs"));
+  const align = await import(path.join(root, "soundtrack-alignment.mjs"));
   const env = localBindings(root),
     now = new Date().toISOString();
   await api.handleCoveApi(new Request("https://cove.test/api/fore/catalog"), env);
@@ -254,6 +256,82 @@ try {
   assert.equal(result.playlist.durationSeconds, 180);
   assert.equal(result.playlist.tracks.length, 3);
   assert.equal(new Set(result.playlist.tracks.map((t) => t.id)).size, 3);
+  // Each planned piece carries the slice of text it was chosen for.
+  {
+    const anchors = result.playlist.tracks.map((t) => t.anchor);
+    assert.equal(anchors[0].start, 0);
+    for (let i = 0; i < anchors.length; i++) {
+      assert.ok(anchors[i].end > anchors[i].start, "Anchors have positive length");
+      if (i) assert.equal(anchors[i].start, anchors[i - 1].end, "Anchors are contiguous");
+    }
+    const later = await server.buildMatchingPlaylist(request("?progress=0.5"), env, "US", context);
+    assert.equal(later.playlist.tracks[0].anchor.start, 0.5, "Plans start where the reader is");
+  }
+  // Position-anchored playback: slow, normal and fast readers.
+  {
+    // Three 120 s pieces planned for 0-0.1, 0.1-0.2, 0.2-0.3 of a 1,200 s chapter.
+    const queue = [0, 1, 2].map((n) => ({
+      id: "t" + n,
+      anchor: { start: n / 10, end: (n + 1) / 10 },
+      recording: { durationSeconds: 120 },
+    }));
+    const t0 = 1_000_000;
+    const samples = (rate, minutes) => {
+      let list = [];
+      for (let m = 0; m <= minutes; m++)
+        list = align.addPaceSample(list, { at: t0 + m * 60_000, progress: rate * m * 60 });
+      return list;
+    };
+    const planned = 1 / 1200;
+    // On pace: after the first piece (2 min) the reader is at 0.1, so piece 2 plays.
+    assert.deepEqual(align.alignQueue(queue, 1, 0.1, samples(planned, 2), t0 + 120_000), {
+      kind: "play",
+      index: 1,
+    });
+    // Slow (a third of the pace): after 2 min the reader is at 0.033. The next
+    // piece's passage is ~4 min away at their pace, so a filler plays first,
+    // sized to that wait; the climax-like later piece is not played early.
+    const slow = align.alignQueue(queue, 1, 0.0333, samples(planned / 3, 2), t0 + 120_000);
+    assert.equal(slow.kind, "filler");
+    assert.equal(slow.index, 1);
+    assert.ok(
+      slow.seconds > 200 && slow.seconds < 260,
+      "Filler lasts until the passage: " + slow.seconds,
+    );
+    // Fast (three times the pace): the reader is at 0.25 after 2 min. Piece 2
+    // (0.1-0.2) is already behind them and is skipped; piece 3 plays.
+    assert.deepEqual(align.alignQueue(queue, 1, 0.25, samples(planned * 3, 2), t0 + 120_000), {
+      kind: "play",
+      index: 2,
+    });
+    // Past everything queued: ask for a continuation from where they are.
+    assert.deepEqual(align.alignQueue(queue, 1, 0.6, [], t0), { kind: "exhausted" });
+    // A small gap is not worth a separate piece.
+    assert.equal(align.alignQueue(queue, 1, 0.08, [], t0).kind, "play");
+    // A paused reader: pace is bounded at a quarter of the plan, fillers at 30 min.
+    const paused = align.alignQueue(
+      queue,
+      1,
+      0.02,
+      [
+        { at: t0, progress: 0.02 },
+        { at: t0 + 1, progress: 0.0201 },
+      ],
+      t0 + 9 * 60_000,
+    );
+    assert.equal(paused.kind, "filler");
+    assert.ok(paused.seconds <= align.FILLER_MAX_SECONDS);
+    // Without anchors (older replies), the queue plays in order as before.
+    assert.deepEqual(
+      align.alignQueue([{ id: "x", recording: { durationSeconds: 100 } }], 0, 0.9, [], t0),
+      { kind: "play", index: 0 },
+    );
+    // Going back in the book restarts pace measurement.
+    assert.equal(
+      align.addPaceSample(samples(planned, 3), { at: t0 + 240_000, progress: 0.01 }).length,
+      1,
+    );
+  }
   // Continuation: heard recordings are left out while unheard matches remain,
   // and repeats are allowed only once every match has been heard.
   {
