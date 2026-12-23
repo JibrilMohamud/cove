@@ -46,3 +46,32 @@ capped at 0.6, so a paid analysis (when present) always counts for more.
 Passage-to-passage movement within a chapter is scaled by the measured
 within-book calibration slope, and only energy, tension and valence move per
 passage (held-out within-book mood skill is weak; moods stay at chapter level).
+
+## Where paid analysis still runs
+
+Paid overviews (Workers AI) run only for books readers actually open:
+
+- Opening the soundtrack of a book that only has an estimate adds one row to
+  `literary_demand` (migration 0096): product, edition, first request, number
+  of days requested. No reader identity is stored.
+- The isolated handoff Worker prepares evidence for those books, and the
+  isolated inference Worker queues them, in first-requested order. Their
+  cursors live in the isolated database (`infra/content-budget/0011`); they never
+  write the primary database. Without the migrations nothing is seeded.
+- The catalog-wide walk resumes only if an operator sets
+  `cove_runtime_config.literary_demand_only = '0'`.
+- `literary_demand_min_days` (default 1) can require repeat interest first.
+
+Every model call reserves its worst-case neurons (full prompt plus the 2,400
+token output limit) in `literary_neuron_budget` before it runs. The reservation
+is then settled down to the provider-reported or estimated usage. The daily
+cap is `literary_daily_neurons`, clamped to at most 9,000, inside the 10,000
+per day free allocation. A model with no price in `LITERARY_MODEL_NEURONS`
+cannot be called. If the ledger is missing, the call is refused rather than
+made without a limit.
+
+The overview prompt and output schema are unchanged (`cove-literary-v3`).
+Stored outputs average about 1.2 kB, roughly 400 tokens and 40% of a call's
+neurons. Shrinking them, or changing the model, would change the fingerprint
+of every analyzed book and mark all of them stale. Under a cap inside the free
+allocation, neither would lower spend; either would only raise books per day.

@@ -362,9 +362,38 @@ try {
   assert.equal(reused.vibe.basis, "stale_paid_analysis");
   assert.deepEqual(reused.target.emotionalCharacter, ["serene"], "Stale analysis moods are reused");
   assert.ok(reused.limitations.some((l) => /predates a catalog change/.test(l)));
+  // Opening the soundtrack of a book that only has an estimate records demand
+  // (once per day, no reader identity); that is what admits it to paid analysis.
+  await env.DB.prepare("DELETE FROM literary_profiles WHERE product_id=?").bind(product.id).run();
+  await literary.runLiteraryProfileTick(env, {
+    maxSeeds: 100,
+    maxPrepares: 0,
+    maxDeferredSections: 0,
+    maxInferences: 0,
+  });
+  assert.equal(
+    (
+      await env.DB.prepare("SELECT status FROM literary_profiles WHERE product_id=?")
+        .bind(product.id)
+        .first()
+    ).status,
+    "provisional",
+  );
+  const fresh = await playlist("?mode=atmosphere");
+  assert.equal(fresh.vibe.basis, "catalog_prior");
+  await playlist("?mode=focus");
+  const demand = await env.DB.prepare("SELECT * FROM literary_demand").all();
+  assert.equal(demand.results.length, 1);
+  assert.equal(demand.results[0].product_id, product.id);
+  assert.equal(demand.results[0].request_days, 1);
+  assert.deepEqual(
+    Object.keys(demand.results[0]).sort(),
+    ["edition_id", "first_requested_at", "last_requested_day", "product_id", "request_days"],
+    "Demand stores no reader data",
+  );
 
   console.log(
-    "Vibe model: lexicon, deterministic measurements, URL encoding, held-out gates, passage planning, scene bridge and estimate/stale playlist routes passed.",
+    "Vibe model: lexicon, deterministic measurements, URL encoding, held-out gates, passage planning, scene bridge, estimate/stale playlist routes and reader-demand recording passed.",
   );
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

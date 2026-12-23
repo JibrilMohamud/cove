@@ -14,6 +14,7 @@ import {
 } from "./matching.server";
 import { resolveProduct } from "./catalog-model.server";
 import { settleLiteraryOutputReservation } from "../../lib/literary-budget-settlement";
+import { recordLiteraryDemand } from "../../lib/literary-demand.server";
 import {
   reserveLiteraryBudget,
   resolveLiteraryBudgetDb,
@@ -1402,6 +1403,10 @@ export async function handleLiteraryProfiles(
     });
   if (match[2] === "playlist") {
     const estimated = current.status === "provisional" && !chapterProfiles.length;
+    // A reader opened the soundtrack for a book that only has an estimate:
+    // this, not a catalog sweep, is what admits a book to paid analysis.
+    if (current.status === "provisional" && product.edition_id)
+      await recordLiteraryDemand(env.DB, product.id, product.edition_id);
     const vibe = applyVibe({
       edition,
       base: profile,

@@ -28,9 +28,14 @@ try {
   let reconciles = 0;
   let dispatches = 0;
   const reconcile = async () => ({ reconciled: "qa-" + ++reconciles });
+  // cove_runtime_config literary_demand_only: '0' resumes the catalog-wide walk.
+  const configDb = (value) => ({
+    prepare: () => ({ first: async () => (value === null ? null : { value }) }),
+  });
+  const catalogWide = configDb("0");
   const dispatch = async () => ({ delivered: "qa-" + ++dispatches });
   const bounded = await runBoundedLiteraryHandoffTick(
-    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "1" },
+    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "1", DB: catalogWide },
     reconcile,
     dispatch,
   );
@@ -39,14 +44,14 @@ try {
   assert.equal(reconciles, 8);
   assert.equal(dispatches, 8);
   const stopped = await runBoundedLiteraryHandoffTick(
-    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "1" },
+    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "1", DB: catalogWide },
     async () => ({ skipped: "legacy_owner_changed" }),
     async () => ({ skipped: "canonical_owner_not_handoff" }),
   );
   assert.equal(stopped.reconciliation.length, 1);
   assert.equal(stopped.handoffs.length, 1);
   const noReconcile = await runBoundedLiteraryHandoffTick(
-    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "0" },
+    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "0", DB: catalogWide },
     async () => {
       throw Error("reconciliation must remain opt-in");
     },
@@ -54,6 +59,20 @@ try {
   );
   assert.equal(noReconcile.reconciliation.length, 0);
   assert.equal(noReconcile.handoffs.length, 1);
+  // Default (key absent): demand only. The catalog-wide walk never runs, even
+  // when the reconcile flag is on; one demanded book is considered per tick.
+  let demandCalls = 0;
+  const demandOnly = await runBoundedLiteraryHandoffTick(
+    { FORE_LITERARY_DRAIN_RECONCILE_ENABLED: "1", DB: configDb(null) },
+    async () => {
+      throw Error("catalog-wide reconciliation must not run in demand mode");
+    },
+    async () => ({ skipped: "no_handoffs" }),
+    async () => ({ skipped: "no_demanded_books", call: ++demandCalls }),
+  );
+  assert.equal(demandOnly.reconciliation.length, 0);
+  assert.equal(demandOnly.demanded.length, 1);
+  assert.equal(demandCalls, 1);
   assert.equal(contentAssetAttemptCap(undefined), 1);
   assert.equal(contentAssetAttemptCap("4"), 4);
   assert.equal(contentAssetAttemptCap("40"), 4, "Dashboard cannot bypass cap");

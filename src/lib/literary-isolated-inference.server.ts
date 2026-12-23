@@ -12,9 +12,19 @@ import { literarySourceRightsPredicate } from "./literary-prepare-outbox.server"
 import { requireIsolatedDomain, type PreparationEnv } from "./literary-preparation-domain.server";
 import { reserveLiteraryBudget, resolveLiteraryBudgetDb } from "./literary-budget-domain.server";
 import {
+  observedLiteraryAiUsage,
   recordLiteraryAiInvocation,
   settleIsolatedLiteraryJob,
 } from "./literary-job-settlement.server";
+import {
+  dailyNeuronCap,
+  demandMinimumDays,
+  literaryDemandOnly,
+  literaryNeurons,
+  nextDemandedBook,
+  refundLiteraryNeurons,
+  reserveLiteraryNeurons,
+} from "./literary-demand.server";
 
 type D1 = CoveEnv["DB"];
 export type IsolatedInferenceEnv = PreparationEnv & {
@@ -179,6 +189,8 @@ async function preparedReceipt(db: D1, id: string) {
 export async function seedOneIsolatedLiteraryInference(env: IsolatedInferenceEnv) {
   assertInferenceEnabled(env);
   const isolated = await requireIsolatedDomain(env);
+  // Paid overviews only for books readers open (see literary-demand.server.ts).
+  if (await literaryDemandOnly(env.DB)) return seedDemandedLiteraryInference(env, isolated);
   const cursor = await isolated
     .prepare("SELECT after_updated_at,after_id FROM literary_inference_seed_frontier WHERE id=1")
     .first<{ after_updated_at: string; after_id: string }>();
@@ -208,6 +220,37 @@ export async function seedOneIsolatedLiteraryInference(env: IsolatedInferenceEnv
     .prepare("UPDATE literary_inference_seed_frontier SET after_updated_at=?,after_id=? WHERE id=1")
     .bind(pending.updated_at, pending.id)
     .run();
+  return enqueueInference(env, isolated, pending);
+}
+
+/**
+ * Demand mode: the next book a reader opened that is still an estimate. Its
+ * newest prepared evidence gets one inference job; a job that failed only
+ * because the day's budget was closed is queued again. Books whose evidence
+ * is not prepared yet are revisited when the cursor wraps.
+ */
+async function seedDemandedLiteraryInference(env: IsolatedInferenceEnv, isolated: D1) {
+  let book;
+  try {
+    book = await nextDemandedBook(env.DB, isolated, 1, await demandMinimumDays(env.DB));
+  } catch (err) {
+    if (/no such table|not_migrated/.test(String(err))) return { skipped: "demand_not_migrated" };
+    throw err;
+  }
+  if (!book) return { skipped: "no_demanded_books" };
+  const pending = await isolated
+    .prepare(
+      "SELECT id,product_id,edition_id,source_id,content_sha256,result_key,result_sha256" +
+        " FROM literary_prepare_jobs WHERE product_id=? AND edition_id=? AND status='done'" +
+        " ORDER BY updated_at DESC,id LIMIT 1",
+    )
+    .bind(book.product_id, book.edition_id)
+    .first<Prepared>();
+  if (!pending) return { skipped: "awaiting_preparation", productId: book.product_id };
+  return enqueueInference(env, isolated, pending);
+}
+
+async function enqueueInference(env: IsolatedInferenceEnv, isolated: D1, pending: Prepared) {
   if (!(await rightsCurrent(env.DB, { ...pending, source_sha256: pending.content_sha256 })))
     return { skipped: "source_or_rights_changed" };
   const profile = await env.DB.prepare(
@@ -220,14 +263,14 @@ export async function seedOneIsolatedLiteraryInference(env: IsolatedInferenceEnv
     return { skipped: "current_provisional_profile_unavailable" };
   const id = await sha([pending.id, profile.fingerprint, PROFILE_POLICY, PROFILE_MODEL].join(":"));
   const now = iso();
-  await isolated
+  const inserted = await isolated
     .prepare(
       "INSERT OR IGNORE INTO literary_inference_jobs" +
         "(id,prepare_job_id,product_id,edition_id,source_id,source_sha256," +
         "profile_fingerprint,profile_revision,available_at,created_at,updated_at)" +
         " SELECT ?,p.id,p.product_id,p.edition_id,p.source_id,p.content_sha256,?,?,?,?,?" +
         " FROM literary_prepare_jobs p WHERE p.id=? AND p.status='done'" +
-        " AND p.content_sha256=? AND p.result_sha256=?",
+        " AND p.content_sha256=? AND p.result_sha256=? RETURNING id",
     )
     .bind(
       id,
@@ -240,8 +283,18 @@ export async function seedOneIsolatedLiteraryInference(env: IsolatedInferenceEnv
       pending.content_sha256,
       pending.result_sha256,
     )
-    .run();
-  return { enqueued: id };
+    .first<{ id: string }>();
+  if (inserted) return { enqueued: id };
+  // Only closed-budget failures are retried; quality or rights failures stay failed.
+  const requeued = await isolated
+    .prepare(
+      "UPDATE literary_inference_jobs SET status='queued',attempts=0,available_at=?," +
+        "last_error='',updated_at=? WHERE id=? AND status='failed'" +
+        " AND (last_error LIKE '%budget%' OR last_error LIKE '%neuron%') RETURNING id",
+    )
+    .bind(now, now, id)
+    .first<{ id: string }>();
+  return requeued ? { requeued: id } : { skipped: "inference_already_recorded" };
 }
 
 /** One inference lease; NO primary writes until separately gated canonical publisher. */
@@ -307,8 +360,25 @@ export async function runIsolatedLiteraryInferenceTick(env: IsolatedInferenceEnv
         Math.min(100_000_000, Number.isFinite(configured) ? configured : 2_000_000),
       );
       const budgetDb = await resolveLiteraryBudgetDb(env, day);
+      // Neurons are what Cloudflare bills. Reserve the worst case (maximum
+      // output) first; a missing ledger refuses the call instead of spending.
+      const neuronCap = await dailyNeuronCap(env.DB);
+      const worstNeurons = literaryNeurons(
+        PROFILE_MODEL,
+        { characters: prompt.system.length + prompt.user.length },
+        { tokens: LITERARY_GENERATION_LIMITS.maxOutputTokens },
+      );
+      const neurons = await reserveLiteraryNeurons(budgetDb, day, worstNeurons, neuronCap).catch(
+        (err) => {
+          throw Error("neuron_ledger_unavailable " + String(err).slice(0, 60));
+        },
+      );
+      if (!neurons) throw Error("daily_neuron_cap_reached");
       const reserved = await reserveLiteraryBudget(budgetDb, day, units, limit, true);
-      if (!reserved) throw Error("daily_budget_exhausted");
+      if (!reserved) {
+        await refundLiteraryNeurons(budgetDb, day, worstNeurons);
+        throw Error("daily_budget_exhausted");
+      }
       const raw = await env.AI!.run(PROFILE_MODEL, {
         messages: [
           { role: "system", content: prompt.system },
@@ -326,6 +396,26 @@ export async function runIsolatedLiteraryInferenceTick(env: IsolatedInferenceEnv
         }
       }
       const answer = raw && typeof raw === "object" && "response" in raw ? raw.response : null;
+      try {
+        const usage = observedLiteraryAiUsage(raw);
+        const used = literaryNeurons(
+          PROFILE_MODEL,
+          { characters: prompt.system.length + prompt.user.length, tokens: usage.inputTokens },
+          {
+            characters:
+              typeof answer === "string" ? answer.length : JSON.stringify(answer ?? "").length,
+            tokens: usage.outputTokens,
+          },
+        );
+        await refundLiteraryNeurons(
+          budgetDb,
+          day,
+          Math.max(0, worstNeurons - (usage.billedNeurons ?? used)),
+        );
+      } catch (err) {
+        // Without settlement the full worst case stays reserved (conservative).
+        console.warn("literary_neuron_settlement_unavailable", String(err).slice(0, 120));
+      }
       const profile = validateLiteraryProfile(
         typeof answer === "string" ? JSON.parse(answer) : answer,
         sources,
@@ -419,7 +509,9 @@ export async function runIsolatedLiteraryInferenceTick(env: IsolatedInferenceEnv
       /rights_|source_changed|artifact_sha|identity_mismatch|prepared_job_changed|untrusted_|invalid_literary/.test(
         reason,
       );
-    const budget = reason.includes("daily_budget_exhausted");
+    const budget = /daily_budget_exhausted|daily_neuron_cap_reached|neuron_ledger_unavailable/.test(
+      reason,
+    );
     const retry = !unrecoverable && (job.attempts < 3 || budget);
     const next = budget
       ? new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString()
