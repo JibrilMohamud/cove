@@ -4,6 +4,7 @@ import { Music2, SkipForward, X, Play, Pause } from "lucide-react";
 import { api, useAccount } from "./client";
 import { useStorefrontLocale } from "./localization";
 import { useUiText } from "./ui-text";
+import { PLAYED_LIMIT } from "./soundtrack-limits";
 
 /** A guest's listening adaptation stays on this device (see listening-adaptation.ts). */
 const ADAPTATION_KEY = "cove-listening-adaptation-v1";
@@ -101,6 +102,23 @@ export function ReaderSoundtrack({
   // (10% of a book can be hours, leaving the music far behind the reader).
   const steps = spine === null ? 40 : 10;
   const bucket = Math.min(steps - 1, Math.max(0, Math.floor(progress * steps)));
+  // Recordings heard in this book, most recent last; continuation requests
+  // send them so the next stretch of music is new while new music remains.
+  const played = useRef<string[]>([]);
+  const continuing = useRef<string | null>(null);
+  const fetchPlaylist = (heard: string[], signal?: AbortSignal) => {
+    const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
+    if (spine !== null) params.set("spine", String(spine));
+    if (spine !== null && passages) params.set("vibe", passages);
+    if (!registered && guestAdaptation) params.set("adapt", guestAdaptation);
+    if (heard.length) params.set("played", heard.slice(-PLAYED_LIMIT).join(","));
+    return api<PlaylistReply>(
+      "/books/" + encodeURIComponent(bookId) + "/literary-profile/playlist?" + params,
+      "GET",
+      undefined,
+      { signal },
+    );
+  };
   const query = useQuery({
     queryKey: [
       "reader-soundtrack-v1",
@@ -115,18 +133,7 @@ export function ReaderSoundtrack({
       locale,
       owner,
     ],
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
-      if (spine !== null) params.set("spine", String(spine));
-      if (spine !== null && passages) params.set("vibe", passages);
-      if (!registered && guestAdaptation) params.set("adapt", guestAdaptation);
-      return api<PlaylistReply>(
-        "/books/" + encodeURIComponent(bookId) + "/literary-profile/playlist?" + params,
-        "GET",
-        undefined,
-        { signal },
-      );
-    },
+    queryFn: ({ signal }) => fetchPlaylist(played.current, signal),
     enabled: ready && (expanded || playing),
     retry: false,
     staleTime: 30_000,
@@ -136,6 +143,8 @@ export function ReaderSoundtrack({
     // Books, readers and legal contexts must never inherit another playlist.
     audio.current?.pause();
     pending.current = null;
+    played.current = [];
+    continuing.current = null;
     setTracks([]);
     setIndex(0);
     setPlaying(false);
@@ -230,6 +239,32 @@ export function ReaderSoundtrack({
     reported.current = null;
     position.current = 0;
   }, [current?.id, current?.recording.fingerprint]);
+  // Fetch what plays after the queue ends, so the music never stops while
+  // the reader is still on the same stretch of the book.
+  const continuation = async () => {
+    const reply = await fetchPlaylist(played.current);
+    return reply.playlist?.tracks ?? [];
+  };
+  useEffect(() => {
+    if (!current) return;
+    const key = current.id + ":" + current.recording.fingerprint;
+    played.current = [...played.current.filter((id) => id !== current.id), current.id].slice(
+      -PLAYED_LIMIT,
+    );
+    // The last queued track has started and no re-plan is waiting: prepare more.
+    if (index !== tracks.length - 1 || pending.current !== null || continuing.current === key)
+      return;
+    continuing.current = key;
+    void continuation()
+      .then((next) => {
+        if (next.length && pending.current === null && continuing.current === key)
+          pending.current = next;
+      })
+      .catch(() => {
+        // Retried when the track ends.
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, current?.recording.fingerprint, index, tracks]);
   const advance = (autoPlay: boolean) => {
     const next = pending.current;
     if (next !== null) {
@@ -263,8 +298,21 @@ export function ReaderSoundtrack({
       resumeAfterBoundary.current = autoPlay;
       setIndex((n) => n + 1);
     } else {
-      setPlaying(false);
-      setMessage(ui("Playlist finished. Refresh to check for more matching music."));
+      // The prepared continuation did not arrive in time: fetch it now.
+      setUpdating(true);
+      void continuation()
+        .then((next) => {
+          setUpdating(false);
+          if (!next.length) throw Error("empty");
+          resumeAfterBoundary.current = autoPlay;
+          setTracks(next);
+          setIndex(0);
+        })
+        .catch(() => {
+          setUpdating(false);
+          setPlaying(false);
+          setMessage(ui("Music could not continue. Check your connection and press play."));
+        });
     }
   };
   useEffect(() => {

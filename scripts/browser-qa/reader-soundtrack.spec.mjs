@@ -83,3 +83,66 @@ test("reader music is opt-in, attributed, and chapter-aware", async ({ page, req
     await page.locator(".reader-soundtrack audio").evaluate((node) => node.__qaPlayCalls),
   ).toBe(1);
 });
+
+test("reader music continues past the end of a playlist without repeating", async ({
+  page,
+  request,
+}) => {
+  const seeded = await request.post("/__qa/seed?progress=1");
+  expect(seeded.ok()).toBeTruthy();
+  const track = (id, title) => ({
+    id,
+    reasons: ["measured intensity fits reading target"],
+    recording: {
+      id,
+      title,
+      composer: "Fixture composer",
+      performer: "Fixture performer",
+      attribution: "Fixture performer, fixture source; CC BY 4.0",
+      license: "CC BY 4.0",
+      licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+      sourcePage: "https://commons.wikimedia.org/wiki/File:Fixture.ogg",
+      audioUrl: "/api/fore/soundtracks/recordings/" + id + "/audio",
+      durationSeconds: 120,
+      fingerprint: "pinned-" + id,
+    },
+  });
+  const played = [];
+  await page.route("**/api/fore/books/*/literary-profile/playlist?**", (route) => {
+    const heard = new URL(route.request().url()).searchParams.get("played");
+    played.push(heard);
+    const next = heard?.split(",").includes("cm_101")
+      ? track("cm_102", "The continuation piece")
+      : track("cm_101", "The only planned piece");
+    return route.fulfill({
+      json: {
+        productId: "prd_gutenberg_1342",
+        provisional: false,
+        scope: { requested: "chapter", effective: "chapter", duration: "chapter" },
+        playlist: { completion: "track_limit", tracks: [next] },
+      },
+    });
+  });
+  await page.goto("/read/1342");
+  await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
+  const launcher = page.locator('button[aria-label="Reading soundtrack"]');
+  await expect(launcher).toBeAttached({ timeout: 45000 });
+  await launcher.evaluate((button) => button.click());
+  const pane = page.getByRole("region", { name: "Reading soundtrack" });
+  await expect(pane.getByText("The only planned piece")).toBeVisible();
+  const player = pane.locator("audio");
+  await player.evaluate((node) => {
+    node.__qaPlayCalls = 0;
+    node.play = async () => {
+      node.__qaPlayCalls++;
+      node.dispatchEvent(new Event("play"));
+    };
+    node.dispatchEvent(new Event("play"));
+  });
+  // The last queued track is playing: the next stretch is fetched with it marked heard.
+  await expect.poll(() => played.some((p) => p?.split(",").includes("cm_101"))).toBeTruthy();
+  await player.evaluate((node) => node.dispatchEvent(new Event("ended")));
+  await expect(pane.getByText("The continuation piece")).toBeVisible();
+  await expect.poll(() => player.evaluate((node) => node.__qaPlayCalls)).toBeGreaterThan(0);
+  await expect(pane.getByText(/Playlist finished|could not continue/)).toHaveCount(0);
+});

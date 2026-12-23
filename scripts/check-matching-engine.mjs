@@ -254,6 +254,41 @@ try {
   assert.equal(result.playlist.durationSeconds, 180);
   assert.equal(result.playlist.tracks.length, 3);
   assert.equal(new Set(result.playlist.tracks.map((t) => t.id)).size, 3);
+  // Continuation: heard recordings are left out while unheard matches remain,
+  // and repeats are allowed only once every match has been heard.
+  {
+    const first = result.playlist.tracks.map((t) => t.id);
+    const next = await server.buildMatchingPlaylist(
+      request("?played=" + first.join(",")),
+      env,
+      "US",
+      context,
+    );
+    assert.ok(next.playlist.tracks.length > 0, "The continuation has music");
+    assert.ok(
+      next.playlist.tracks.every((t) => !first.includes(t.id)),
+      "No recording just heard is replayed while new matches remain",
+    );
+    assert.equal(next.continuation.repeats, false);
+    assert.equal(next.excluded.already_played, first.length);
+    assert.notEqual(next.inputFingerprint, result.inputFingerprint);
+    const pool = [{ id: "a" }, { id: "b" }];
+    assert.deepEqual(core.continueWithoutRepeats(pool, new Set(["a"])), {
+      scored: [{ id: "b" }],
+      repeats: false,
+      skipped: 1,
+    });
+    assert.deepEqual(
+      core.continueWithoutRepeats(pool, new Set(["a", "b"])),
+      { scored: pool, repeats: true, skipped: 0 },
+      "Once everything has been heard, repeats instead of silence",
+    );
+    assert.deepEqual(core.continueWithoutRepeats([], new Set(["a"])).scored, []);
+    await assert.rejects(
+      () => server.buildMatchingPlaylist(request("?played=bad%20id"), env, "US", context),
+      /Invalid playlist options/,
+    );
+  }
   assert.ok(
     result.playlist.tracks.every(
       (t) => t.recording.attribution && t.recording.licenseUrl && !("audio" in t.recording),

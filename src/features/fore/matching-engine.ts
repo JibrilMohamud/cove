@@ -993,3 +993,21 @@ export function canonicalJson(value: unknown): string {
     );
   return JSON.stringify(value);
 }
+
+/**
+ * Continuation: leave out recordings already heard while unheard matches
+ * remain. Only when every eligible match has been heard are repeats allowed;
+ * a familiar fitting piece is better than silence.
+ */
+export function continueWithoutRepeats<T extends { id: string }>(
+  ranked: T[],
+  played: ReadonlySet<string>,
+) {
+  const unheard = ranked.filter((r) => !played.has(r.id));
+  const repeats = played.size > 0 && unheard.length === 0 && ranked.length > 0;
+  return {
+    scored: repeats ? ranked : unheard,
+    repeats,
+    skipped: repeats ? 0 : ranked.length - unheard.length,
+  };
+}
