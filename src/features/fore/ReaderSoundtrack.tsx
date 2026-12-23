@@ -246,12 +246,14 @@ export function ReaderSoundtrack({
     return reply.playlist?.tracks ?? [];
   };
   useEffect(() => {
-    if (!current) return;
+    // Only music that actually plays counts as heard; a track that was shown
+    // but never started must not be skipped by the next re-plan.
+    if (!current || !playing) return;
     const key = current.id + ":" + current.recording.fingerprint;
     played.current = [...played.current.filter((id) => id !== current.id), current.id].slice(
       -PLAYED_LIMIT,
     );
-    // The last queued track has started and no re-plan is waiting: prepare more.
+    // The last queued track is playing and no re-plan is waiting: prepare more.
     if (index !== tracks.length - 1 || pending.current !== null || continuing.current === key)
       return;
     continuing.current = key;
@@ -264,7 +266,7 @@ export function ReaderSoundtrack({
         // Retried when the track ends.
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.id, current?.recording.fingerprint, index, tracks]);
+  }, [current?.id, current?.recording.fingerprint, index, tracks, playing]);
   const advance = (autoPlay: boolean) => {
     const next = pending.current;
     if (next !== null) {

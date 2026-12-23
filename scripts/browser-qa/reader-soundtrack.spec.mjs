@@ -130,6 +130,10 @@ test("reader music continues past the end of a playlist without repeating", asyn
   await launcher.evaluate((button) => button.click());
   const pane = page.getByRole("region", { name: "Reading soundtrack" });
   await expect(pane.getByText("The only planned piece")).toBeVisible();
+  // Shown is not heard: re-plans before playback must not skip this piece.
+  await page.waitForTimeout(1500);
+  expect(played.every((p) => !p)).toBe(true);
+  await expect(pane.getByText("The only planned piece")).toBeVisible();
   const player = pane.locator("audio");
   await player.evaluate((node) => {
     node.__qaPlayCalls = 0;
