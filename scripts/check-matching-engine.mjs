@@ -21,6 +21,7 @@ try {
       "music-profiles.server",
       "music-profile",
       "account-management.server",
+      "listening-adaptation",
       "api.server",
     ].map((n) => `src/features/fore/${n}.ts`),
     bundle: true,
@@ -39,6 +40,7 @@ try {
   const musicCore = await import(path.join(root, "music-profile.mjs"));
   const account = await import(path.join(root, "account-management.server.mjs"));
   const api = await import(path.join(root, "api.server.mjs"));
+  const adapt = await import(path.join(root, "listening-adaptation.mjs"));
   const env = localBindings(root),
     now = new Date().toISOString();
   await api.handleCoveApi(new Request("https://cove.test/api/fore/catalog"), env);
@@ -578,6 +580,122 @@ try {
     (await env.DB.prepare("SELECT COUNT(*) count FROM matching_evaluations").first()).count,
     0,
   );
+  // Listening adaptation: bounded, shrunk while evidence is thin, server-owned traits.
+  {
+    const loud = { energy: 0.7, labels: ["tense", "brass"] };
+    const ev = (outcome, listenedSeconds, recordingId = "cm_9") => ({
+      recordingId,
+      outcome,
+      listenedSeconds,
+      durationSeconds: 200,
+      targetEnergy: 0.3,
+    });
+    assert.equal(adapt.listeningSignal(ev("skipped", 5)), -1, "An early skip is a clear dislike");
+    assert.equal(adapt.listeningSignal(ev("skipped", 120)), -0.4, "A late skip counts less");
+    assert.equal(
+      adapt.listeningSignal(ev("stopped", 150)),
+      0.2,
+      "Stopping reading is not a verdict",
+    );
+    let st = adapt.emptyAdaptation();
+    for (let i = 0; i < 200; i++) st = adapt.updateAdaptation(st, ev("skipped", 5), loud);
+    assert.equal(st.o, -0.2, "Intensity offset is bounded");
+    assert.ok(st.a.tense < -0.9 && st.a.brass < -0.9);
+    assert.deepEqual(st.s, ["cm_9"], "Early skips are remembered once");
+    const one = adapt.effectiveAdaptation(
+      adapt.updateAdaptation(adapt.emptyAdaptation(), ev("skipped", 5), loud),
+    );
+    assert.ok(Math.abs(one.energyOffset) < 0.01, "One event barely moves anything");
+    assert.equal(adapt.effectiveAdaptation(adapt.emptyAdaptation()), undefined);
+    const finished = adapt.updateAdaptation(adapt.emptyAdaptation(), ev("completed", 200), loud);
+    assert.ok(
+      finished.o > 0 && finished.s.length === 0,
+      "Finishing a louder track raises intensity",
+    );
+    assert.deepEqual(adapt.decodeAdaptation(adapt.encodeAdaptation(st)), st);
+    assert.equal(adapt.decodeAdaptation("e30"), null, "Malformed guest state is ignored");
+    assert.equal(adapt.decodeAdaptation("A".repeat(3000)), null);
+    const many = { ...adapt.emptyAdaptation(), n: 50 };
+    for (let i = 0; i < 40; i++) many.a["label " + i] = 0;
+    assert.equal(
+      adapt.adaptationStateSchema.safeParse(many).success,
+      false,
+      "Label count is capped",
+    );
+    assert.ok(adapt.adaptedPreference(adapt.effectiveAdaptation(st), ["tense"]) >= 0.3);
+    assert.equal(adapt.adaptedPreference(adapt.effectiveAdaptation(st), ["unknown"]), 0.5);
+    // Guest: state round-trips through the device; nothing is stored server-side.
+    const guestReply = await (
+      await call("/matching/listening", "POST", { events: [ev("skipped", 4, quiet.id)] }, null)
+    ).json();
+    assert.equal(guestReply.applied, 1);
+    assert.equal(guestReply.saved, false);
+    assert.ok(guestReply.state);
+    const guestAdapted = await server.buildMatchingPlaylist(
+      request("?adapt=" + guestReply.state),
+      env,
+      "US",
+      context,
+    );
+    assert.ok(
+      !guestAdapted.matches.some((m) => m.id === quiet.id),
+      "A guest's early skip is not replayed",
+    );
+    assert.equal(guestAdapted.excluded.recently_skipped, 1);
+    const ignored = await server.buildMatchingPlaylist(request("?adapt=junk"), env, "US", context);
+    assert.equal(ignored.options.adaptation, undefined, "Invalid guest state is ignored");
+    await assert.rejects(
+      () =>
+        call(
+          "/matching/listening",
+          "POST",
+          { events: [{ ...ev("skipped", 4), recordingId: "x" }] },
+          null,
+        ),
+      /Invalid listening events/,
+    );
+    assert.equal(
+      (
+        await (
+          await call(
+            "/matching/listening",
+            "POST",
+            { events: [ev("skipped", 4, "cm_999999")] },
+            null,
+          )
+        ).json()
+      ).applied,
+      0,
+      "Unknown recordings cannot teach traits",
+    );
+    // Signed-in: stored with the account, exported, removable.
+    const before = await server.buildMatchingPlaylist(request(), env, "US", context, bob);
+    const stored = await (
+      await call("/matching/listening", "POST", { events: [ev("completed", 200, quiet.id)] }, bob)
+    ).json();
+    assert.equal(stored.saved, true);
+    assert.equal(stored.state, null, "Signed-in state is not handed to the client");
+    const after = await server.buildMatchingPlaylist(request(), env, "US", context, bob);
+    assert.equal(after.options.adaptation.events, 1);
+    assert.notEqual(after.inputFingerprint, before.inputFingerprint);
+    assert.ok(
+      after.target.energy <= before.target.energy + 0.2 + 1e-9,
+      "Adaptation never exceeds its bound",
+    );
+    assert.ok((await account.accountDataExport(env.DB, bob.id)).matching.listeningAdaptation);
+    await call("/matching/listening", "DELETE", undefined, bob);
+    assert.equal(
+      (await server.buildMatchingPlaylist(request(), env, "US", context, bob)).options.adaptation,
+      undefined,
+    );
+    await call("/matching/listening", "POST", { events: [ev("completed", 200, quiet.id)] }, bob);
+    await env.DB.prepare("DELETE FROM profiles WHERE user_id=?").bind(bob.id).run();
+    assert.equal(
+      (await env.DB.prepare("SELECT COUNT(*) n FROM matching_adaptation").first()).n,
+      0,
+      "Account deletion cascades",
+    );
+  }
   await call("/matching/preferences", "PUT", { mode: "focus", avoidRecordingIds: ["cm_2"] });
   const exported = await account.accountDataExport(env.DB, alice.id);
   assert.equal(exported.matching.feedback.length, 1);

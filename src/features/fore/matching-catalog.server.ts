@@ -21,6 +21,7 @@ export async function loadMatchingRecordings(
   profile: LiteraryProfile,
   mode: ListeningMode,
   onlyIds?: string[],
+  energyOffset = 0,
 ) {
   const total =
     (
@@ -39,7 +40,7 @@ export async function loadMatchingRecordings(
     ).results.map((r) => r.recording_id);
   else {
     retrieval = "indexed_energy_and_mood_shortlist";
-    const target = listeningTarget(profile, mode);
+    const target = listeningTarget(profile, mode, 1, energyOffset);
     const tags = retrievalMoodLabels(target.moods);
     const nearest = await env.DB.prepare(
       `SELECT a.recording_id FROM matching_audio_index a WHERE ${eligibleIndexSql} AND a.energy BETWEEN ? AND ? ORDER BY ABS(a.energy-?),a.recording_id LIMIT 400`,

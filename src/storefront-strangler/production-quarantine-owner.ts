@@ -257,6 +257,7 @@ export function quarantineCustomerFeatureRoute(request: Request) {
       "/sync/conflicts/resolve",
       "/matching/preferences",
       "/matching/feedback",
+      "/matching/listening",
       "/sounds/events",
       "/recommendations/taste",
       "/recommendations/privacy",
