@@ -5,6 +5,7 @@ import { api, useAccount } from "./client";
 import { useStorefrontLocale } from "./localization";
 import { useUiText } from "./ui-text";
 import { PLAYED_LIMIT } from "./soundtrack-limits";
+import { addPaceSample, alignQueue, type Anchor, type PaceSample } from "./soundtrack-alignment";
 
 /** A guest's listening adaptation stays on this device (see listening-adaptation.ts). */
 const ADAPTATION_KEY = "cove-listening-adaptation-v1";
@@ -36,7 +37,7 @@ type Recording = {
   durationSeconds: number;
   fingerprint: string;
 };
-type PlaylistTrack = { id: string; recording: Recording; reasons: string[] };
+type PlaylistTrack = { id: string; recording: Recording; reasons: string[]; anchor?: Anchor };
 type PlaylistReply = {
   productId?: string;
   provisional: boolean;
@@ -106,8 +107,24 @@ export function ReaderSoundtrack({
   // send them so the next stretch of music is new while new music remains.
   const played = useRef<string[]>([]);
   const continuing = useRef<string | null>(null);
-  const fetchPlaylist = (heard: string[], signal?: AbortSignal) => {
-    const params = new URLSearchParams({ mode, vocals, progress: String(bucket / steps) });
+  // The reader's live position and recent pace within this scope.
+  const liveProgress = useRef(progress);
+  liveProgress.current = progress;
+  const paceSamples = useRef<PaceSample[]>([]);
+  useEffect(() => {
+    paceSamples.current = [];
+  }, [bookId, spine]);
+  useEffect(() => {
+    paceSamples.current = addPaceSample(paceSamples.current, { at: Date.now(), progress });
+  }, [progress]);
+  const fetchPlaylist = (heard: string[], signal?: AbortSignal, filler?: { seconds: number }) => {
+    // Plans start from where the reader is now, not the start of the stretch.
+    const at = Math.min(0.99, Math.max(0, liveProgress.current));
+    const params = new URLSearchParams({ mode, vocals, progress: at.toFixed(4) });
+    if (filler) {
+      params.set("sessionSeconds", String(Math.max(30, Math.min(7200, filler.seconds))));
+      params.set("maxTracks", "6");
+    }
     if (spine !== null) params.set("spine", String(spine));
     if (spine !== null && passages) params.set("vibe", passages);
     if (!registered && guestAdaptation) params.set("adapt", guestAdaptation);
@@ -267,55 +284,81 @@ export function ReaderSoundtrack({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, current?.recording.fingerprint, index, tracks, playing]);
-  const advance = (autoPlay: boolean) => {
-    const next = pending.current;
-    if (next !== null) {
-      pending.current = null;
-      setUpdating(false);
-      setTracks(next);
-      setIndex(0);
-      if (!next.length) {
-        setPlaying(false);
-        setMessage(ui("No eligible recording is available for the new passage."));
-        return;
+  // Put a list in the player. A recording shared with the one that just
+  // ended has no source change, so it is restarted directly.
+  const commit = (list: PlaylistTrack[], autoPlay: boolean) => {
+    setTracks(list);
+    setIndex(0);
+    if (
+      list[0].id === current?.id &&
+      list[0].recording.fingerprint === current?.recording.fingerprint
+    ) {
+      resumeAfterBoundary.current = false;
+      if (autoPlay && audio.current) {
+        audio.current.currentTime = 0;
+        void audio.current.play().catch(() => {
+          setPlaying(false);
+          setMessage(ui("Playback was paused by your browser. Use the audio controls to resume."));
+        });
       }
-      if (
-        next[0].id === current?.id &&
-        next[0].recording.fingerprint === current?.recording.fingerprint
-      ) {
-        // A shared recording at adjacent chapter boundaries has no React source
-        // change, so the source-change effect cannot restart an ended element.
-        resumeAfterBoundary.current = false;
-        if (autoPlay && audio.current) {
-          audio.current.currentTime = 0;
-          void audio.current.play().catch(() => {
-            setPlaying(false);
-            setMessage(
-              ui("Playback was paused by your browser. Use the audio controls to resume."),
-            );
-          });
-        }
-      } else resumeAfterBoundary.current = autoPlay;
-    } else if (index + 1 < tracks.length) {
-      resumeAfterBoundary.current = autoPlay;
-      setIndex((n) => n + 1);
-    } else {
-      // The prepared continuation did not arrive in time: fetch it now.
+    } else resumeAfterBoundary.current = autoPlay;
+  };
+  const cannotContinue = () => {
+    setUpdating(false);
+    setPlaying(false);
+    setMessage(ui("Music could not continue. Check your connection and press play."));
+  };
+  // Choose what plays next from where the reader actually is (see
+  // soundtrack-alignment.ts): skip pieces the reader has passed, and play a
+  // filler matched to the current position while the next piece's passage
+  // is still ahead.
+  const place = (queue: PlaylistTrack[], from: number, autoPlay: boolean) => {
+    const decision = alignQueue(queue, from, liveProgress.current, paceSamples.current, Date.now());
+    if (decision.kind === "exhausted") {
       setUpdating(true);
       void continuation()
         .then((next) => {
           setUpdating(false);
           if (!next.length) throw Error("empty");
-          resumeAfterBoundary.current = autoPlay;
-          setTracks(next);
-          setIndex(0);
+          commit(next, autoPlay);
         })
-        .catch(() => {
-          setUpdating(false);
-          setPlaying(false);
-          setMessage(ui("Music could not continue. Check your connection and press play."));
-        });
+        .catch(cannotContinue);
+      return;
     }
+    const rest = queue.slice(decision.index);
+    if (decision.kind === "play") {
+      commit(rest, autoPlay);
+      return;
+    }
+    setUpdating(true);
+    const waiting = rest.map((t) => t.id);
+    void fetchPlaylist([...played.current, ...waiting], undefined, { seconds: decision.seconds })
+      .then((reply) => {
+        setUpdating(false);
+        const filler = (reply.playlist?.tracks ?? []).filter((t) => !waiting.includes(t.id));
+        // Anchored pieces keep their place after the filler.
+        commit(filler.length ? [...filler, ...rest] : rest, autoPlay);
+      })
+      .catch(() => {
+        // Without a filler, playing the next piece early beats silence.
+        setUpdating(false);
+        commit(rest, autoPlay);
+      });
+  };
+  const advance = (autoPlay: boolean) => {
+    const next = pending.current;
+    if (next !== null) {
+      pending.current = null;
+      setUpdating(false);
+      if (!next.length) {
+        setTracks([]);
+        setIndex(0);
+        setPlaying(false);
+        setMessage(ui("No eligible recording is available for the new passage."));
+        return;
+      }
+      place(next, 0, autoPlay);
+    } else place(tracks, index + 1, autoPlay);
   };
   useEffect(() => {
     if (!resumeAfterBoundary.current) return;

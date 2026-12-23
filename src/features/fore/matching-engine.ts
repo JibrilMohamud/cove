@@ -836,6 +836,10 @@ export function sequencePlaylist(
   const best = (complete.length ? complete : all).sort(
     (a, b) => normalizedUtility(b) - normalizedUtility(a),
   )[0];
+  const progressAt = (seconds: number) =>
+    Number(
+      Math.min(1, options.progress + seconds / Math.max(1, duration.estimatedSeconds)).toFixed(4),
+    );
   let start = 0;
   const tracks = best.items.map((match, i) => {
     const out = {
@@ -843,6 +847,12 @@ export function sequencePlaylist(
       score: localMatch(at(start), match)?.score ?? match.score,
       startSeconds: start,
       endSeconds: start + match.recording.audio.durationSeconds,
+      // The slice of the scope's text (0-1) this piece was chosen for, at the
+      // predicted pace. Players use it to wait for, or catch up with, the reader.
+      anchor: {
+        start: progressAt(start),
+        end: progressAt(start + match.recording.audio.durationSeconds),
+      },
       transitionCost: best.costs[i],
       reasons: localMatch(at(start), match)?.reasons ?? match.reasons,
       recording: match.recording,

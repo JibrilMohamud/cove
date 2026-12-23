@@ -150,3 +150,72 @@ test("reader music continues past the end of a playlist without repeating", asyn
   await expect.poll(() => player.evaluate((node) => node.__qaPlayCalls)).toBeGreaterThan(0);
   await expect(pane.getByText(/Playlist finished|could not continue/)).toHaveCount(0);
 });
+
+test("a piece planned for a later passage waits for a slow reader", async ({ page, request }) => {
+  const seeded = await request.post("/__qa/seed?progress=1");
+  expect(seeded.ok()).toBeTruthy();
+  const track = (id, title, start, end) => ({
+    id,
+    reasons: ["measured intensity fits reading target"],
+    anchor: { start, end },
+    recording: {
+      id,
+      title,
+      composer: "Fixture composer",
+      performer: "Fixture performer",
+      attribution: "Fixture performer, fixture source; CC BY 4.0",
+      license: "CC BY 4.0",
+      licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+      sourcePage: "https://commons.wikimedia.org/wiki/File:Fixture.ogg",
+      audioUrl: "/api/fore/soundtracks/recordings/" + id + "/audio",
+      durationSeconds: 120,
+      fingerprint: "pinned-" + id,
+    },
+  });
+  const fillerRequests = [];
+  await page.route("**/api/fore/books/*/literary-profile/playlist?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const at = Number(params.get("progress") || 0);
+    if (params.has("sessionSeconds")) fillerRequests.push(Object.fromEntries(params));
+    const tracks = params.has("sessionSeconds")
+      ? [track("cm_fill", "A filler for this passage", at, Math.min(1, at + 0.01))]
+      : [
+          track("cm_now", "The opening piece", at, Math.min(1, at + 0.01)),
+          // Planned for a passage far ahead of where this reader is.
+          track(
+            "cm_climax",
+            "The climax piece",
+            Math.min(0.94, at + 0.3),
+            Math.min(0.99, at + 0.35),
+          ),
+        ];
+    return route.fulfill({
+      json: {
+        productId: "prd_gutenberg_1342",
+        provisional: false,
+        scope: { requested: "chapter", effective: "chapter", duration: "chapter" },
+        playlist: { completion: "estimated_session_covered", tracks },
+      },
+    });
+  });
+  await page.goto("/read/1342");
+  await expect(page.locator('html[data-cove-client-ready="true"]')).toHaveCount(1);
+  const launcher = page.locator('button[aria-label="Reading soundtrack"]');
+  await expect(launcher).toBeAttached({ timeout: 45000 });
+  await launcher.evaluate((button) => button.click());
+  const pane = page.getByRole("region", { name: "Reading soundtrack" });
+  await expect(pane.getByText("The opening piece")).toBeVisible();
+  const player = pane.locator("audio");
+  await player.evaluate((node) => {
+    node.play = async () => node.dispatchEvent(new Event("play"));
+    node.dispatchEvent(new Event("play"));
+  });
+  // The opening piece ends while the reader has not moved on.
+  await player.evaluate((node) => node.dispatchEvent(new Event("ended")));
+  await expect(pane.getByText("A filler for this passage")).toBeVisible();
+  await expect(pane.getByText("The climax piece")).toHaveCount(0);
+  expect(fillerRequests).toHaveLength(1);
+  expect(Number(fillerRequests[0].sessionSeconds)).toBeGreaterThan(60);
+  // The climax piece is excluded from the filler search; it keeps its place.
+  expect(fillerRequests[0].played.split(",")).toContain("cm_climax");
+});
