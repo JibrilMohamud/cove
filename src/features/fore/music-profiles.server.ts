@@ -6,6 +6,43 @@ import { ApiError, json, readBody } from "./service";
 import { requireStaffPermission } from "./moderation.server";
 import { requireServiceScope } from "./privileged-access.server";
 import { MUSIC_POLICY, validateMusicReport } from "./music-profile";
+import { LEXICON } from "./vibe/lexicon";
+
+/** Scene phrases every analyzed recording is scored against (sorted ids). */
+export const SCENE_IDS = LEXICON.filter((c) => c.scene)
+  .map((c) => c.id)
+  .sort();
+const sceneDueSql = (select: string) =>
+  `SELECT ${select} FROM music_profiles mp JOIN (${catalogSql}) r ON r.id=mp.recording_id
+   WHERE mp.status='analyzed'
+     AND (CASE WHEN json_valid(mp.profile_json) THEN json_type(mp.profile_json,'$.audioAnalysis.semantics') ELSE NULL END)='object'
+     AND json_type(mp.profile_json,'$.audioAnalysis.semantics.scenes') IS NULL
+     AND json_extract(mp.profile_json,'$.audioAnalysis.sourceSha1')=r.source_sha1`;
+/** Strict validation of one recording's scene similarities (exactly one per phrase). */
+export function validateSceneScores(input: unknown) {
+  if (!Array.isArray(input) || input.length !== SCENE_IDS.length)
+    throw new ApiError(400, "Scene scores must cover every scene phrase");
+  const seen = new Set<string>();
+  const out = input.map((item) => {
+    const v = item as { label?: unknown; similarity?: unknown };
+    if (
+      !v ||
+      typeof v !== "object" ||
+      Object.keys(v).length !== 2 ||
+      typeof v.label !== "string" ||
+      !SCENE_IDS.includes(v.label) ||
+      seen.has(v.label) ||
+      typeof v.similarity !== "number" ||
+      !Number.isFinite(v.similarity) ||
+      v.similarity < -1 ||
+      v.similarity > 1
+    )
+      throw new ApiError(400, "Invalid scene score");
+    seen.add(v.label);
+    return { label: v.label, similarity: Number(v.similarity.toFixed(6)) };
+  });
+  return out.sort((a, b) => (a.label < b.label ? -1 : 1));
+}
 
 type Recording = {
   id: string;
@@ -217,8 +254,74 @@ export async function handleMusicProfiles(
       actor,
     });
   }
+  // Additive scene backfill for recordings analyzed before scene phrases
+  // existed. Never changes a profile's status or fingerprint, so no recording
+  // leaves matching while it waits; it only adds the scene similarities.
+  if (path === "/admin/music-profiles/scene-due" && request.method === "GET") {
+    const rows = (
+      await env.DB.prepare(
+        sceneDueSql(
+          "mp.recording_id,mp.fingerprint,r.source_sha1,r.source_size,json_extract(mp.profile_json,'$.audioAnalysis.semantics.windows') windows",
+        ) + " ORDER BY mp.recording_id LIMIT 40",
+      ).all<{
+        recording_id: string;
+        fingerprint: string;
+        source_sha1: string;
+        source_size: number;
+        windows: string;
+      }>()
+    ).results;
+    return json({
+      scenes: SCENE_IDS,
+      due: rows.map((r) => ({
+        recordingId: r.recording_id,
+        fingerprint: r.fingerprint,
+        sourceSha1: r.source_sha1,
+        bytes: r.source_size,
+        audioUrl: `/api/fore/soundtracks/recordings/${r.recording_id}/audio`,
+        windows: JSON.parse(r.windows),
+      })),
+    });
+  }
+  if (path === "/admin/music-profiles/scene-complete" && request.method === "POST") {
+    const body = (await readBody(request, 20000)) as {
+      recordingId?: unknown;
+      fingerprint?: unknown;
+      sourceSha1?: unknown;
+      scenes?: unknown;
+    };
+    if (
+      typeof body.recordingId !== "string" ||
+      !/^(?:cm_[0-9]{1,15}|ex_[0-9a-f-]{36})$/.test(body.recordingId) ||
+      typeof body.fingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(body.fingerprint) ||
+      typeof body.sourceSha1 !== "string" ||
+      !/^[a-f0-9]{40}$/.test(body.sourceSha1)
+    )
+      throw new ApiError(400, "Invalid scene completion");
+    const scenes = validateSceneScores(body.scenes);
+    const updated = (await env.DB.prepare(
+      "UPDATE music_profiles SET profile_json=json_set(profile_json,'$.audioAnalysis.semantics.scenes',json(?)),updated_at=?" +
+        " WHERE recording_id=? AND fingerprint=? AND status='analyzed'" +
+        " AND json_type(profile_json,'$.audioAnalysis.semantics')='object'" +
+        " AND json_type(profile_json,'$.audioAnalysis.semantics.scenes') IS NULL" +
+        " AND json_extract(profile_json,'$.audioAnalysis.sourceSha1')=?",
+    )
+      .bind(
+        JSON.stringify(scenes),
+        timestamp(),
+        body.recordingId,
+        body.fingerprint,
+        body.sourceSha1,
+      )
+      .run()) as { meta?: { changes?: number } };
+    return json({ saved: Number(updated.meta?.changes || 0) === 1, actor });
+  }
   if (path === "/admin/music-profiles/status" && request.method === "GET")
     return json({
+      sceneDue: Number(
+        (await env.DB.prepare(sceneDueSql("COUNT(*) n")).first<{ n: number }>())?.n || 0,
+      ),
       profiles: (
         await env.DB.prepare(
           "SELECT status,COUNT(*) count FROM music_profiles GROUP BY status",

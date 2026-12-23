@@ -64,17 +64,30 @@ class AudioSemantics:
         with torch.inference_mode(): scene=self.model.get_text_features(**encoded)
         if not isinstance(scene,torch.Tensor): scene=scene.pooler_output
         self.scene_text=torch.nn.functional.normalize(scene,dim=-1)
-    def analyze(self,file,duration):
+    def embed(self,file,start,end):
         t=self.torch
+        raw=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-i',str(file),'-t',str(end-start),'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'],timeout=90)
+        pcm=np.frombuffer(raw,dtype='<f4').copy()
+        encoded=self.processor(audio=pcm,sampling_rate=48000,return_tensors='pt',padding=True)
+        with t.inference_mode(): audio=self.model.get_audio_features(**encoded)
+        if not isinstance(audio,t.Tensor): audio=audio.pooler_output
+        return t.nn.functional.normalize(audio,dim=-1)
+    def scene_list(self,scene_average):
+        return [dict(label=k,similarity=round(float(np.clip(scene_average[i],-1,1)),6)) for i,k in enumerate(self.scene_ids)]
+    def scenes(self,file,windows):
+        """Scene similarities only, over the exact windows of an earlier analysis."""
+        if not isinstance(windows,list) or not 1<=len(windows)<=8:raise ValueError('Invalid analysis windows')
+        rows=[]
+        for w in windows:
+            start,end=float(w['start']),float(w['end'])
+            if not (math.isfinite(start) and math.isfinite(end) and 0<=start<end<=7200):raise ValueError('Invalid analysis window')
+            rows.append((self.embed(file,start,end)@self.scene_text.T).detach().cpu().numpy()[0])
+        return self.scene_list(np.mean(rows,axis=0))
+    def analyze(self,file,duration):
         windows=model_windows(duration)
         scores=[];scene_scores=[]
         for start,end in windows:
-            raw=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-i',str(file),'-t',str(end-start),'-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'],timeout=90)
-            pcm=np.frombuffer(raw,dtype='<f4').copy()
-            encoded=self.processor(audio=pcm,sampling_rate=48000,return_tensors='pt',padding=True)
-            with t.inference_mode(): audio=self.model.get_audio_features(**encoded)
-            if not isinstance(audio,t.Tensor): audio=audio.pooler_output
-            audio=t.nn.functional.normalize(audio,dim=-1)
+            audio=self.embed(file,start,end)
             scores.append((audio@self.text.T).detach().cpu().numpy()[0])
             scene_scores.append((audio@self.scene_text.T).detach().cpu().numpy()[0])
         averages=np.mean(scores,axis=0)
@@ -98,7 +111,7 @@ class AudioSemantics:
                 ensembleSize={'solo instrument':'solo','small chamber ensemble':'chamber','large orchestra':'orchestra'}.get(ensemble,'unknown'),
                 scale={'intimate small room performance':'intimate','grand expansive performance':'grand'}.get(scale,'unknown'),
                 texture=[label for label in ranked('texture')[:3] if index[label]>=.18],instruments=[label for label in ranked('instruments')[:3] if index[label]>=.22]),confidence=.6,
-            scenes=[dict(label=k,similarity=round(float(np.clip(scene_average[i],-1,1)),6)) for i,k in enumerate(self.scene_ids)])
+            scenes=self.scene_list(scene_average))
 
 def analyze(file,semantic_model=None):
     file=pathlib.Path(file)

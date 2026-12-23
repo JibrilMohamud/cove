@@ -113,11 +113,16 @@ jobs:
       - name: Analyze already released original recordings
         if: env.COVE_SOUNDTRACK_REVIEW_TOKEN != ''
         run: python scripts/soundtracks/run-profiles.py --max-tracks 40 --max-minutes 24 --output music-profile-receipt.json
+      - name: Add scene scores to earlier analyses (additive; status unchanged)
+        if: matrix.consumer == 0 && env.COVE_SOUNDTRACK_REVIEW_TOKEN != ''
+        run: python scripts/soundtracks/run-profiles.py --scenes --max-tracks 40 --max-minutes 15 --output music-scene-receipt.json
       - name: Keep non-secret analysis receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: music-profile-receipt-${{ matrix.consumer }}
-          path: music-profile-receipt.json
+          path: |
+            music-profile-receipt.json
+            music-scene-receipt.json
           if-no-files-found: ignore
           retention-days: 30
