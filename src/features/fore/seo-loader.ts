@@ -1,5 +1,6 @@
 import { currencyMinorUnitDigits, minorUnitsToMajor } from "./currency";
 import { coverOf } from "./client";
+import { categoryPathForName, type CategoryTreeNode } from "./category-address";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod/v3";
@@ -19,6 +20,8 @@ export type SeoPayload = {
   /** Public, country-scoped first-paint title; never an entitlement proof. */
   bookTitle?: string;
   jsonLd?: Record<string, SeoJson>[];
+  /** Same-site address this page moved to (a short category address). */
+  redirectTo?: string;
 };
 
 function plain(value: unknown, max = 280) {
@@ -346,7 +349,18 @@ export const loadCategorySeo = createServerFn({ method: "GET" })
     const page: any = await publicFetch(
       `/api/fore/storefront/page?path=${encodeURIComponent(normalized)}`,
     );
-    if (!page) return null;
+    if (!page) {
+      // A short address (/ebooks/classics) leads to the category of that name.
+      const name = normalized.slice("/ebooks/".length);
+      if (name.includes("/")) return null;
+      const tree = (await publicFetch("/api/fore/taxonomy")) as { nodes?: unknown } | null;
+      const fullPath = Array.isArray(tree?.nodes)
+        ? categoryPathForName(tree.nodes as CategoryTreeNode[], name)
+        : null;
+      if (!fullPath || fullPath === name) return null;
+      const to = `/ebooks/${fullPath}`;
+      return { title: "", description: "", canonical: `${origin}${to}`, redirectTo: to };
+    }
     const requestedCanonical = String(page.canonical || normalized);
     let canonicalPath = normalized;
     try {
