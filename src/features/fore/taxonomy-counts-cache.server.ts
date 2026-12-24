@@ -6,7 +6,7 @@ import { writeCatalogCache } from "./catalog-cache.server";
 export type TaxonomyCountRow = { node_id: string; product_count: number };
 const PREFIX = "taxonomy-counts:v1:";
 const MAX_ENTRIES = 128;
-const TTL_MS = 600_000;
+const TTL_MS = 3_600_000; // Display labels only; each refresh holds primary D1 for 5-16 s.
 const REFRESH_EARLY_MS = 120_000;
 const MAX_STALE_MS = 3_600_000;
 const LEASE_MS = 30_000;
