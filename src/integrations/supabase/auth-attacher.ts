@@ -3,7 +3,7 @@ import { getSupabaseClient } from "./client";
 
 export const attachSupabaseAuth = createMiddleware({ type: "function" }).client(
   async ({ next }) => {
-    const client = getSupabaseClient();
+    const client = await getSupabaseClient();
     if (!client) return next({ headers: {} });
     const { data } = await client.auth.getSession();
     const token = data.session?.access_token;

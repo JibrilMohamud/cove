@@ -9,6 +9,13 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    // Storefront-style instant navigation: a link's code and public data load
+    // while the pointer rests on it (or on touchstart), so the click shows the
+    // page at once. Preloaded data that is not used within a minute is
+    // dropped, so a later visit always reads the current rights-checked view.
+    defaultPreload: "intent",
+    defaultPreloadDelay: 50,
+    defaultPreloadGcTime: 60_000,
     defaultPreloadStaleTime: 0,
   });
 

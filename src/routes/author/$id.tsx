@@ -1,14 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteShell } from "@/features/fore/App";
 import { AuthorProfilePage } from "@/features/fore/AuthorProfile";
-import { loadAuthorFirstPage, loadAuthorSeo, seoHead } from "@/features/fore/seo-loader";
+import { loadAuthorFirstPage, routeAuthorSeo, seoHead } from "@/features/fore/seo-loader";
 
 export const Route = createFileRoute("/author/$id")({
   loader: async ({ params }) => {
     // The server's first paint includes the author's first books; in-app
     // navigation keeps fetching them in the browser.
     const [seo, firstPage] = await Promise.all([
-      loadAuthorSeo({ data: { ref: params.id } }),
+      routeAuthorSeo(params.id),
       typeof window === "undefined"
         ? loadAuthorFirstPage({ data: { ref: params.id } }).catch(() => null)
         : null,

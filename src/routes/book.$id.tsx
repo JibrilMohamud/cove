@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteShell } from "@/features/fore/App";
 import { BookPage } from "@/features/fore/Book";
-import { loadBookSeo, seoHead } from "@/features/fore/seo-loader";
+import { routeBookSeo, seoHead } from "@/features/fore/seo-loader";
 export const Route = createFileRoute("/book/$id")({
-  loader: ({ params }) => loadBookSeo({ data: { id: params.id } }),
+  loader: ({ params }) => routeBookSeo(params.id),
   head: ({ loaderData }) => seoHead(loaderData),
   component: Page,
 });

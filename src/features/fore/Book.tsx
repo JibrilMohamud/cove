@@ -4,10 +4,7 @@ import { useStorefrontLocale } from "./localization";
 import { useUiText } from "./ui-text";
 import { Reviews } from "./Reviews";
 import { BookDiscussionDeferred } from "./BookDiscussionDeferred";
-import { AddToShelf } from "./Shelves";
-import { BookAudio } from "./Audio";
-import { saveEpubOffline, downloadBook, exportReadingData, downloadCoveBackup } from "./epub";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { bookDetailQuery } from "./book-detail-query";
@@ -28,6 +25,7 @@ import {
   ShoppingCart,
   ShieldCheck,
   CreditCard,
+  Library,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -49,6 +47,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+// Shelves (with the account screens) and audio load after the page shows;
+// EPUB tools (with JSZip) load when a reader first asks for a download.
+const LazyAddToShelf = lazy(() => import("./Shelves").then((m) => ({ default: m.AddToShelf })));
+const BookAudio = lazy(() => import("./Audio").then((m) => ({ default: m.BookAudio })));
+const epubTools = () => import("./epub");
+function AddToShelf({ bookId }: { bookId: string }) {
+  return (
+    <Suspense
+      fallback={
+        <button className="button outline" disabled aria-busy="true">
+          <Library size={16} />
+          Add to shelf
+        </button>
+      }
+    >
+      <LazyAddToShelf bookId={bookId} />
+    </Suspense>
+  );
+}
 type RelatedRail = {
   key: string;
   title: string;
@@ -606,6 +623,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       return;
     setBusy(kind);
     try {
+      const { downloadBook, exportReadingData, downloadCoveBackup } = await epubTools();
       if (kind === "book") await downloadBook(selectedBook);
       else if (kind === "data") await exportReadingData(selectedBook);
       else await downloadCoveBackup(selectedBook);
@@ -1207,7 +1225,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
                   onClick={async () => {
                     setBusy("offline");
                     try {
-                      await saveEpubOffline(b);
+                      await (await epubTools()).saveEpubOffline(b);
                       toast.success("Book saved for offline reading");
                     } catch (e) {
                       toast.error((e as Error).message);
@@ -1271,7 +1289,11 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
               </div>
             </section>
           )}
-          {!pending && <BookAudio book={b} />}
+          {!pending && (
+            <Suspense fallback={null}>
+              <BookAudio book={b} />
+            </Suspense>
+          )}
           {entry && (
             <section className="personal-review">
               <h2>Your reading record</h2>

@@ -17,14 +17,20 @@ export function AppBootstrap() {
     window.addEventListener("online", handleOnline);
     void syncReadingData();
 
-    const client = getSupabaseClient();
-    const subscription = client?.auth.onAuthStateChange(() => {
-      window.setTimeout(() => void syncReadingData(), 0);
-    }).data.subscription;
+    let active = true;
+    let unsubscribe = () => {};
+    void getSupabaseClient().then((client) => {
+      if (!active || !client) return;
+      const { subscription } = client.auth.onAuthStateChange(() => {
+        window.setTimeout(() => void syncReadingData(), 0);
+      }).data;
+      unsubscribe = () => subscription.unsubscribe();
+    });
 
     return () => {
+      active = false;
       window.removeEventListener("online", handleOnline);
-      subscription?.unsubscribe();
+      unsubscribe();
     };
   }, []);
 

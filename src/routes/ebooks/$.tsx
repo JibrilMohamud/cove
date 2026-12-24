@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { SiteShell } from "@/features/fore/App";
 import { StorePage } from "@/features/fore/Store";
-import { loadCategoryFirstPage, loadCategorySeo, seoHead } from "@/features/fore/seo-loader";
+import { loadCategoryFirstPage, routeCategorySeo, seoHead } from "@/features/fore/seo-loader";
 import type { StorefrontBootstrap } from "@/features/fore/storefront-bootstrap";
 
 export const Route = createFileRoute("/ebooks/$")({
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/ebooks/$")({
       typeof window === "undefined" && !location.searchStr
         ? loadCategoryFirstPage({ data: { path } }).catch(() => null)
         : null;
-    const seo = await loadCategorySeo({ data: { path } });
+    const seo = await routeCategorySeo(path);
     // Short category addresses (/ebooks/classics) move to the full one at
     // once, without waiting for a shelf the redirect would throw away.
     if (seo?.redirectTo) throw redirect({ href: seo.redirectTo, statusCode: 301 });

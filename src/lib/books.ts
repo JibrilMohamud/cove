@@ -100,7 +100,7 @@ export async function fetchBooks(
   opts: { limit?: number; orderBy?: "download_count" | "created_at"; category?: string } = {},
 ) {
   const { limit = 30, orderBy = "download_count", category } = opts;
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (client) {
     try {
       let query = client
@@ -119,7 +119,7 @@ export async function fetchBooks(
 }
 
 export async function fetchBook(id: number) {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (client) {
     try {
       const { data, error } = await client.from("books").select("*").eq("id", id).single();
@@ -141,7 +141,7 @@ export async function searchBooks(query: string) {
     .replace(/\s+/g, " ");
   if (!clean) return [];
 
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (client) {
     try {
       const { data, error } = await client
@@ -159,7 +159,7 @@ export async function searchBooks(query: string) {
 }
 
 export async function fetchCategories() {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (client) {
     try {
       const { data, error } = await client.from("books").select("categories").limit(500);
@@ -207,7 +207,7 @@ export type BookReview = {
 };
 
 export async function fetchBookReviews(bookId: number): Promise<BookReview[]> {
-  const client = getSupabaseClient();
+  const client = await getSupabaseClient();
   if (!client) return [];
   try {
     // The generated Database type is refreshed after the reader migration is applied.

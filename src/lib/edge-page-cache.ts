@@ -2,22 +2,37 @@ import { canonicalAppOrigin, nativeAppClient, type NativeAppEnv } from "./native
 import { shelfSource } from "./shelf-version";
 
 /**
- * Signed-out book and category HTML, cached in the edge data centre.
+ * Signed-out storefront pages (book, category, author) and the public JSON
+ * the browser reads while moving between them, cached in the edge data centre.
  *
  * Every request first asks the owner for the visitor's territory rights clock
  * (one cheap owner call). The clock moves on any change that decides whether a
- * title may be shown there, so a cached page is reachable only while every
- * right it was rendered under still holds. The owner can answer "uncacheable"
- * (missing trigger, time-bounded rights, QA owner), and then the page renders
- * live. A page is stored only if the clock is unchanged after it rendered.
- * The TTL bounds non-rights metadata (descriptions, popularity order).
+ * title may be shown there, or to the catalogue itself, so a cached entry is
+ * reachable only while every right it was rendered under still holds. The
+ * owner can answer "uncacheable" (missing trigger, time-bounded rights, QA
+ * owner), and then the request is served live. An entry is stored only if the
+ * clock is unchanged after it rendered.
+ *
+ * Freshness: past its soft TTL an entry is still correct for rights (the
+ * clock guarantees that), but softer data such as popularity order may have
+ * moved, so it is served once more while a fresh copy renders in the
+ * background (stale-while-revalidate). Misses stream to the visitor while the
+ * copy for the cache is collected alongside.
  */
 export const edgePageCacheVersion = "v1";
 const BOOK = /^\/books?\/[A-Za-z0-9_-]{1,160}$/;
 const CATEGORY = /^\/ebooks\/[a-z0-9][a-z0-9-]{0,80}(?:\/[a-z0-9][a-z0-9-]{0,80}){0,5}$/;
-const BOOK_TTL_SECONDS = 900;
-const CATEGORY_TTL_SECONDS = 300;
-const MAX_HTML_BYTES = 512 * 1024;
+const AUTHOR = /^\/author\/[A-Za-z0-9_.-]{1,160}$/;
+export type EdgePageKind = "book" | "category" | "author" | "json";
+const SOFT_TTL_SECONDS: Record<EdgePageKind, number> = {
+  book: 900,
+  author: 900,
+  category: 300,
+  json: 300,
+};
+/** How long a clock-valid entry may be kept for stale-while-revalidate. */
+const HARD_TTL_SECONDS = 86_400;
+const MAX_BYTES = 512 * 1024;
 const PRIVATE_HEADERS = [
   "authorization",
   "cookie",
@@ -25,6 +40,125 @@ const PRIVATE_HEADERS = [
   "oai-authenticated-user-email",
   "x-fore-authenticated-user-id",
 ];
+
+/** Catalogue filters a signed-out page can send; anything else is not cached. */
+const CATALOG_PARAMS = new Set([
+  "search",
+  "q",
+  "sort",
+  "page",
+  "limit",
+  "currency",
+  "deferCount",
+  "category",
+  "taxonomy",
+  "topic",
+  "format",
+  "language",
+  "languages",
+  "availability",
+  "minPrice",
+  "maxPrice",
+  "minRating",
+  "minReviews",
+  "rating",
+  "published",
+  "publishedAfter",
+  "publishedBefore",
+  "released",
+  "added",
+  "updated",
+  "publisher",
+  "publisherId",
+  "authorId",
+  "imprintId",
+  "series",
+  "seriesId",
+  "subscription",
+  "deals",
+  "preorder",
+  "newRelease",
+  "noteworthy",
+  "trending",
+  "title",
+]);
+type JsonRoute = {
+  path: RegExp;
+  /** Allowed query keys, or exact required values. */
+  params: Set<string> | Record<string, RegExp>;
+  complete(body: Record<string, unknown>, country: string): boolean;
+};
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const JSON_ROUTES: JsonRoute[] = [
+  {
+    path: /^\/api\/fore\/books\/[A-Za-z0-9_-]{1,160}\/presentation$/,
+    params: new Set(),
+    complete: (body) => isObject(body.book),
+  },
+  {
+    path: /^\/api\/fore\/authors\/[A-Za-z0-9_.-]{1,160}$/,
+    params: { view: /^presentation$/ },
+    complete: (body) => isObject(body.author),
+  },
+  {
+    path: /^\/api\/fore\/storefront\/page$/,
+    params: { path: /^\/[A-Za-z0-9/_.-]{0,300}$/ },
+    complete: (body) => typeof body.path === "string",
+  },
+  {
+    path: /^\/api\/fore\/storefront\/context$/,
+    params: new Set(),
+    complete: (body, country) => body.rightsCountry === country,
+  },
+  {
+    path: /^\/api\/fore\/taxonomy$/,
+    params: new Set(),
+    complete: (body) => Array.isArray(body.nodes),
+  },
+  {
+    path: /^\/api\/fore\/catalog$/,
+    params: CATALOG_PARAMS,
+    complete: (body) => Array.isArray(body.results),
+  },
+];
+
+type Target = { kind: EdgePageKind; path: string; json?: JsonRoute };
+
+/** The cacheable resource a URL names, with its query in canonical order. */
+export function edgePageTarget(url: URL): Target | null {
+  if (!url.search) {
+    if (BOOK.test(url.pathname)) return { kind: "book", path: url.pathname };
+    if (CATEGORY.test(url.pathname)) return { kind: "category", path: url.pathname };
+    if (AUTHOR.test(url.pathname)) return { kind: "author", path: url.pathname };
+  }
+  const json = JSON_ROUTES.find((route) => route.path.test(url.pathname));
+  if (!json || url.search.length > 600) return null;
+  const entries = [...url.searchParams.entries()];
+  const keys = new Set(entries.map(([key]) => key));
+  if (keys.size !== entries.length) return null;
+  if (json.params instanceof Set) {
+    const allowed = json.params;
+    if (entries.some(([key, value]) => !allowed.has(key) || value.length > 200)) return null;
+  } else {
+    const required = json.params;
+    if (
+      entries.length !== Object.keys(required).length ||
+      entries.some(([key, value]) => !required[key]?.test(value))
+    )
+      return null;
+  }
+  const query = new URLSearchParams(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  return {
+    kind: "json",
+    path: url.pathname + (entries.length ? "?" + query.toString() : ""),
+    json,
+  };
+}
+
+export function edgePageKind(url: URL): EdgePageKind | null {
+  return edgePageTarget(url)?.kind ?? null;
+}
 
 type Ctx = { waitUntil(promise: Promise<unknown>): void };
 type PageCache = {
@@ -81,24 +215,44 @@ async function directRightsClock(
   }
 }
 
-export function edgePageKind(url: URL): "book" | "category" | null {
-  if (url.search) return null;
-  if (BOOK.test(url.pathname)) return "book";
-  if (CATEGORY.test(url.pathname)) return "category";
-  return null;
-}
-
 /** A complete page: the loader succeeded and the page is the one asked for. */
-export function edgePageComplete(kind: "book" | "category", path: string, html: string) {
+export function edgePageComplete(kind: Exclude<EdgePageKind, "json">, path: string, html: string) {
   if (kind === "book")
     return (
       html.includes('"@type":"Book"') &&
       html.includes('<link rel="canonical" href="' + canonicalAppOrigin + "/books/")
     );
+  if (kind === "author")
+    return (
+      html.includes('"@type":"Person"') &&
+      html.includes('<link rel="canonical" href="' + canonicalAppOrigin + path + '"/>') &&
+      html.includes(',firstPage:"')
+    );
   return (
     html.includes('"@type":"CollectionPage"') &&
     html.includes('<link rel="canonical" href="' + canonicalAppOrigin + path + '"/>') &&
     html.includes(",initial:$R[")
+  );
+}
+
+function complete(target: Target, country: string, text: string) {
+  if (!target.json)
+    return edgePageComplete(target.kind as Exclude<EdgePageKind, "json">, target.path, text);
+  try {
+    const body: unknown = JSON.parse(text);
+    return isObject(body) && !("error" in body) && target.json.complete(body, country);
+  } catch {
+    return false;
+  }
+}
+
+function storable(target: Target, response: Response) {
+  const type = response.headers.get("content-type") || "";
+  return (
+    response.status === 200 &&
+    !!response.body &&
+    !response.headers.has("set-cookie") &&
+    type.startsWith(target.json ? "application/json" : "text/html")
   );
 }
 
@@ -157,9 +311,12 @@ function timing(response: Response, entry: string) {
   return headers;
 }
 
+// Background refreshes already running in this isolate, by cache key.
+const revalidating = new Set<string>();
+
 /**
  * Returns the page, from the edge cache or freshly rendered, or null when the
- * request is not a cacheable signed-out page (the caller renders normally).
+ * request is not a cacheable signed-out resource (the caller serves it).
  */
 export async function edgeCachedPage(
   request: Request,
@@ -170,9 +327,9 @@ export async function edgeCachedPage(
     ?.default,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  const kind = edgePageKind(url);
+  const target = edgePageTarget(url);
   if (
-    !kind ||
+    !target ||
     !ctx ||
     !cache ||
     env.COVE_EDGE_PAGE_CACHE !== "1" ||
@@ -198,51 +355,64 @@ export async function edgeCachedPage(
     });
   }
   const key = new Request(
-    `${canonicalAppOrigin}/__cove_edge_page/${edgePageCacheVersion}/${shelfSource}/${client.country}/${language(request)}/${clock}${url.pathname}`,
+    `${canonicalAppOrigin}/__cove_edge_page/${edgePageCacheVersion}/${shelfSource}/${client.country}/${language(request)}/${clock}${target.path}`,
   );
+  // Stores a rendered copy, only if complete and no right changed meanwhile.
+  const store = async (text: string, from: Headers) => {
+    if (text.length > MAX_BYTES || !complete(target, client.country, text)) return;
+    if ((await rightsClock(env, client, null)) !== clock) return;
+    const stored = new Headers(from);
+    stored.set("x-cove-edge-cache-control", from.get("cache-control") || "");
+    stored.set("cache-control", `public, max-age=${HARD_TTL_SECONDS}`);
+    stored.set("x-cove-edge-stored-at", String(Date.now()));
+    for (const name of [
+      "server-timing",
+      "x-cove-performance-trace",
+      "content-length",
+      "content-encoding",
+    ])
+      stored.delete(name);
+    await cache.put(key, new Response(text, { headers: stored }));
+  };
   const hit = await cache.match(key).catch(() => undefined);
   if (hit) {
-    const headers = timing(hit, `cove_edge_page_hit;dur=${clockMs}`);
+    const storedAt = Number(hit.headers.get("x-cove-edge-stored-at"));
+    const stale = !(Date.now() - storedAt < SOFT_TTL_SECONDS[target.kind] * 1000);
+    if (stale && !revalidating.has(key.url)) {
+      revalidating.add(key.url);
+      ctx.waitUntil(
+        render()
+          .then(async (fresh) => {
+            if (!storable(target, fresh)) return void (await fresh.body?.cancel());
+            await store(await fresh.text(), fresh.headers);
+          })
+          .catch(() => {})
+          .finally(() => revalidating.delete(key.url)),
+      );
+    }
+    const headers = timing(hit, `cove_edge_page_${stale ? "stale" : "hit"};dur=${clockMs}`);
     const original = headers.get("x-cove-edge-cache-control");
     if (original) headers.set("cache-control", original);
     else headers.delete("cache-control");
-    headers.delete("x-cove-edge-cache-control");
-    headers.delete("age");
+    for (const name of ["x-cove-edge-cache-control", "x-cove-edge-stored-at", "age"])
+      headers.delete(name);
     return new Response(hit.body, { status: 200, headers });
   }
   const response = await render();
-  const type = response.headers.get("content-type") || "";
-  if (
-    response.status !== 200 ||
-    !type.startsWith("text/html") ||
-    response.headers.has("set-cookie") ||
-    !response.body
-  )
+  const headers = timing(response, `cove_edge_page_miss;dur=${clockMs}`);
+  if (!storable(target, response))
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
-      headers: timing(response, `cove_edge_page_miss;dur=${clockMs}`),
+      headers,
     });
-  const html = await response.text();
-  const headers = timing(response, `cove_edge_page_miss;dur=${clockMs}`);
-  if (html.length <= MAX_HTML_BYTES && edgePageComplete(kind, url.pathname, html)) {
-    const stored = new Headers(response.headers);
-    stored.set("x-cove-edge-cache-control", response.headers.get("cache-control") || "");
-    stored.set(
-      "cache-control",
-      `public, max-age=${kind === "book" ? BOOK_TTL_SECONDS : CATEGORY_TTL_SECONDS}`,
-    );
-    stored.delete("server-timing");
-    stored.delete("x-cove-performance-trace");
-    // Store only if no right changed while the page rendered; otherwise the
-    // page could hold a state older than the clock it is filed under.
-    ctx.waitUntil(
-      rightsClock(env, client, null)
-        .then((after) =>
-          after === clock ? cache.put(key, new Response(html, { headers: stored })) : undefined,
-        )
-        .catch(() => {}),
-    );
-  }
-  return new Response(html, { status: 200, statusText: response.statusText, headers });
+  // The visitor gets the page as it streams; the cache copy is read alongside.
+  const [visitor, copy] = response.body!.tee();
+  ctx.waitUntil(
+    new Response(copy)
+      .text()
+      .then((text) => store(text, response.headers))
+      .catch(() => {}),
+  );
+  return new Response(visitor, { status: 200, statusText: response.statusText, headers });
 }
