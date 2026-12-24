@@ -240,9 +240,9 @@ try {
         limit: 10,
       }),
   };
-  // Production book pages cost ~40 calls more than this local catalog only
-  // where loops run longer, so the local budget stays well under 40.
-  const TRIP_BUDGET = { "home (visitor)": 25, "home (reader)": 60, discover: 15, "book page": 30 };
+  // Independent reads are started together and merged (withRequestReads), so
+  // a book page needs few round trips; production adds only longer loops.
+  const TRIP_BUDGET = { "home (visitor)": 18, "home (reader)": 45, discover: 10, "book page": 15 };
   const tripReport = [];
   const failures = [];
   let total = 0,

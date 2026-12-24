@@ -648,6 +648,96 @@ try {
     assert.equal(counted.n, before + 1, "a new request never sees another request's cache");
   }
 
+  // --- Merged reads: reads issued together share one round trip, each gets its
+  // own result, a failing read fails alone, and no read moves past a write.
+  {
+    const calls = [];
+    let depth = 0; // batches may run concurrently
+    const note = (kind) => {
+      if (!depth) calls.push(kind);
+    };
+    const spy = {
+      ...env,
+      DB: {
+        prepare: (sql) => {
+          const wrap = (inner) => ({
+            bind: (...v) => wrap(inner.bind(...v)),
+            first: (...a) => (note("first"), inner.first(...a)),
+            all: () => (note("all"), inner.all()),
+            run: () => (note("run"), inner.run()),
+          });
+          return wrap(env.DB.prepare(sql));
+        },
+        // The local D1 shim runs a batch's statements one by one: one round trip.
+        batch: async (sts) => {
+          calls.push("batch:" + sts.length);
+          depth++;
+          try {
+            return await env.DB.batch(sts);
+          } finally {
+            depth--;
+          }
+        },
+      },
+    };
+    const db = server.withRequestReads(spy).DB;
+    const prefs = (user) =>
+      db
+        .prepare("SELECT preferences_json FROM recommendation_taste_controls WHERE user_id=?")
+        .bind(user);
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO recommendation_taste_controls(user_id,preferences_json,updated_at) VALUES(?,?,?)",
+    )
+      .bind("merge-a", '{"a":1}', at)
+      .run();
+    const [a, missing, all, alone] = await Promise.all([
+      prefs("merge-a").first(),
+      prefs("merge-missing").first(),
+      prefs("merge-a").all(),
+      db.batch([prefs("merge-a"), prefs("merge-missing")]),
+    ]);
+    assert.deepEqual(calls, ["batch:5"], "four reads issued together cost one round trip");
+    assert.equal(a?.preferences_json, '{"a":1}');
+    assert.equal(missing, null, "first() of no rows is null, as in D1");
+    assert.equal(all.results.length, 1);
+    assert.deepEqual(
+      alone.map((r) => r.results.length),
+      [1, 0],
+      "a merged batch keeps its own results in order",
+    );
+
+    calls.length = 0;
+    const [good, bad] = await Promise.allSettled([
+      prefs("merge-b").first(),
+      // Fails when executed (invalid JSON), not when prepared.
+      db.prepare("SELECT json_extract(?, '$.a') v").bind("not json").all(),
+    ]);
+    assert.equal(good.status, "fulfilled", "a failing read never fails another");
+    assert.equal(good.value, null);
+    assert.equal(bad.status, "rejected");
+    assert.equal(calls[0], "batch:2", "tried together first");
+
+    calls.length = 0;
+    const before = prefs("merge-c").first();
+    const write = db
+      .prepare(
+        "INSERT OR REPLACE INTO recommendation_taste_controls(user_id,preferences_json,updated_at) VALUES(?,?,?)",
+      )
+      .bind("merge-c", "{}", at)
+      .run();
+    await write;
+    assert.equal(await before, null, "a read issued before a write does not see it");
+    assert.equal(calls.indexOf("first") < calls.indexOf("run"), true, "queued reads go first");
+    assert.equal((await prefs("merge-c").first())?.preferences_json, "{}");
+
+    calls.length = 0;
+    await Promise.all(Array.from({ length: 95 }, (_, i) => prefs("merge-many-" + i).first()));
+    assert.deepEqual(calls.sort(), ["batch:5", "batch:90"], "merged batches stay under D1's 100");
+    calls.length = 0;
+    await prefs("merge-lone").first();
+    assert.deepEqual(calls, ["first"], "a lone read runs exactly as before");
+  }
+
   // --- Open Library signals: honest quality reasons and co-listing.
   const Q = server.qualityReason;
   const plain = {

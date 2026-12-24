@@ -191,6 +191,8 @@ const REQUEST_LOG_TABLES = new Set([
   "recommendation_impressions",
   "recommendation_user_features",
 ]);
+/** Statements per merged read batch: inside the 100 every D1 facade accepts. */
+const COALESCE_MAX = 90;
 const WRITTEN_TABLE =
   /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([a-z_][a-z0-9_]*)/i;
 export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
@@ -214,20 +216,107 @@ export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
     value.catch(() => memo.delete(key));
     return value;
   };
+  /**
+   * Reads issued together (before the next timer tick) go to D1 as one batch:
+   * independent lookups started side by side cost one round trip, not one
+   * each. A lone read runs exactly as before. If a merged batch fails, each
+   * read is retried on its own, so one failing read never fails another.
+   * Writes first send every queued read, so no read moves past a write.
+   */
+  type Pending =
+    | { kind: "all" | "first"; statement: MemoStatement; done: Settle<unknown> }
+    | { kind: "batch"; statements: MemoStatement[]; done: Settle<unknown[]> };
+  type Settle<T> = { resolve: (v: T) => void; reject: (e: unknown) => void };
+  let queue: Pending[] = [];
+  let scheduled = false;
+  // A synchronous throw becomes this read's rejection, never another's.
+  const alone = (item: Pending): Promise<unknown> =>
+    Promise.resolve().then(() =>
+      item.kind === "batch"
+        ? db.batch(item.statements)
+        : item.kind === "all"
+          ? item.statement.all()
+          : item.statement.first(),
+    );
+  const settle = (item: Pending, value: Promise<unknown>) =>
+    value.then(
+      (v) => (item.done as Settle<unknown>).resolve(v),
+      (e) => item.done.reject(e),
+    );
+  const send = async (group: Pending[]) => {
+    if (group.length === 1) return settle(group[0], alone(group[0]));
+    const flat = group.flatMap((item) =>
+      item.kind === "batch" ? item.statements : [item.statement],
+    );
+    let results: Array<{ results?: unknown[] }>;
+    try {
+      results = (await db.batch(flat)) as Array<{ results?: unknown[] }>;
+    } catch {
+      await Promise.all(group.map((item) => settle(item, alone(item))));
+      return;
+    }
+    let k = 0;
+    for (const item of group) {
+      if (item.kind === "batch") {
+        item.done.resolve(results.slice(k, k + item.statements.length));
+        k += item.statements.length;
+      } else if (item.kind === "all") item.done.resolve(results[k++]);
+      else item.done.resolve(results[k++]?.results?.[0] ?? null);
+    }
+  };
+  const flush = async () => {
+    scheduled = false;
+    const items = queue;
+    queue = [];
+    const groups: Pending[][] = [];
+    let group: Pending[] = [],
+      size = 0;
+    for (const item of items) {
+      const n = item.kind === "batch" ? item.statements.length : 1;
+      if (group.length && size + n > COALESCE_MAX) {
+        groups.push(group);
+        group = [];
+        size = 0;
+      }
+      group.push(item);
+      size += n;
+    }
+    if (group.length) groups.push(group);
+    await Promise.all(groups.map(send));
+  };
+  function enqueue<T>(item: (done: Settle<T>) => Pending): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      queue.push(item({ resolve, reject }));
+      if (!scheduled) {
+        scheduled = true;
+        setTimeout(() => void flush(), 0);
+      }
+    });
+  }
   const wrap = (sql: string, statement: MemoStatement, params: unknown[]): MemoStatement => {
     const read = /^\s*(SELECT|WITH)\b/i.test(sql);
     const wrapped = {
       bind: (...next: unknown[]) => wrap(sql, statement.bind(...next), next),
       first: (...args: unknown[]) => {
-        const load = () => (statement.first as (...a: unknown[]) => Promise<unknown>)(...args);
-        return read ? remember(JSON.stringify(["first", sql, params, args]), sql, load) : load();
+        // first(column) is rare and never merged.
+        const direct = () => (statement.first as (...a: unknown[]) => Promise<unknown>)(...args);
+        if (!read) return flush().then(direct);
+        const load = args.length
+          ? direct
+          : () => enqueue<unknown>((done) => ({ kind: "first", statement, done }) as Pending);
+        return remember(JSON.stringify(["first", sql, params, args]), sql, load);
       },
       all: () =>
         read
-          ? remember(JSON.stringify(["all", sql, params]), sql, () => statement.all())
-          : statement.all(),
-      run: () => {
-        if (!read) invalidate(sql);
+          ? remember(JSON.stringify(["all", sql, params]), sql, () =>
+              enqueue<unknown>((done) => ({ kind: "all", statement, done }) as Pending),
+            )
+          : flush().then(() => statement.all()),
+      run: async () => {
+        if (!read) {
+          await flush();
+          invalidate(sql);
+        }
         return statement.run();
       },
     };
@@ -237,12 +326,19 @@ export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
   };
   const wrapped: CatalogDB = {
     prepare: (sql: string) => wrap(sql, db.prepare(sql), []),
-    batch: (statements: MemoStatement[]) => {
+    batch: async (statements: MemoStatement[]) => {
+      const raw = statements.map((st) => inner.get(st) ?? st);
+      const reads = statements.every((st) => /^\s*(SELECT|WITH)\b/i.test(sqlOf.get(st) ?? ""));
+      if (reads && raw.length <= COALESCE_MAX)
+        return enqueue<unknown[]>(
+          (done) => ({ kind: "batch", statements: raw, done }) as Pending,
+        ) as ReturnType<CatalogDB["batch"]>;
+      await flush();
       for (const st of statements) {
         const sql = sqlOf.get(st) ?? "";
         if (!/^\s*(SELECT|WITH)\b/i.test(sql)) invalidate(sql);
       }
-      return db.batch(statements.map((st) => inner.get(st) ?? st));
+      return db.batch(raw);
     },
   };
   markRequestScoped(wrapped);
@@ -1402,34 +1498,47 @@ async function candidatePool(
   const explicitTerms = controls.likes.flatMap((feature) =>
     discoveryDimensions.map((dimension) => ({ feature, dimension, confidence: 1 })),
   );
-  const literaryIds = await retrieveLiteraryCandidates(
-    db,
-    [...explicitTerms, ...anchorFeatures, ...learnedTerms],
-    opts.territory,
-  );
-  const fallbackIds = await activeCandidateIds(
-    db,
-    opts.territory,
-    Math.min(MAX_CANDIDATES, Math.max(100, Number(model.config.maxCandidates || 450))),
-  );
-  const shelvedIds = anchorId ? [] : await widelyShelvedIds(db, 60);
+  // The candidate sources below are independent, so they start together and
+  // their reads share round trips (withRequestReads merges reads issued
+  // together). Results are still applied in the original order.
+  const seedList = anchorId ? [] : seeds.slice(0, 3);
+  const [literaryIds, fallbackIds, shelvedIds, collab, neighborRows, anchorProfiles, fromSignals] =
+    await Promise.all([
+      retrieveLiteraryCandidates(
+        db,
+        [...explicitTerms, ...anchorFeatures, ...learnedTerms],
+        opts.territory,
+      ),
+      activeCandidateIds(
+        db,
+        opts.territory,
+        Math.min(MAX_CANDIDATES, Math.max(100, Number(model.config.maxCandidates || 450))),
+      ),
+      anchorId ? Promise.resolve([] as string[]) : widelyShelvedIds(db, 60),
+      enabled("collaborative") && (!opts.userId || privacy.activityPersonalizationEnabled)
+        ? collaborativeScores(db, personalizationUserId, anchorId ? [anchorId] : seeds)
+        : Promise.resolve(new Map<string, number>()),
+      anchorId && enabled("content")
+        ? db
+            .prepare(
+              "SELECT neighbor_product_id,strategy,score FROM recommendation_item_neighbors WHERE product_id=? AND strategy IN ('content','co-read') ORDER BY score DESC LIMIT 220",
+            )
+            .bind(anchorId)
+            .all<any>()
+            .then((r) => r.results)
+        : Promise.resolve(null),
+      bookProfiles(db, anchorId ? [anchorId] : seedList),
+      enabled("collaborative")
+        ? bookSignals(db, anchorId ? [anchorId] : seedList)
+        : Promise.resolve(null),
+    ]);
   const ids = [...new Set([...literaryIds, ...fallbackIds, ...shelvedIds])].slice(0, 450);
   if (anchorId && !ids.includes(anchorId)) ids.unshift(anchorId);
-  const collab =
-    enabled("collaborative") && (!opts.userId || privacy.activityPersonalizationEnabled)
-      ? await collaborativeScores(db, personalizationUserId, anchorId ? [anchorId] : seeds)
-      : new Map<string, number>();
   for (const id of collab.keys()) if (!ids.includes(id)) ids.push(id);
   const neighborScores = new Map<string, number>(),
     coReadNeighborScores = new Map<string, number>();
-  if (anchorId && enabled("content")) {
-    const n = await db
-      .prepare(
-        "SELECT neighbor_product_id,strategy,score FROM recommendation_item_neighbors WHERE product_id=? AND strategy IN ('content','co-read') ORDER BY score DESC LIMIT 220",
-      )
-      .bind(anchorId)
-      .all<any>();
-    for (const row of n.results) {
+  if (neighborRows) {
+    for (const row of neighborRows) {
       const id = String(row.neighbor_product_id),
         score = Number(row.score || 0);
       if (String(row.strategy) === "co-read") coReadNeighborScores.set(id, score);
@@ -1438,8 +1547,6 @@ async function candidatePool(
     }
   }
   // Book profiles: similar books for the anchor, and for the reader's recent books.
-  const seedList = anchorId ? [] : seeds.slice(0, 3);
-  const anchorProfiles = await bookProfiles(db, anchorId ? [anchorId] : seedList);
   const profileScores = new Map<string, { score: number; from: string }>();
   for (const [from, profile] of anchorProfiles) {
     const discount = anchorId ? 1 : 0.8 - seedList.indexOf(from) * 0.15;
@@ -1450,11 +1557,9 @@ async function candidatePool(
       if (!ids.includes(id)) ids.push(id);
     }
   }
-  const profileFacets = await bookProfiles(db, [...profileScores.keys()]);
   // Open Library co-listing: books the same people put on their lists.
   const coListScores = new Map<string, { score: number; from: string; accounts: number }>();
-  if (enabled("collaborative")) {
-    const fromSignals = await bookSignals(db, anchorId ? [anchorId] : seedList);
+  if (fromSignals) {
     for (const [from, signal] of fromSignals) {
       const discount = anchorId ? 1 : 0.8 - seedList.indexOf(from) * 0.15;
       for (const [id, score, accounts] of signal.neighbors) {
@@ -1476,12 +1581,16 @@ async function candidatePool(
   });
   for (const id of externalCandidate.scores.keys())
     if (!ids.includes(id) && ids.length < MAX_CANDIDATES) ids.push(id);
-  const literaryFeatures = await loadDiscoveryFeatures(db, ids);
-  const signals = await bookSignals(db, ids);
-  const metas = await productMeta(db, ids),
-    anchor = anchorId ? metas.get(anchorId) : undefined,
-    owned = await ownedSet(db, personalizationUserId),
-    hidden = await hiddenSet(db, opts.userId),
+  // Everything known about the candidates, read together.
+  const [literaryFeatures, signals, metas, owned, hidden, profileFacets] = await Promise.all([
+    loadDiscoveryFeatures(db, ids),
+    bookSignals(db, ids),
+    productMeta(db, ids),
+    ownedSet(db, personalizationUserId),
+    hiddenSet(db, opts.userId),
+    bookProfiles(db, [...profileScores.keys()]),
+  ]);
+  const anchor = anchorId ? metas.get(anchorId) : undefined,
     map = new Map<string, Candidate>();
   // Readers see books in the language of the book they're looking at (or of
   // their recent reading), so translations don't crowd out the original.
@@ -1980,18 +2089,26 @@ async function makeRail(
     excludeProductIds?: Set<string>;
     excludeOwned?: boolean;
     explorationRate?: number;
+    /** Rights already checked for every candidate of the page. */
+    allowed?: Set<string>;
+    /** Leave books empty; the page loads every rail's books in one read. */
+    deferBooks?: boolean;
   },
 ): Promise<RecommendationRail | null> {
   const model = opts.model || (await activeModel(env.DB)),
     filtered = opts.excludeProductIds?.size
       ? opts.candidates.filter((x) => !opts.excludeProductIds!.has(x.productId))
       : opts.candidates;
-  const allowed = await eligibleRecommendationIds(
-    env.DB,
-    filtered.map((x) => x.productId),
-    opts.territory,
-    opts.userId,
-  );
+  // Eligibility is per book, so a page-wide check restricted to this rail's
+  // candidates equals checking the rail alone.
+  const allowed = opts.allowed
+    ? new Set(filtered.map((x) => x.productId).filter((id) => opts.allowed!.has(id)))
+    : await eligibleRecommendationIds(
+        env.DB,
+        filtered.map((x) => x.productId),
+        opts.territory,
+        opts.userId,
+      );
   if (opts.excludeOwned && opts.userId) {
     const owned = await ownedSet(env.DB, opts.userId);
     for (const id of owned) allowed.delete(id);
@@ -2050,12 +2167,16 @@ async function makeRail(
         },
         selected,
       );
-  const books = await canonicalBooksByProductIds(
-    env.DB,
-    selected.map((x) => x.productId),
-  );
+  const books = opts.deferBooks
+    ? []
+    : await canonicalBooksByProductIds(
+        env.DB,
+        selected.map((x) => x.productId),
+      );
   const byId = new Map(books.map((b) => [String(b.productId), b]));
-  const ordered = selected.map((c) => byId.get(c.productId)).filter(Boolean) as CatalogBook[];
+  const ordered = opts.deferBooks
+    ? []
+    : (selected.map((c) => byId.get(c.productId)).filter(Boolean) as CatalogBook[]);
   return {
     key: opts.key,
     title: opts.title,
@@ -2101,28 +2222,27 @@ async function continueSeriesCandidates(
 ) {
   const seed = anchorProductId || (await recentAnchor(db, userId));
   if (!seed) return [] as Candidate[];
-  const row = await db
-    .prepare(
-      "SELECT e.id edition_id FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.id=?",
-    )
-    .bind(seed)
-    .first<any>();
-  if (!row) return [];
+  // The book's series memberships in one read (product -> edition -> series).
   const seriesRows = await db
     .prepare(
-      "SELECT series_id,position FROM series_memberships WHERE edition_id=? ORDER BY position",
+      "SELECT sm.series_id,sm.position FROM products p JOIN editions e ON e.id=p.edition_id JOIN series_memberships sm ON sm.edition_id=e.id WHERE p.id=? ORDER BY sm.position",
     )
-    .bind(row.edition_id)
+    .bind(seed)
     .all<any>();
   const out: Candidate[] = [];
-  for (const sr of seriesRows.results) {
-    const rows = await db
-      .prepare(
-        `SELECT p.id,s.name,sm.position FROM series_memberships sm JOIN series s ON s.id=sm.series_id JOIN products p ON p.edition_id=sm.edition_id
+  const perSeries = await Promise.all(
+    seriesRows.results.map((sr) =>
+      db
+        .prepare(
+          `SELECT p.id,s.name,sm.position FROM series_memberships sm JOIN series s ON s.id=sm.series_id JOIN products p ON p.edition_id=sm.edition_id
       WHERE sm.series_id=? AND p.storefront_status='active' AND p.id<>? AND COALESCE(sm.position,9999)>COALESCE(?,0) ORDER BY sm.position LIMIT 5`,
-      )
-      .bind(sr.series_id, seed, sr.position)
-      .all<any>();
+        )
+        .bind(sr.series_id, seed, sr.position)
+        .all<any>(),
+    ),
+  );
+  for (const [i, sr] of seriesRows.results.entries()) {
+    const rows = perSeries[i];
     for (const x of rows.results)
       out.push({
         productId: String(x.id),
@@ -2482,6 +2602,16 @@ export async function bookRecommendations(
 ) {
   const env = withRequestReads(requestEnv);
   deferRequestLogs(env.DB);
+  // Lookups that do not depend on the candidate pool start now, so their
+  // reads share round trips with the model read (withRequestReads merges them).
+  const seriesPending = continueSeriesCandidates(env.DB, opts.userId, opts.anchorProductId).then(
+    (candidates) => augmentMeta(env.DB, candidates),
+  );
+  seriesPending.catch(() => undefined);
+  // Warms the request's experiment read; every rail reuses it.
+  activeRecommendationExperiment(env.DB, "book:similar", opts.userId || opts.visitorId).catch(
+    () => undefined,
+  );
   const limit = Math.max(4, Math.min(20, opts.limit || 10)),
     model = await activeModel(env.DB),
     base = await candidatePool(env, {
@@ -2493,13 +2623,21 @@ export async function bookRecommendations(
     }),
     anchor = base.metas.get(opts.anchorProductId);
   if (!anchor) throw new ApiError(404, "This product is not available for recommendations.");
+  const series = await seriesPending;
+  // Rights for every rail's candidates in one check (eligibility is per book).
+  const allowed = await eligibleRecommendationIds(
+    env.DB,
+    [...base.candidates, ...series].map((c) => c.productId),
+    opts.territory,
+    opts.userId,
+  );
   const rails: RecommendationRail[] = [],
     used = new Set<string>();
   const add = async (promise: Promise<RecommendationRail | null>) => {
     const rail = await promise;
     if (!rail) return;
     rails.push(rail);
-    for (const book of rail.books) if (book.productId) used.add(String(book.productId));
+    for (const item of rail.items) used.add(String(item.productId));
   };
   await add(
     makeRail(env, {
@@ -2522,6 +2660,8 @@ export async function bookRecommendations(
       model,
       telemetry: base.telemetry,
       excludeProductIds: used,
+      allowed,
+      deferBooks: true,
     }),
   );
   await add(
@@ -2541,11 +2681,9 @@ export async function bookRecommendations(
       model,
       telemetry: base.telemetry,
       excludeProductIds: used,
+      allowed,
+      deferBooks: true,
     }),
-  );
-  const series = await augmentMeta(
-    env.DB,
-    await continueSeriesCandidates(env.DB, opts.userId, opts.anchorProductId),
   );
   await add(
     makeRail(env, {
@@ -2561,6 +2699,8 @@ export async function bookRecommendations(
       personalized: base.personalized,
       model,
       excludeProductIds: used,
+      allowed,
+      deferBooks: true,
       excludeOwned: true,
     }),
   );
@@ -2581,6 +2721,8 @@ export async function bookRecommendations(
       personalized: false,
       model,
       excludeProductIds: used,
+      allowed,
+      deferBooks: true,
     }),
   );
   if (anchor.publisherId) {
@@ -2599,9 +2741,21 @@ export async function bookRecommendations(
         personalized: false,
         model,
         excludeProductIds: used,
+        allowed,
+        deferBooks: true,
       }),
     );
   }
+  // Every rail's books in one read (at most 100 ids per read).
+  const productIds = uniq(rails.flatMap((r) => r.items.map((x) => String(x.productId))));
+  const books = (
+    await Promise.all(chunk(productIds, 100).map((ids) => canonicalBooksByProductIds(env.DB, ids)))
+  ).flat();
+  const byId = new Map(books.map((b) => [String(b.productId), b]));
+  for (const rail of rails)
+    rail.books = rail.items
+      .map((x) => byId.get(String(x.productId)))
+      .filter(Boolean) as CatalogBook[];
   await flushRequestLogs(env.DB);
   return { rails, model: { key: model.key, version: model.version, algorithm: model.algorithm } };
 }
