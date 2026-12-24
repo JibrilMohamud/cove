@@ -63,6 +63,7 @@ async function rightsClock(
   env: EdgePageCacheEnv,
   client: { country: string; ip: string },
   signal: AbortSignal | null,
+  trace?: string[],
 ): Promise<string | null> {
   try {
     const response = await env.COVE_FRONTEND_OWNER!.fetch(
@@ -77,6 +78,9 @@ async function rightsClock(
         ...(signal ? { signal } : {}),
       }),
     );
+    // Only the owner's own numeric clock timings are passed on.
+    for (const entry of (response.headers.get("server-timing") || "").split(","))
+      if (/^cove_clock_[a-z]+;dur=[0-9.]{1,12}$/.test(entry.trim())) trace?.push(entry.trim());
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       return null;
@@ -131,8 +135,10 @@ export async function edgeCachedPage(
   const client = nativeAppClient(request);
   if (!client) return null;
   const started = performance.now();
-  const clock = await rightsClock(env, client, request.signal);
-  const clockMs = (performance.now() - started).toFixed(1);
+  const trace: string[] = [];
+  const clock = await rightsClock(env, client, request.signal, trace);
+  const clockMs =
+    (performance.now() - started).toFixed(1) + (trace.length ? ", " + trace.join(", ") : "");
   if (!clock) {
     const response = await render();
     return new Response(response.body, {

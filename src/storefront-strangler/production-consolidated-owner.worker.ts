@@ -17,7 +17,10 @@ import {
   recoveryCoverPath,
 } from "./production-recovery-cover";
 import {
-  storefrontRightsClock,
+  combineRightsClock,
+  ownerRightsClock,
+  primaryRightsClock,
+  type OwnerRightsClock,
   storefrontRightsClockPath,
   storefrontRightsClockPublicPath,
 } from "./storefront-rights-clock";
@@ -584,7 +587,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           if (route === recoveryCoverEligibilityPath)
             return await recoveryCoverEligibility(env, storage.sql, input);
           if (route === storefrontRightsClockPath)
-            return recoveryJson(await storefrontRightsClock(env, storage.sql, input));
+            return recoveryJson(await ownerRightsClock(env, storage.sql, input));
           return await recoveryGrant(env, storage.sql, input);
         } catch (error) {
           if(route===recoveryHomepagePath){
@@ -978,10 +981,34 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
     ) {
       const territory = recoveryTerritory(request);
       if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
+      // The owner half and the primary half are independent reads; running
+      // them concurrently costs one round trip instead of two in series.
+      const started = performance.now();
+      const ms = () => (performance.now() - started).toFixed(1);
+      let ownerMs = "",
+        primaryMs = "";
       try {
-        const response = await ownerCall(env, storefrontRightsClockPath, { territory });
-        if (response.ok) return response;
-        await response.body?.cancel();
+        const [owner, primary] = await Promise.all([
+          ownerCall(env, storefrontRightsClockPath, { territory }).then(async (response) => {
+            ownerMs = ms();
+            if (!response.ok) {
+              await response.body?.cancel();
+              throw Error("rights_clock_owner_unavailable");
+            }
+            return (await response.json()) as OwnerRightsClock;
+          }),
+          primaryRightsClock(nativeFencedBusinessDb(env.PRIMARY_DB!)).then((value) => {
+            primaryMs = ms();
+            return value;
+          }),
+        ]);
+        if (owner?.territory !== territory) throw Error("rights_clock_owner_scope");
+        const response = recoveryJson(await combineRightsClock(owner, primary));
+        response.headers.set(
+          "server-timing",
+          `cove_clock_owner;dur=${ownerMs}, cove_clock_primary;dur=${primaryMs}`,
+        );
+        return response;
       } catch {
         // An unavailable owner answers as unavailable; the page renders live.
       }

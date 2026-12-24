@@ -175,16 +175,26 @@ function moveEveryTerritory(sql: AuthoritySql) {
   );
 }
 
-export async function storefrontRightsClock(
+export type OwnerRightsClock =
+  | { cacheable: true; territory: string; owner: string }
+  | { cacheable: false; territory: string; reason: string };
+export type PrimaryRightsClock = { ok: true; values: unknown[] } | { ok: false; reason: string };
+
+/**
+ * Owner half, inside the owner object: installs and checks the owner
+ * triggers, checks the primary triggers at most every D1_TRIGGER_CHECK_MS,
+ * and reads the owner counters. No D1 read on the common path.
+ */
+export async function ownerRightsClock(
   env: StorefrontRightsClockEnv,
   sql: AuthoritySql,
   raw: unknown,
   nowMs = Date.now(),
-): Promise<StorefrontRightsClock> {
+): Promise<OwnerRightsClock> {
   const territory = (raw as { territory?: unknown } | null)?.territory;
   if (typeof territory !== "string" || !/^[A-Z]{2}$/.test(territory))
     throw Error("storefront_rights_clock_scope_invalid");
-  const no = (reason: string): StorefrontRightsClock => ({ cacheable: false, territory, reason });
+  const no = (reason: string): OwnerRightsClock => ({ cacheable: false, territory, reason });
   if (!rightsTerritory(territory)) return no("territory");
   // The synthetic QA journal certifies an exact table set; never add to it.
   if (
@@ -194,45 +204,77 @@ export async function storefrontRightsClock(
   )
     return no("qa_journal");
   if (!installStorefrontRightsClock(sql)) return no("owner_triggers");
-  const before = ownerState(sql, territory);
-  if (!before) return no("owner_clock");
-  const db = env.PRIMARY_DB as D1Like | undefined;
-  if (!db) return no("primary");
-  let d1: Record<string, unknown> | null;
-  try {
-    // A primary trigger can only disappear through a schema change. It is
-    // detected within D1_TRIGGER_CHECK_MS, and detection moves every
-    // territory's clock, so no page cached before a write the missing trigger
-    // failed to count can be served again, even once the trigger is restored.
-    if (nowMs - d1TriggersVerifiedAt >= D1_TRIGGER_CHECK_MS) {
-      const found = await db.prepare(d1TriggerSql).bind(JSON.stringify(D1_CLOCK_TRIGGERS)).first();
-      if (Number(found?.n) !== D1_CLOCK_TRIGGERS.length) {
-        d1TriggersVerifiedAt = Number.NEGATIVE_INFINITY;
-        moveEveryTerritory(sql);
-        return no("primary_triggers");
-      }
-      d1TriggersVerifiedAt = nowMs;
+  // A primary trigger can only disappear through a schema change. It is
+  // detected within D1_TRIGGER_CHECK_MS, and detection moves every
+  // territory's clock, so no page cached before a write the missing trigger
+  // failed to count can be served again, even once the trigger is restored.
+  if (nowMs - d1TriggersVerifiedAt >= D1_TRIGGER_CHECK_MS) {
+    const db = env.PRIMARY_DB as D1Like | undefined;
+    if (!db) return no("primary");
+    let found: Record<string, unknown> | null;
+    try {
+      found = await db.prepare(d1TriggerSql).bind(JSON.stringify(D1_CLOCK_TRIGGERS)).first();
+    } catch {
+      return no("primary_clock");
     }
-    d1 = await db.prepare(d1ClockSql).bind().first();
-  } catch {
-    return no("primary_clock");
+    if (Number(found?.n) !== D1_CLOCK_TRIGGERS.length) {
+      d1TriggersVerifiedAt = Number.NEGATIVE_INFINITY;
+      moveEveryTerritory(sql);
+      return no("primary_triggers");
+    }
+    d1TriggersVerifiedAt = nowMs;
   }
-  if (!d1) return no("primary_clock");
-  if (d1.timed !== 0) return no("timed_rights");
-  // The D1 read yields to other owner requests. A veto committed meanwhile
-  // means the D1 value cannot be paired with either owner state.
-  if (ownerState(sql, territory) !== before) return no("owner_moved");
+  const owner = ownerState(sql, territory);
+  if (!owner) return no("owner_clock");
+  return { cacheable: true, territory, owner };
+}
+
+/** Primary half: one two-row read, run concurrently with the owner half. */
+export async function primaryRightsClock(db: unknown): Promise<PrimaryRightsClock> {
+  try {
+    const d1 = await (db as D1Like).prepare(d1ClockSql).bind().first();
+    if (!d1) return { ok: false, reason: "primary_clock" };
+    if (d1.timed !== 0) return { ok: false, reason: "timed_rights" };
+    return {
+      ok: true,
+      values: [d1.rightsEpoch, d1.rightsRevision, d1.catalogEpoch, d1.catalogRevision],
+    };
+  } catch {
+    return { ok: false, reason: "primary_clock" };
+  }
+}
+
+/**
+ * The two halves are read at slightly different moments, never as one
+ * snapshot, and need not be: every component only moves forward (counters,
+ * epochs that change only on recreation, withdrawals that are never undone).
+ * The edge stores a page only when the whole clock is identical before and
+ * after rendering, and serves it only to a request whose clock, read after it
+ * began, is still identical. Equal values at both reads mean no component
+ * changed in between, so the page reflects the rights in force at that
+ * request.
+ */
+export async function combineRightsClock(
+  owner: OwnerRightsClock,
+  primary: PrimaryRightsClock,
+): Promise<StorefrontRightsClock> {
+  const territory = owner.territory;
+  if (!owner.cacheable) return owner;
+  if (!primary.ok) return { cacheable: false, territory, reason: primary.reason };
   const clock = (
-    await sha256Hex(
-      JSON.stringify([
-        territory,
-        before,
-        d1.rightsEpoch,
-        d1.rightsRevision,
-        d1.catalogEpoch,
-        d1.catalogRevision,
-      ]),
-    )
+    await sha256Hex(JSON.stringify([territory, owner.owner, ...primary.values]))
   ).slice(0, 32);
   return { cacheable: true, territory, clock };
+}
+
+/** Both halves in one place (tests, and any caller without a separate primary). */
+export async function storefrontRightsClock(
+  env: StorefrontRightsClockEnv,
+  sql: AuthoritySql,
+  raw: unknown,
+  nowMs = Date.now(),
+): Promise<StorefrontRightsClock> {
+  const owner = await ownerRightsClock(env, sql, raw, nowMs);
+  if (!owner.cacheable) return owner;
+  return combineRightsClock(owner, await primaryRightsClock(env.PRIMARY_DB));
 }
