@@ -320,7 +320,10 @@ try {
                 SHELF: { className: "CoveLegalAuthority", scriptName: "owner", useSQLite: true },
               },
               script: `export default { async fetch(request,env) {
-                return env.SHELF.getByName(new URL(request.url).pathname.slice(1)).storefrontV1(await request.text())
+                const path = new URL(request.url).pathname.slice(1).split("/");
+                if (path[0] === "clock")
+                  return Response.json(await env.SHELF.getByName(path[1]).storefrontRightsClockV1(path[2]));
+                return env.SHELF.getByName(path[0]).storefrontV1(await request.text())
               }}`,
             },
             {
@@ -890,6 +893,25 @@ try {
       await migrate("infra/storefront-rights/0001_rights_revision.sql");
       assert.notEqual((await rightsClock("US")).clock, us.clock, "a rights revision moves US");
       assert.notEqual((await rightsClock("AU")).clock, au.clock, "a rights revision moves AU");
+      // The edge's direct read of the owner object computes the same clock as
+      // the owner Worker route, and only for the named production owner.
+      const directClock = async (name, territory) =>
+        (
+          await (
+            await mf.getWorker("shelf-client")
+          ).fetch(`https://fixture.invalid/clock/${name}/${territory}`)
+        ).json();
+      for (const territory of ["US", "AU"]) {
+        const viaRoute = await rightsClock(territory);
+        const direct = await directClock("cove-staged-legal-global-v1", territory);
+        assert.equal(direct.cacheable, true, JSON.stringify(direct));
+        assert.equal(direct.clock, viaRoute.clock, "direct and route clocks agree: " + territory);
+        assert.equal(direct.territory, territory);
+        assert.ok(Number.isFinite(direct.primaryMs));
+      }
+      assert.equal(await directClock("another-object", "US"), null, "named owner only");
+      for (const territory of ["us", "XX", "T1", "ZZZ"])
+        assert.equal(await directClock("cove-staged-legal-global-v1", territory), null, territory);
       const noTerritory = await client.fetch(
         "https://fixture.invalid/api/fore/recommendations/home?visitor=" + crypto.randomUUID(),
         { headers: { "x-cove-backend-token": backendToken } },

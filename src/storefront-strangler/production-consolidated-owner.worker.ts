@@ -21,6 +21,7 @@ import {
   ownerRightsClock,
   primaryRightsClock,
   type OwnerRightsClock,
+  type StorefrontRightsClock,
   storefrontRightsClockPath,
   storefrontRightsClockPublicPath,
 } from "./storefront-rights-clock";
@@ -361,6 +362,44 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       const failure=bootstrapFailureKind(error);
       console.warn(JSON.stringify({event:"direct_homepage_failure",failure}));
       return refuse(failure==="rate-limited"?429:503);
+    }
+  }
+  // Direct edge read of the storefront rights clock. The edge reaches this
+  // always-warm object without starting the 4.7 MB owner Worker, whose cold
+  // start dominated the clock's latency. Same guards as storefrontV1; both
+  // halves are read concurrently (see combineRightsClock).
+  async storefrontRightsClockV1(
+    territory: unknown,
+  ): Promise<(StorefrontRightsClock & { primaryMs: number }) | null> {
+    const env = this.env as Env & OwnerFirstPaintEnv;
+    const sql = this.ctx.storage.sql as AuthoritySql;
+    const id = (this.ctx as unknown as { id: { toString(): string } }).id;
+    const namespace = env.LEGAL_AUTHORITY as unknown as {
+      idFromName(name: string): { toString(): string };
+    };
+    try {
+      if (
+        id.toString() !== namespace.idFromName(PRODUCTION_OWNER_OBJECT).toString() ||
+        env.FORE_ENVIRONMENT !== "production" ||
+        !productionServingConfigured(env) ||
+        typeof territory !== "string" ||
+        !/^[A-Z]{2}$/.test(territory) ||
+        ["ZZ", "XX", "T1"].includes(territory) ||
+        !productionServingReady(env, sql)
+      )
+        return null;
+      const started = Date.now();
+      let primaryMs = 0;
+      const [owner, primary] = await Promise.all([
+        ownerRightsClock(env, sql, { territory }),
+        primaryRightsClock(env.PRIMARY_DB).then((value) => {
+          primaryMs = Date.now() - started;
+          return value;
+        }),
+      ]);
+      return { ...(await combineRightsClock(owner, primary)), primaryMs };
+    } catch {
+      return null;
     }
   }
   async releaseReadiness() {
