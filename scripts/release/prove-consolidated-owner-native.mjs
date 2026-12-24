@@ -896,9 +896,11 @@ try {
       // The edge's direct read of the owner object computes the same clock as
       // the owner Worker route, and only for the named production owner.
       const directClock = async (name, territory) =>
-        (await (await mf.getWorker("shelf-client")).fetch(
-          `https://fixture.invalid/clock/${name}/${territory}`,
-        )).json();
+        (
+          await (
+            await mf.getWorker("shelf-client")
+          ).fetch(`https://fixture.invalid/clock/${name}/${territory}`)
+        ).json();
       for (const territory of ["US", "AU"]) {
         const viaRoute = await rightsClock(territory);
         const direct = await directClock("cove-staged-legal-global-v1", territory);
