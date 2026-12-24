@@ -116,6 +116,54 @@ try {
     .run();
   assert.ok((await sitemap()).includes("/ebooks/fiction/literary-fiction"), "listed once stocked");
 
+  // --- Book sitemap pages are row-number ranges: together they list every
+  // eligible book exactly once, and the index never counts the catalog.
+  {
+    const books = await db
+      .prepare(
+        "SELECT p.public_id ref FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND p.public_id IS NOT NULL",
+      )
+      .all();
+    assert.ok(books.results.length > 0, "the local catalog has books");
+    const index = await seo.handleSeoDocumentRequest(
+      new Request("https://cove.test/sitemaps/books.xml"),
+      db,
+    );
+    const pages = [
+      ...(await index.text()).matchAll(/<loc>[^<]*\/sitemaps\/books\/(\d+)\.xml<\/loc>/g),
+    ];
+    assert.ok(pages.length >= 1);
+    const listed = [];
+    for (const [, n] of pages) {
+      const res = await seo.handleSeoDocumentRequest(
+        new Request(`https://cove.test/sitemaps/books/${n}.xml`),
+        db,
+      );
+      assert.equal(res.status, 200);
+      for (const [, ref] of (await res.text()).matchAll(/\/books\/([^<]+)<\/loc>/g))
+        listed.push(decodeURIComponent(ref));
+    }
+    assert.deepEqual(
+      [...listed].sort(),
+      books.results.map((r) => String(r.ref)).sort(),
+      "every eligible book, exactly once",
+    );
+    const beyond = await seo.handleSeoDocumentRequest(
+      new Request(`https://cove.test/sitemaps/books/${pages.length + 1}.xml`),
+      db,
+    );
+    assert.equal(beyond.status, 404, "no pages past the end");
+    const full = await seo.handleSeoDocumentRequest(
+      new Request("https://cove.test/sitemap.xml"),
+      db,
+    );
+    assert.equal(full.status, 200);
+    for (const kind of ["books", "works", "editions", "authors", "categories"])
+      assert.match(await full.clone().text(), new RegExp(`/sitemaps/${kind}/1\\.xml`));
+    const source = fs.readFileSync("src/features/fore/seo.server.ts", "utf8");
+    assert.doesNotMatch(source, /COUNT\(DISTINCT/, "no catalog-wide distinct counts");
+  }
+
   // --- The site's own category links use full addresses.
   const thin = fs.readFileSync("src/storefront-strangler/experience.ts", "utf8");
   assert.ok(!thin.includes("?taxonomy="), "no short-name filter links");

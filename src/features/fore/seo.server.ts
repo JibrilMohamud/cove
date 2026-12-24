@@ -16,7 +16,8 @@ const xml = (body: string) =>
   new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, {
     headers: {
       "content-type": "application/xml; charset=utf-8",
-      "cache-control": "public, max-age=900, stale-while-revalidate=3600",
+      // Crawler documents are the same for everyone: cache them at the edge.
+      "cache-control": "public, max-age=3600, s-maxage=21600, stale-while-revalidate=3600",
     },
   });
 const text = (body: string) =>
@@ -38,59 +39,66 @@ function sitemapIndex(origin: string, urls: string[]) {
     `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((loc) => `<sitemap><loc>${esc(origin + loc)}</loc></sitemap>`).join("")}</sitemapindex>`,
   );
 }
-async function count(db: SeoDB, kind: "books" | "authors" | "categories" | "works" | "editions") {
-  let sql = "";
-  if (kind === "books")
-    sql = `SELECT COUNT(*) n FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder')`;
-  else if (kind === "works")
-    sql = `SELECT COUNT(DISTINCT w.id) n FROM works w JOIN editions e ON e.work_id=w.id JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND w.canonical_status<>'redirected'`;
-  else if (kind === "editions")
-    sql = `SELECT COUNT(DISTINCT e.id) n FROM editions e JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder')`;
-  else if (kind === "authors")
-    sql = `SELECT COUNT(DISTINCT c.id) n FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id AND ec.role='author' JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder')`;
-  else
-    sql = `SELECT COUNT(*) n FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id)`;
-  return Number((await db.prepare(sql).first<any>())?.n || 0);
+/** Which table and row range each sitemap kind walks. */
+const PAGED_TABLE = {
+  books: "products",
+  works: "works",
+  editions: "editions",
+  authors: "contributors",
+} as const;
+type Kind = "books" | "authors" | "categories" | "works" | "editions";
+/**
+ * Sitemap pages are fixed row-number ranges ((n-1)*PAGE_SIZE, n*PAGE_SIZE]
+ * of one table, so a page reads only its own rows and a book keeps its page.
+ * The page count comes from the table's largest row number (an index
+ * lookup), never from a count over the catalog. Gaps leave a page short,
+ * which sitemaps allow. Categories are few and counted directly.
+ */
+async function pageCount(db: SeoDB, kind: Kind) {
+  if (kind === "categories") {
+    const n = Number(
+      (
+        await db
+          .prepare(
+            `SELECT COUNT(*) n FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id)`,
+          )
+          .first<any>()
+      )?.n || 0,
+    );
+    return Math.max(1, Math.ceil(n / PAGE_SIZE));
+  }
+  const last = Number(
+    (await db.prepare(`SELECT MAX(rowid) n FROM ${PAGED_TABLE[kind]}`).first<any>())?.n || 0,
+  );
+  return Math.max(1, Math.ceil(last / PAGE_SIZE));
 }
-async function typeIndex(
-  request: Request,
-  db: SeoDB,
-  kind: "books" | "authors" | "categories" | "works" | "editions",
-  publicUrl?: string,
-) {
+async function typeIndex(request: Request, db: SeoDB, kind: Kind, publicUrl?: string) {
   const origin = originOf(request, publicUrl),
-    n = await count(db, kind),
-    pages = Math.max(1, Math.ceil(n / PAGE_SIZE));
+    pages = await pageCount(db, kind);
   return sitemapIndex(
     origin,
     Array.from({ length: pages }, (_, i) => `/sitemaps/${kind}/${i + 1}.xml`),
   );
 }
-async function page(
-  request: Request,
-  db: SeoDB,
-  kind: "books" | "authors" | "categories" | "works" | "editions",
-  pageNo: number,
-  publicUrl?: string,
-) {
+async function page(request: Request, db: SeoDB, kind: Kind, pageNo: number, publicUrl?: string) {
   const origin = originOf(request, publicUrl);
-  // Avoid huge OFFSET scans for arbitrary /sitemaps/books/99999.xml bot
-  // probes. Check against the live published-document count first.
-  const totalPages = Math.max(1, Math.ceil((await count(db, kind)) / PAGE_SIZE));
+  // Bot probes like /sitemaps/books/99999.xml stop at the cheap page count.
+  const totalPages = await pageCount(db, kind);
   if (!Number.isSafeInteger(pageNo) || pageNo < 1 || pageNo > totalPages)
     return new Response("Sitemap page not found", {
       status: 404,
       headers: { "cache-control": "public, max-age=900" },
     });
-  const offset = (pageNo - 1) * PAGE_SIZE;
+  const from = (pageNo - 1) * PAGE_SIZE,
+    to = pageNo * PAGE_SIZE;
   let rows: any[] = [];
   if (kind === "books")
     rows = (
       await db
         .prepare(
-          `SELECT p.public_id ref,MAX(p.updated_at,e.updated_at) updated_at FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND p.public_id IS NOT NULL ORDER BY p.id LIMIT ? OFFSET ?`,
+          `SELECT p.public_id ref,MAX(p.updated_at,e.updated_at) updated_at FROM products p JOIN editions e ON e.id=p.edition_id WHERE p.rowid>? AND p.rowid<=? AND p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND p.public_id IS NOT NULL ORDER BY p.rowid`,
         )
-        .bind(PAGE_SIZE, offset)
+        .bind(from, to)
         .all<any>()
     ).results.map((r) => ({
       loc: `/books/${encodeURIComponent(String(r.ref))}`,
@@ -100,9 +108,9 @@ async function page(
     rows = (
       await db
         .prepare(
-          `SELECT w.public_id ref,MAX(w.updated_at) updated_at FROM works w JOIN editions e ON e.work_id=w.id JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND w.canonical_status<>'redirected' AND w.public_id IS NOT NULL GROUP BY w.id,w.public_id ORDER BY w.id LIMIT ? OFFSET ?`,
+          `SELECT w.public_id ref,w.updated_at FROM works w WHERE w.rowid>? AND w.rowid<=? AND w.canonical_status<>'redirected' AND w.public_id IS NOT NULL AND EXISTS(SELECT 1 FROM editions e JOIN products p ON p.edition_id=e.id WHERE e.work_id=w.id AND p.storefront_status='active' AND p.source_name<>'upload') ORDER BY w.rowid`,
         )
-        .bind(PAGE_SIZE, offset)
+        .bind(from, to)
         .all<any>()
     ).results.map((r) => ({
       loc: `/work/${encodeURIComponent(String(r.ref))}`,
@@ -112,9 +120,9 @@ async function page(
     rows = (
       await db
         .prepare(
-          `SELECT e.public_id ref,MAX(e.updated_at,p.updated_at) updated_at FROM editions e JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') AND e.public_id IS NOT NULL GROUP BY e.id,e.public_id ORDER BY e.id LIMIT ? OFFSET ?`,
+          `SELECT e.public_id ref,MAX(e.updated_at,COALESCE((SELECT MAX(p.updated_at) FROM products p WHERE p.edition_id=e.id AND p.storefront_status='active' AND p.source_name<>'upload'),'')) updated_at FROM editions e WHERE e.rowid>? AND e.rowid<=? AND e.release_status IN ('available','preorder') AND e.public_id IS NOT NULL AND EXISTS(SELECT 1 FROM products p WHERE p.edition_id=e.id AND p.storefront_status='active' AND p.source_name<>'upload') ORDER BY e.rowid`,
         )
-        .bind(PAGE_SIZE, offset)
+        .bind(from, to)
         .all<any>()
     ).results.map((r) => ({
       loc: `/edition/${encodeURIComponent(String(r.ref))}`,
@@ -124,9 +132,9 @@ async function page(
     rows = (
       await db
         .prepare(
-          `SELECT c.id,c.slug,MAX(COALESCE(ap.updated_at,c.updated_at)) updated_at FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id AND ec.role='author' JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id LEFT JOIN author_profiles ap ON ap.contributor_id=c.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder') GROUP BY c.id,c.slug ORDER BY c.id LIMIT ? OFFSET ?`,
+          `SELECT c.id,c.slug,COALESCE(ap.updated_at,c.updated_at) updated_at FROM contributors c LEFT JOIN author_profiles ap ON ap.contributor_id=c.id WHERE c.rowid>? AND c.rowid<=? AND EXISTS(SELECT 1 FROM edition_contributors ec JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE ec.contributor_id=c.id AND ec.role='author' AND p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder')) ORDER BY c.rowid`,
         )
-        .bind(PAGE_SIZE, offset)
+        .bind(from, to)
         .all<any>()
     ).results.map((r) => ({
       loc: `/author/${encodeURIComponent(String(r.slug || r.id))}`,
@@ -138,7 +146,7 @@ async function page(
         .prepare(
           `SELECT n.path,n.updated_at FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id) ORDER BY n.path LIMIT ? OFFSET ?`,
         )
-        .bind(PAGE_SIZE, offset)
+        .bind(PAGE_SIZE, from)
         .all<any>()
     ).results.map((r) => ({
       loc: `/ebooks/${String(r.path).split("/").map(encodeURIComponent).join("/")}`,
@@ -148,6 +156,31 @@ async function page(
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${rows.map((r) => `<url><loc>${esc(origin + r.loc)}</loc>${r.lastmod ? `<lastmod>${esc(String(r.lastmod).slice(0, 10))}</lastmod>` : ""}</url>`).join("")}</urlset>`,
   );
 }
+/**
+ * Sitemaps built from the catalog are kept in the edge cache (where the
+ * runtime has one) for their s-maxage, so crawlers re-reading them do not
+ * re-read the catalog. A failed or missing build is never cached.
+ */
+async function edgeCached(request: Request, build: () => Promise<Response>) {
+  const store = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  if (!store || request.method !== "GET") return build();
+  const key = new Request(new URL(request.url).toString(), { method: "GET" });
+  try {
+    const hit = await store.match(key);
+    if (hit) return hit;
+  } catch {
+    // The cache is an optimisation only.
+  }
+  const response = await build();
+  if (response.status === 200)
+    try {
+      await store.put(key, response.clone());
+    } catch {
+      // Serve the fresh document even if it could not be cached.
+    }
+  return response;
+}
+
 export async function handleSeoDocumentRequest(
   request: Request,
   db: SeoDB,
@@ -187,12 +220,13 @@ export async function handleSeoDocumentRequest(
   if (path === "/sitemap.xml") {
     const kinds = ["books", "works", "editions", "authors", "categories"] as const,
       urls = ["/sitemaps/pages.xml"];
-    for (const kind of kinds) {
-      const n = await count(db, kind),
-        pages = Math.max(1, Math.ceil(n / PAGE_SIZE));
-      for (let i = 1; i <= pages; i++) urls.push(`/sitemaps/${kind}/${i}.xml`);
-    }
-    return sitemapIndex(origin, urls);
+    return edgeCached(request, async () => {
+      const counts = await Promise.all(kinds.map((kind) => pageCount(db, kind)));
+      kinds.forEach((kind, k) => {
+        for (let i = 1; i <= counts[k]; i++) urls.push(`/sitemaps/${kind}/${i}.xml`);
+      });
+      return sitemapIndex(origin, urls);
+    });
   }
   if (path === "/sitemaps/pages.xml") {
     const publicPages = [
@@ -215,8 +249,11 @@ export async function handleSeoDocumentRequest(
     );
   }
   const index = path.match(/^\/sitemaps\/(books|works|editions|authors|categories)\.xml$/);
-  if (index) return typeIndex(request, db, index[1] as any, publicUrl);
+  if (index) return edgeCached(request, () => typeIndex(request, db, index[1] as Kind, publicUrl));
   const match = path.match(/^\/sitemaps\/(books|works|editions|authors|categories)\/(\d+)\.xml$/);
-  if (match) return page(request, db, match[1] as any, Number(match[2]), publicUrl);
+  if (match)
+    return edgeCached(request, () =>
+      page(request, db, match[1] as Kind, Number(match[2]), publicUrl),
+    );
   return null;
 }
