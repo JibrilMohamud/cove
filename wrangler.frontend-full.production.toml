@@ -51,6 +51,8 @@ script_name = "cove-legal-authority-production"
 COVE_NATIVE_FRONTEND = "1"
 COVE_NATIVE_THIN_FIRST_PAINT = "1"
 COVE_EDGE_FIRST_PAINT = "1"
+# Signed-out book and category HTML keyed on the owner rights clock (edge Worker only).
+COVE_EDGE_PAGE_CACHE = "1"
 COVE_OWNER_FIRST_PAINT_RPC = "1"
 COVE_OWNER_FIRST_PAINT_TRANSPORT = "fetch"
 FORE_PUBLIC_URL = "https://www.covereads.com"

@@ -42,6 +42,7 @@ jobs:
       - run: node --test scripts/release/release-positive-owner.test.mjs
       - run: node --test scripts/release/territory-term-rules.test.mjs scripts/release/territory-extension.test.mjs scripts/release/build-territory-manifest.test.mjs
       - run: node --no-warnings scripts/test-current-legal-owner-public-domain.mjs
+      - run: node --no-warnings scripts/test-storefront-rights-clock.mjs
       - name: Prove positive owner natively before touching production
         run: |
           npm exec --yes --package=wrangler@4.151.0 -- sh -c 'COVE_MINIFLARE_MODULE="$(dirname "$(command -v wrangler)")/../miniflare" node --no-warnings scripts/release/prove-consolidated-owner-native.mjs --production-positive'

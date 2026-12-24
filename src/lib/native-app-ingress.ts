@@ -8,12 +8,14 @@ import {
 } from "./native-app-api";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { maybeEdgeFirstPaint } from "./edge-first-paint";
+import { edgeCachedPage } from "./edge-page-cache";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
 import { applySecurityHeaders, securityTxt } from "./security-headers";
 
 type Env = NativeAppEnv &
   Parameters<typeof maybeNativeThinFirstPaint>[1] & {
     COVE_EDGE_FIRST_PAINT?: string;
+    COVE_EDGE_PAGE_CACHE?: string;
     ASSETS?: { fetch(request: Request): Promise<Response> };
   };
 
@@ -21,6 +23,9 @@ export async function nativeAppIngress(
   request: Request,
   env: Env,
   fallback: () => Promise<Response>,
+  // Only the public edge Worker passes its context; the full application
+  // Worker behind it never caches pages a second time.
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response> {
   const url = new URL(request.url);
   const seal = (response: Response) => applySecurityHeaders(request, response, env);
@@ -58,5 +63,7 @@ export async function nativeAppIngress(
     // Legacy non-enrolled clients retain their original transient fallback.
     await thin?.body?.cancel();
   }
+  const page = await edgeCachedPage(request, env, ctx, fallback);
+  if (page) return page;
   return fallback();
 }
