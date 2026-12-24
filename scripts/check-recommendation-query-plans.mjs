@@ -242,7 +242,7 @@ try {
   };
   // Independent reads are started together and merged (withRequestReads), so
   // a book page needs few round trips; production adds only longer loops.
-  const TRIP_BUDGET = { "home (visitor)": 18, "home (reader)": 45, discover: 10, "book page": 15 };
+  const TRIP_BUDGET = { "home (visitor)": 12, "home (reader)": 28, discover: 8, "book page": 12 };
   const tripReport = [];
   const failures = [];
   let total = 0,

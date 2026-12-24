@@ -342,6 +342,7 @@ export function withRequestReads<E extends { DB: CatalogDB }>(env: E): E {
     },
   };
   markRequestScoped(wrapped);
+  requestOnce.set(wrapped, new Map());
   return { ...env, DB: wrapped };
 }
 
@@ -620,12 +621,15 @@ async function rankedCandidateIds(db: CatalogDB, territory: string, wanted: numb
     if (found.length) boundary[i] = found[found.length - 1];
     const fresh = [...new Set(found.map((r) => r.id))].filter((id) => !seen.has(id));
     for (const id of fresh) seen.add(id);
-    // CURRENT primary rights check and the true composite key, in bounded chunks.
+    // CURRENT primary rights check and the true composite key, in bounded
+    // chunks read together (one round trip when merged).
+    const checks = [];
     for (let at = 0; at < fresh.length; at += 400) {
       const chunk = fresh.slice(at, at + 400);
-      const live = await db
-        .prepare(
-          `SELECT p.id,COALESCE(rm.trend_score,m.trend_score,d.sales_velocity,0) t,
+      checks.push(
+        db
+          .prepare(
+            `SELECT p.id,COALESCE(rm.trend_score,m.trend_score,d.sales_velocity,0) t,
             COALESCE(rm.popularity_score,m.popularity_score,d.download_count,0) pop,p.updated_at u
           FROM json_each(?) j JOIN products p ON p.id=j.value JOIN editions e ON e.id=p.edition_id
             LEFT JOIN recommendation_item_metrics m ON m.product_id=p.id
@@ -636,9 +640,12 @@ async function rankedCandidateIds(db: CatalogDB, territory: string, wanted: numb
             AND e.release_status IN ('available','preorder')
             AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa
               WHERE rpa.product_id=p.id AND rpa.territory_code=upper(?))`,
-        )
-        .bind(JSON.stringify(chunk), territory, territory)
-        .all<{ id: string; t: number; pop: number; u: string }>();
+          )
+          .bind(JSON.stringify(chunk), territory, territory)
+          .all<{ id: string; t: number; pop: number; u: string }>(),
+      );
+    }
+    for (const live of await Promise.all(checks))
       for (const r of live.results)
         ranked.set(String(r.id), {
           id: String(r.id),
@@ -646,11 +653,14 @@ async function rankedCandidateIds(db: CatalogDB, territory: string, wanted: numb
           pop: Number(r.pop),
           u: String(r.u ?? ""),
         });
-    }
   };
   for (;;) {
-    for (let i = 0; i < sources.length; i++)
-      if (boundary[i] === null && !done[i]) await readPage(i);
+    // The first page of every source is read together: the reads are
+    // independent, and the ranked result is a set ordered by byRank, so the
+    // order the pages arrive in does not change it.
+    await Promise.all(
+      sources.map((_, i) => (boundary[i] === null && !done[i] ? readPage(i) : null)),
+    );
     const open = sources.map((_, i) => i).filter((i) => !done[i] && boundary[i]);
     const sorted = [...ranked.values()].sort(byRank);
     // Highest key any unread book could still have (strictly below its source's boundary).
@@ -858,8 +868,29 @@ export async function rebuildUserFeatures(db: CatalogDB, userId: string) {
   return { userId, features: rows.length, disabled: false };
 }
 
-async function userFeatures(db: CatalogDB, userId: string | null) {
-  if (!userId) return [] as FeatureRow[];
+/**
+ * One load per request for work that writes (a feature rebuild): requests
+ * that start it side by side share it instead of each rebuilding. Outside a
+ * request (a long-lived binding) it simply runs.
+ */
+const requestOnce = new WeakMap<object, Map<string, Promise<unknown>>>();
+function oncePerRequest<T>(db: CatalogDB, key: string, load: () => Promise<T>): Promise<T> {
+  const shared = requestOnce.get(db);
+  if (!shared) return load();
+  const known = shared.get(key) as Promise<T> | undefined;
+  if (known) return known;
+  const started = load();
+  shared.set(key, started);
+  started.catch(() => shared.delete(key));
+  return started;
+}
+
+function userFeatures(db: CatalogDB, userId: string | null): Promise<FeatureRow[]> {
+  if (!userId) return Promise.resolve([] as FeatureRow[]);
+  return oncePerRequest(db, `userFeatures:${userId}`, () => loadUserFeatures(db, userId));
+}
+
+async function loadUserFeatures(db: CatalogDB, userId: string) {
   const privacy = await recommendationPrivacy(db, userId);
   if (!privacy.personalizationEnabled || !privacy.activityPersonalizationEnabled) return [];
   let rows = await db
@@ -2339,241 +2370,269 @@ async function augmentMeta(db: CatalogDB, candidates: Candidate[]) {
     }));
 }
 
+/** Loads every rail's books together, after the rails are chosen. */
+async function hydrateRailBooks(db: CatalogDB, rails: RecommendationRail[]) {
+  const productIds = uniq(rails.flatMap((r) => r.items.map((x) => String(x.productId))));
+  const books = (
+    await Promise.all(chunk(productIds, 100).map((ids) => canonicalBooksByProductIds(db, ids)))
+  ).flat();
+  const byId = new Map(books.map((b) => [String(b.productId), b]));
+  for (const rail of rails)
+    rail.books = rail.items
+      .map((x) => byId.get(String(x.productId)))
+      .filter(Boolean) as CatalogBook[];
+}
+
 export async function homeRecommendations(
   requestEnv: RecommendationEnv,
   opts: { userId: string | null; visitorId: string; territory: string; limit?: number },
 ) {
   const env = withRequestReads(requestEnv);
-  const limit = Math.max(4, Math.min(20, opts.limit || 12)),
-    privacy = await recommendationPrivacy(env.DB, opts.userId),
-    personalized = !!opts.userId && privacy.personalizationEnabled,
-    model = await activeModel(env.DB);
-  const base = await candidatePool(env, {
+  deferRequestLogs(env.DB);
+  const limit = Math.max(4, Math.min(20, opts.limit || 12));
+  // Lookups that do not depend on each other start together, so their reads
+  // share round trips (withRequestReads merges reads issued together).
+  const editorialPending = editorialCandidates(env.DB).then((c) => augmentMeta(env.DB, c));
+  editorialPending.catch(() => undefined);
+  // Warms the request's experiment read; every rail reuses it.
+  activeRecommendationExperiment(env.DB, "home:recommended", opts.userId || opts.visitorId).catch(
+    () => undefined,
+  );
+  const [privacy, model] = await Promise.all([
+    recommendationPrivacy(env.DB, opts.userId),
+    activeModel(env.DB),
+  ]);
+  const personalized = !!opts.userId && privacy.personalizationEnabled;
+  // Reader-only sources are read only once personalization is known to be on.
+  const personal = <T>(load: () => Promise<T>, empty: T) =>
+    personalized ? load() : Promise.resolve(empty);
+  const noCandidates = [] as Candidate[];
+  const anchorPending = personal(() => recentAnchor(env.DB, opts.userId), null);
+  const ratingPending = personal(() => ratedAnchor(env.DB, opts.userId), null);
+  const relatedTo = async (anchor: string | null, mode: "because-read" | "because-rated") => {
+    if (!anchor) return null;
+    const [pool, metas] = await Promise.all([
+      candidatePool(env, {
+        userId: opts.userId,
+        territory: opts.territory,
+        anchorProductId: anchor,
+        mode,
+        model,
+      }),
+      productMeta(env.DB, [anchor]),
+    ]);
+    return { anchor, pool, meta: metas.get(anchor) };
+  };
+  const [base, read, rated, series, followed, drops, reread, editorial] = await Promise.all([
+    candidatePool(env, {
       userId: personalized ? opts.userId : null,
       territory: opts.territory,
       mode: "home",
       model,
     }),
-    rails: RecommendationRail[] = [],
+    anchorPending.then((anchor) => relatedTo(anchor, "because-read")),
+    Promise.all([anchorPending, ratingPending]).then(([anchor, rating]) =>
+      rating && rating !== anchor ? relatedTo(rating, "because-rated") : null,
+    ),
+    personal(
+      () => continueSeriesCandidates(env.DB, opts.userId).then((c) => augmentMeta(env.DB, c)),
+      noCandidates,
+    ),
+    personal(
+      () => followedAuthorCandidates(env.DB, opts.userId).then((c) => augmentMeta(env.DB, c)),
+      noCandidates,
+    ),
+    personal(
+      () => wishlistDropCandidates(env.DB, opts.userId).then((c) => augmentMeta(env.DB, c)),
+      noCandidates,
+    ),
+    personal(
+      () => rereadCandidates(env.DB, opts.userId).then((c) => augmentMeta(env.DB, c)),
+      noCandidates,
+    ),
+    editorialPending,
+  ]);
+  const becauseCandidates = (pool: { candidates: Candidate[] }) =>
+    pool.candidates.filter(
+      (x) =>
+        x.sources.has("content") ||
+        x.sources.has("profile-neighbor") ||
+        x.sources.has("collaborative") ||
+        x.sources.has("co-listed") ||
+        x.sources.has("external-candidate"),
+    );
+  const readCandidates = read ? becauseCandidates(read.pool) : noCandidates,
+    ratedCandidates = rated ? becauseCandidates(rated.pool) : noCandidates,
+    favorite = base.candidates.filter((x) => x.sources.has("affinity")),
+    trendingRanked = base.candidates
+      .filter((x) => x.meta?.trend && x.meta.trend > 0)
+      .sort((a, b) => (b.meta?.trend || 0) - (a.meta?.trend || 0)),
+    trending = trendingRanked.length ? trendingRanked : base.candidates;
+  // Rights for every rail's candidates in one check (eligibility is per book).
+  const allowed = await eligibleRecommendationIds(
+    env.DB,
+    [
+      ...base.candidates,
+      ...readCandidates,
+      ...ratedCandidates,
+      ...series,
+      ...followed,
+      ...drops,
+      ...reread,
+      ...editorial,
+    ].map((c) => c.productId),
+    opts.territory,
+    opts.userId,
+  );
+  const rails: RecommendationRail[] = [],
     used = new Set<string>();
   const add = async (promise: Promise<RecommendationRail | null>) => {
     const rail = await promise;
     if (!rail) return;
     rails.push(rail);
-    for (const book of rail.books) if (book.productId) used.add(String(book.productId));
+    for (const item of rail.items) used.add(String(item.productId));
+  };
+  const shared = {
+    userId: opts.userId,
+    visitorId: opts.visitorId,
+    territory: opts.territory,
+    model,
+    excludeProductIds: used,
+    allowed,
+    deferBooks: true,
   };
   await add(
     makeRail(env, {
+      ...shared,
       key: "recommended-for-you",
       title: personalized ? "Recommended for you" : "Widely read classics",
       subtitle: personalized
         ? "Blended from your reading, ratings, series and authors, and books like them"
         : "Ranked by Project Gutenberg readership and catalog quality",
       surface: "home:recommended",
-      userId: opts.userId,
-      visitorId: opts.visitorId,
-      territory: opts.territory,
       candidates: base.candidates,
       limit,
       personalized,
-      model,
       telemetry: base.telemetry,
-      excludeProductIds: used,
     }),
   );
-  const anchor = personalized ? await recentAnchor(env.DB, opts.userId) : null;
-  if (anchor) {
-    const related = await candidatePool(env, {
-      userId: opts.userId,
-      territory: opts.territory,
-      anchorProductId: anchor,
-      mode: "because-read",
-      model,
-    });
-    const aMeta = (await productMeta(env.DB, [anchor])).get(anchor);
+  if (read)
     await add(
       makeRail(env, {
+        ...shared,
         key: "because-you-read",
-        title: aMeta ? `Because you read ${aMeta.title}` : "Because of your recent reading",
+        title: read.meta ? `Because you read ${read.meta.title}` : "Because of your recent reading",
         surface: "home:because-read",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
-        anchorProductId: anchor,
-        candidates: related.candidates.filter(
-          (x) =>
-            x.sources.has("content") ||
-            x.sources.has("profile-neighbor") ||
-            x.sources.has("collaborative") ||
-            x.sources.has("co-listed") ||
-            x.sources.has("external-candidate"),
-        ),
+        anchorProductId: read.anchor,
+        candidates: readCandidates,
         limit,
         personalized: true,
-        model,
-        telemetry: related.telemetry,
-        excludeProductIds: used,
+        telemetry: read.pool.telemetry,
       }),
     );
-  }
-  const ratingAnchor = personalized ? await ratedAnchor(env.DB, opts.userId) : null;
-  if (ratingAnchor && ratingAnchor !== anchor) {
-    const related = await candidatePool(env, {
-      userId: opts.userId,
-      territory: opts.territory,
-      anchorProductId: ratingAnchor,
-      mode: "because-rated",
-      model,
-    });
-    const aMeta = (await productMeta(env.DB, [ratingAnchor])).get(ratingAnchor);
+  if (rated)
     await add(
       makeRail(env, {
+        ...shared,
         key: "because-you-rated",
-        title: aMeta
-          ? `Because you rated ${aMeta.title} highly`
+        title: rated.meta
+          ? `Because you rated ${rated.meta.title} highly`
           : "Because of a book you rated highly",
         surface: "home:because-rated",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
-        anchorProductId: ratingAnchor,
-        candidates: related.candidates.filter(
-          (x) =>
-            x.sources.has("content") ||
-            x.sources.has("profile-neighbor") ||
-            x.sources.has("collaborative") ||
-            x.sources.has("co-listed") ||
-            x.sources.has("external-candidate"),
-        ),
+        anchorProductId: rated.anchor,
+        candidates: ratedCandidates,
         limit,
         personalized: true,
-        model,
-        telemetry: related.telemetry,
-        excludeProductIds: used,
+        telemetry: rated.pool.telemetry,
       }),
     );
-  }
   if (personalized) {
-    const series = await augmentMeta(env.DB, await continueSeriesCandidates(env.DB, opts.userId));
     await add(
       makeRail(env, {
+        ...shared,
         key: "continue-series",
         title: "Continue a series",
         surface: "home:series",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
         candidates: series,
         limit: Math.min(8, limit),
         personalized: true,
-        model,
-        excludeProductIds: used,
         excludeOwned: true,
       }),
     );
-    const followed = await augmentMeta(env.DB, await followedAuthorCandidates(env.DB, opts.userId));
     await add(
       makeRail(env, {
+        ...shared,
         key: "followed-authors",
         title: "New from authors you follow",
         surface: "home:followed",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
         candidates: followed,
         limit,
         personalized: true,
-        model,
-        excludeProductIds: used,
         excludeOwned: true,
       }),
     );
-    const drops = await augmentMeta(env.DB, await wishlistDropCandidates(env.DB, opts.userId));
     await add(
       makeRail(env, {
+        ...shared,
         key: "wishlist-price-drops",
         title: "Price drops from your wishlist",
         surface: "home:wishlist-drops",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
         candidates: drops,
         limit,
         personalized: true,
-        model,
-        excludeProductIds: used,
       }),
     );
-    const reread = await augmentMeta(env.DB, await rereadCandidates(env.DB, opts.userId));
     await add(
       makeRail(env, {
+        ...shared,
         key: "reread",
         title: "Worth reading again",
         surface: "home:reread",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
         candidates: reread,
         limit: Math.min(8, limit),
         personalized: true,
-        model,
-        excludeProductIds: used,
       }),
     );
-    const favorite = base.candidates.filter((x) => x.sources.has("affinity"));
     await add(
       makeRail(env, {
+        ...shared,
         key: "favorite-genres",
         title: "Popular in your favorite genres",
         surface: "home:favorites",
-        userId: opts.userId,
-        visitorId: opts.visitorId,
-        territory: opts.territory,
         candidates: favorite,
         limit,
         personalized: true,
-        model,
         telemetry: base.telemetry,
-        excludeProductIds: used,
       }),
     );
   }
-  const trending = base.candidates
-    .filter((x) => x.meta?.trend && x.meta.trend > 0)
-    .sort((a, b) => (b.meta?.trend || 0) - (a.meta?.trend || 0));
   await add(
     makeRail(env, {
+      ...shared,
       key: "trending",
       title: "Trending now",
       surface: "home:trending",
-      userId: opts.userId,
-      visitorId: opts.visitorId,
-      territory: opts.territory,
-      candidates: trending.length ? trending : base.candidates,
+      candidates: trending,
       limit,
       personalized: false,
-      model,
       telemetry: base.telemetry,
-      excludeProductIds: used,
     }),
   );
-  const editorial = await augmentMeta(env.DB, await editorialCandidates(env.DB));
   await add(
     makeRail(env, {
+      ...shared,
       key: "editors-picks",
       title: "Cove editors recommend",
       surface: "home:editorial",
-      userId: opts.userId,
-      visitorId: opts.visitorId,
-      territory: opts.territory,
       candidates: editorial,
       limit,
       personalized: false,
-      model,
-      excludeProductIds: used,
       excludeOwned: true,
     }),
   );
+  // Every rail's books in one read (at most 100 ids per read).
+  await hydrateRailBooks(env.DB, rails);
+  await flushRequestLogs(env.DB);
   return {
     rails,
     personalization: {
@@ -2747,15 +2806,7 @@ export async function bookRecommendations(
     );
   }
   // Every rail's books in one read (at most 100 ids per read).
-  const productIds = uniq(rails.flatMap((r) => r.items.map((x) => String(x.productId))));
-  const books = (
-    await Promise.all(chunk(productIds, 100).map((ids) => canonicalBooksByProductIds(env.DB, ids)))
-  ).flat();
-  const byId = new Map(books.map((b) => [String(b.productId), b]));
-  for (const rail of rails)
-    rail.books = rail.items
-      .map((x) => byId.get(String(x.productId)))
-      .filter(Boolean) as CatalogBook[];
+  await hydrateRailBooks(env.DB, rails);
   await flushRequestLogs(env.DB);
   return { rails, model: { key: model.key, version: model.version, algorithm: model.algorithm } };
 }
