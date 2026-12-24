@@ -28,6 +28,25 @@ import {
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(
   process.env.COVE_MINIFLARE_MODULE || "miniflare",
 );
+// One statement per entry, as D1 batches need: trigger bodies keep their
+// inner semicolons, comments are dropped.
+function sqlStatements(text) {
+  const out = [];
+  let current = "";
+  let depth = 0;
+  for (const line of text.split("\n")) {
+    if (/^\s*--/.test(line) || !line.trim()) continue;
+    current += line + "\n";
+    if (/^\s*BEGIN\s*$/i.test(line)) depth++;
+    if (/^\s*END;\s*$/i.test(line)) depth--;
+    if (depth === 0 && /;\s*$/.test(line)) {
+      out.push(current.trim().replace(/;$/, ""));
+      current = "";
+    }
+  }
+  assert.equal(current.trim(), "", "unterminated SQL statement");
+  return out;
+}
 const root = mkdtempSync(join(tmpdir(), "cove-native-schedules-"));
 const raw = new DatabaseSync(":memory:");
 const primary = "969f1ea0-5f57-4f3a-aa25-9c74e58f5af3";
@@ -839,6 +858,38 @@ try {
       );
       const tooMany = Array.from({ length: 301 }, (_, i) => String(i + 1)).join(",");
       assert.equal((await crawler("/api/fore/covers/eligibility?ids=" + tooMany)).status, 400);
+      // The edge page cache's rights clock answers through the real owner and
+      // its SQLite triggers: uncacheable until the primary revision triggers
+      // exist, then a stable per-territory value that any rights write moves.
+      const rightsClock = async (territory) => {
+        const response = await crawler("/api/fore/storefront/rights-clock", {
+          headers: { "x-cove-client-country": territory, "x-cove-client-ip": "198.51.100.7" },
+        });
+        assert.equal(response.status, 200, await response.clone().text());
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+        return response.json();
+      };
+      assert.equal((await crawler("/api/fore/storefront/rights-clock")).status, 451);
+      assert.deepEqual(await rightsClock("US"), {
+        cacheable: false,
+        territory: "US",
+        reason: "primary_triggers",
+      });
+      const migrate = (file) =>
+        db.batch(sqlStatements(readFileSync(file, "utf8")).map((q) => db.prepare(q)));
+      await migrate("infra/catalog-query/0002_source_revision.sql");
+      await migrate("infra/storefront-rights/0001_rights_revision.sql");
+      const us = await rightsClock("US");
+      assert.equal(us.cacheable, true, JSON.stringify(us));
+      assert.match(us.clock, /^[a-f0-9]{32}$/);
+      assert.equal((await rightsClock("US")).clock, us.clock, "stable while nothing changes");
+      const au = await rightsClock("AU");
+      assert.notEqual(au.clock, us.clock, "territories never share a clock");
+      // Re-applying the rights migration (as when restoring a lost trigger)
+      // moves the primary revision; every territory's clock moves with it.
+      await migrate("infra/storefront-rights/0001_rights_revision.sql");
+      assert.notEqual((await rightsClock("US")).clock, us.clock, "a rights revision moves US");
+      assert.notEqual((await rightsClock("AU")).clock, au.clock, "a rights revision moves AU");
       const noTerritory = await client.fetch(
         "https://fixture.invalid/api/fore/recommendations/home?visitor=" + crypto.randomUUID(),
         { headers: { "x-cove-backend-token": backendToken } },

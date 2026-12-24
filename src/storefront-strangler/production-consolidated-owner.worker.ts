@@ -16,6 +16,11 @@ import {
   recoveryCoverEligibilityPath,
   recoveryCoverPath,
 } from "./production-recovery-cover";
+import {
+  storefrontRightsClock,
+  storefrontRightsClockPath,
+  storefrontRightsClockPublicPath,
+} from "./storefront-rights-clock";
 import { nativeCustomerRequest } from "../lib/native-app-api";
 import { getCanonicalBook } from "../features/fore/catalog-model.server";
 import {
@@ -552,7 +557,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       )
         return refuse();
       if (
-        [recoveryFreePath, recoveryHomepagePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryCoverEligibilityPath, recoveryAudioPath].includes(route) &&
+        [recoveryFreePath, recoveryHomepagePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryCoverEligibilityPath, recoveryAudioPath, storefrontRightsClockPath].includes(route) &&
         new URL(request.url).origin === "https://legal-authority.internal"
       ) {
         try {
@@ -578,6 +583,8 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
           if (route === recoveryCoverEligibilityPath)
             return await recoveryCoverEligibility(env, storage.sql, input);
+          if (route === storefrontRightsClockPath)
+            return recoveryJson(await storefrontRightsClock(env, storage.sql, input));
           return await recoveryGrant(env, storage.sql, input);
         } catch (error) {
           if(route===recoveryHomepagePath){
@@ -962,6 +969,24 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         ctx,
       );
     };
+    // The edge page cache's key. One owner call: the owner refuses it while
+    // serving is not ready, so the separate readiness call is not needed.
+    if (
+      productionServingConfigured(env) &&
+      request.method === "GET" &&
+      new URL(request.url).pathname === storefrontRightsClockPublicPath
+    ) {
+      const territory = recoveryTerritory(request);
+      if (!territory) return recoveryJson({ error: "Storefront territory unavailable." }, 451);
+      try {
+        const response = await ownerCall(env, storefrontRightsClockPath, { territory });
+        if (response.ok) return response;
+        await response.body?.cancel();
+      } catch {
+        // An unavailable owner answers as unavailable; the page renders live.
+      }
+      return recoveryJson({ error: "Rights clock unavailable." }, 503);
+    }
     if (productionServingConfigured(env)) {
       const status = await ownerCall(env, QUARANTINE_STATUS, {});
       if (status.status !== 200 || ((await status.json()) as { ready?: unknown }).ready !== true)

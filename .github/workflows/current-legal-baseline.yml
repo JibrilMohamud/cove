@@ -15,6 +15,15 @@ on:
       - "scripts/test-current-legal-scope-discovery.mjs"
       - "scripts/release/current-legal-baseline.test.mjs"
       - "scripts/release/compile-current-legal-baseline.local.mjs"
+      - "src/storefront-strangler/storefront-rights-clock.ts"
+      - "src/storefront-strangler/production-existing-free-recovery.ts"
+      - "src/storefront-strangler/legal-authority-core.ts"
+      - "src/storefront-strangler/commercial-legal-core.ts"
+      - "src/storefront-strangler/market-authority-core.ts"
+      - "src/storefront-strangler/territory-extension.ts"
+      - "infra/storefront-rights/**"
+      - "infra/catalog-query/0002_source_revision.sql"
+      - "scripts/test-storefront-rights-clock.mjs"
       - ".github/workflows/current-legal-baseline.yml"
   push:
     branches: [main]
@@ -32,6 +41,15 @@ on:
       - "scripts/test-current-legal-scope-discovery.mjs"
       - "scripts/release/current-legal-baseline.test.mjs"
       - "scripts/release/compile-current-legal-baseline.local.mjs"
+      - "src/storefront-strangler/storefront-rights-clock.ts"
+      - "src/storefront-strangler/production-existing-free-recovery.ts"
+      - "src/storefront-strangler/legal-authority-core.ts"
+      - "src/storefront-strangler/commercial-legal-core.ts"
+      - "src/storefront-strangler/market-authority-core.ts"
+      - "src/storefront-strangler/territory-extension.ts"
+      - "infra/storefront-rights/**"
+      - "infra/catalog-query/0002_source_revision.sql"
+      - "scripts/test-storefront-rights-clock.mjs"
       - ".github/workflows/current-legal-baseline.yml"
 permissions:
   contents: read
@@ -49,6 +67,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node scripts/test-current-legal-owner-baseline.mjs
       - run: node scripts/test-current-legal-owner-public-domain.mjs
+      - run: node scripts/test-storefront-rights-clock.mjs
       - run: node scripts/check-legal-inventory-scope-pages.mjs
       - run: node --test scripts/release/public-domain-edition.test.mjs
       - run: node --check scripts/release/compile-current-legal-baseline.local.mjs

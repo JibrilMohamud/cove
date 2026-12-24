@@ -67,12 +67,12 @@ const edgeResult = await build({
     contents: `
       import { nativeAppIngress } from "./src/lib/native-app-ingress";
       export default {
-        fetch(request, env) {
+        fetch(request, env, ctx) {
           return nativeAppIngress(request, env, () => {
             if (typeof env.COVE_APP_FULL?.fetch !== "function")
               return new Response("Application unavailable", { status: 503 });
             return env.COVE_APP_FULL.fetch(request);
-          });
+          }, ctx);
         }
       };
     `,
