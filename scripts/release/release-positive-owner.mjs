@@ -237,9 +237,14 @@ export async function releasePositiveOwner({
     save();
     await pause(15000);
   };
+  // How long the owner held the last successful call. A call refused by a
+  // version that is still propagating does no work on the owner, so neither
+  // that refusal nor the pause before the retry counts.
+  let lastOwnerMs = 0;
   const probe = async (action, value) => {
     if (!control || Date.now() > control.until) await openControl();
     for (let attempt = 0; ; attempt++) {
+      const sent = now();
       const r = await send(VERIFIER_URL + "/cutover", {
         method: "POST",
         headers: { authorization: "Bearer " + nonce, "content-type": "application/json" },
@@ -248,9 +253,13 @@ export async function releasePositiveOwner({
         redirect: "error",
       });
       const x = await r.json().catch(() => ({ error: "non_json_" + r.status }));
-      if (r.status === 200) return x;
+      if (r.status === 200) {
+        lastOwnerMs = now() - sent;
+        return x;
+      }
       // Version propagation can briefly route to the previous verifier.
       if (attempt < 6 && (r.status === 401 || r.status === 404)) {
+        log({ event: "control_propagation_retry", action, status: r.status, attempt: attempt + 1 });
         await pause(10000);
         continue;
       }
@@ -348,12 +357,11 @@ export async function releasePositiveOwner({
     };
     for (let i = 0; i < records.length; i += TERRITORY_PAGE) {
       await ready();
-      const started = now();
       const r = await probe("territory-extension-apply", {
         catalogSha256,
         records: records.slice(i, i + TERRITORY_PAGE),
       });
-      const pageMs = now() - started;
+      const pageMs = lastOwnerMs;
       assert.ok(
         pageMs <= TERRITORY_PAGE_BUDGET_MS,
         "territory_extension_page_too_slow: " + pageMs + "ms at record " + i,
