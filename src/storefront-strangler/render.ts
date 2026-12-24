@@ -33,6 +33,9 @@ const cdnSrcSet = (url: string) => {
   )?.[1];
   return ref ? [240, 480, 720].map((w) => `${cdnCover(ref, w)} ${w}w`).join(", ") : "";
 };
+/** A canonical edition's cover: Cove's own paths and image CDN only. */
+const coveHosted = (url: string) =>
+  /^\/(?!\/)/.test(url) || url.startsWith("https://covers.covereads.com/");
 export function stranglerCover(book: CatalogBook) {
   const ref = String(book.sourceExternalId ?? book.id);
   const canonical = !book.uploaded && book.editionId === "ed_gutenberg_" + ref;
@@ -57,12 +60,15 @@ export function stranglerCover(book: CatalogBook) {
   if (ownerCover && /^[1-9][0-9]{0,9}$/.test(ref)) return cdnCover(ref, 480);
   const original =
     [extracted, bundled, ownerCover, legacy ? `/covers/${ref}.jpg` : "", ...supplied].find(
-      (url) => !!url && (/^\/(?!\/)/.test(url) || /^https:\/\//i.test(url)),
+      (url) =>
+        !!url && (canonical ? coveHosted(url) : /^\/(?!\/)/.test(url) || /^https:\/\//i.test(url)),
     ) || "";
   const raw =
     (canonical || legacy) && /^\/covers\/[0-9]+\.(jpg|png)$/.test(original)
       ? original.replace(/\/([0-9]+)\.(jpg|png)$/, "/thumbs/$1.webp")
       : original;
+  // Metadata never becomes executable markup, even on an isolated experiment.
+  if (canonical) return coveHosted(raw) ? raw : "";
   // Metadata never becomes executable markup, even on an isolated experiment.
   if (/^\/(?!\/)/.test(raw) || /^https:\/\//i.test(raw)) return raw;
   return "";
@@ -79,13 +85,18 @@ function card(book: CatalogBook, index: number, origin: string) {
       : url;
   const cover = resolveCover(stranglerCover(book));
   const cdn = /^https:\/\/covers\.covereads\.com\//.test(cover);
+  const canonical =
+    !book.uploaded && book.editionId === "ed_gutenberg_" + String(book.sourceExternalId ?? book.id);
   // Behind a CDN cover only the owner's rights-checked route may stand in.
   const alternatives = (
     cdn
       ? [book.formats?.["image/webp"]]
       : [book.formats?.["image/jpeg"], book.formats?.["image/png"], book.formats?.["image/webp"]]
   )
-    .filter((url): url is string => !!url && (/^\/(?!\/)/.test(url) || /^https:\/\//i.test(url)))
+    .filter(
+      (url): url is string =>
+        !!url && (canonical ? coveHosted(url) : /^\/(?!\/)/.test(url) || /^https:\/\//i.test(url)),
+    )
     .map(resolveCover)
     .filter((url) => url !== cover);
   const authors =

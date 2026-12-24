@@ -115,7 +115,7 @@ async function token(overrides = {}) {
   return head + "." + b64(signature);
 }
 
-const owner = { clock: "a".repeat(24), covers: {}, calls: 0, down: false };
+const owner = { clock: "a".repeat(24), covers: {}, calls: 0, down: false, asked: [] };
 const purges = [];
 let purgeFails = false;
 globalThis.fetch = async (input, init = {}) => {
@@ -126,6 +126,7 @@ globalThis.fetch = async (input, init = {}) => {
     owner.calls++;
     if (owner.down) return new Response("", { status: 400 });
     const ids = (url.searchParams.get("ids") || "").split(",").filter(Boolean);
+    owner.asked.push(...ids);
     assert.ok(ids.length <= 300, "eligibility batches stay within the owner's cap");
     const covers = Object.fromEntries(
       ids.filter((id) => owner.covers[id]).map((id) => [id, owner.covers[id]]),
@@ -309,10 +310,15 @@ assert.deepEqual(result.published, ["84"]);
 purges.length = 0;
 for (const broken of [Buffer.from("xx"), Buffer.concat([bundle([b]), Buffer.from("!")])])
   assert.equal((await call("/publish", { method: "POST", body: broken })).status, 400);
+owner.asked.length = 0;
 assert.deepEqual(
   (await jsonCall("/candidates")).items,
   [],
   "published covers are not planned again",
+);
+assert.ok(
+  !owner.asked.includes("1342") && !owner.asked.includes("84"),
+  "the scan does not re-check rights for covers already published",
 );
 
 // ------------------------------------------------------------------ watcher

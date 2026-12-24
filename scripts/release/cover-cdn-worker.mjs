@@ -31,6 +31,9 @@ const WORKFLOW = "JibrilMohamud/cove/.github/workflows/cove-cover-cdn.yml@refs/h
 const SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const LEASE_MS = 14 * 60 * 1000;
 const ELIGIBILITY_BATCH = 300;
+/** Breathing room between rights batches: the owner's database also serves
+ * the storefront, and a back-to-back stream of checks starves it. */
+const ELIGIBILITY_PAUSE_MS = 150;
 const MAX_PUBLISH_IDS = 25;
 const MAX_VARIANT_BYTES = 400 * 1024;
 const MASS_WITHDRAWAL_SHARE = 0.1;
@@ -178,6 +181,7 @@ export async function eligibility(env, ids) {
 async function eligibilityMany(env, ids, clock) {
   const covers = {};
   for (let i = 0; i < ids.length; i += ELIGIBILITY_BATCH) {
+    if (i) await sleep(ELIGIBILITY_PAUSE_MS);
     const answer = await eligibility(env, ids.slice(i, i + ELIGIBILITY_BATCH));
     if (clock && answer.clock !== clock) throw new StageError("rights_clock_moved", 409);
     clock = answer.clock;
@@ -300,11 +304,28 @@ async function candidates(env, cursor, shard) {
   }
   const ids = [...found.keys()];
   const blocked = await blockedIds(env);
-  const { clock, covers } = ids.length
-    ? await eligibilityMany(env, ids)
+  // A cover already published from one of these source covers needs no new
+  // rights check here: keeping published covers eligible is the watcher's
+  // job. This keeps the daily scan from re-checking every title against the
+  // owner's database, which is shared with the storefront.
+  const unpublished = [];
+  for (let i = 0; i < ids.length; i += 50)
+    unpublished.push(
+      ...(
+        await Promise.all(
+          ids.slice(i, i + 50).map(async (id) => {
+            const marker = await env.PUBLIC.head(variantKey(id, MARKER_WIDTH));
+            const asset = marker?.customMetadata?.["asset-sha256"];
+            return asset && found.get(id).includes(asset) ? null : id;
+          }),
+        )
+      ).filter(Boolean),
+    );
+  const { clock, covers } = unpublished.length
+    ? await eligibilityMany(env, unpublished)
     : await eligibility(env, []);
   const items = [];
-  const eligibleIds = ids.filter(
+  const eligibleIds = unpublished.filter(
     (id) => covers[id] && found.get(id).includes(covers[id]) && !blocked.has(id),
   );
   for (let i = 0; i < eligibleIds.length; i += 50) {

@@ -37,11 +37,20 @@ try {
     },
   };
   assert.equal(coverOf(sample), sample.formats["image/webp"]);
-  assert.deepEqual(coverCandidates(sample), [
-    sample.formats["image/webp"],
-    "/covers/1000.png",
-    sample.formats["image/jpeg"],
-  ]);
+  // A canonical edition never hotlinks a third-party cover.
+  assert.deepEqual(coverCandidates(sample), [sample.formats["image/webp"], "/covers/1000.png"]);
+  const unstored = {
+    id: "4274",
+    publicProductId: "prd_unstored",
+    sourceExternalId: "4274",
+    editionId: "ed_gutenberg_4274",
+    formats: { "image/jpeg": "https://www.gutenberg.org/cache/epub/4274/pg4274.cover.medium.jpg" },
+  };
+  assert.deepEqual(
+    coverCandidates(unstored),
+    [],
+    "no gutenberg.org hotlink: the fallback art shows",
+  );
   assert.equal(coverOf({ ...sample, editionId: "ed_other_1000" }), sample.formats["image/jpeg"]);
   const laterPage = {
     id: "prd_page_two",
