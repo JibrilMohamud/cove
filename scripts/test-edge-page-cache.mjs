@@ -221,6 +221,82 @@ try {
   await settle();
   assert.equal(res.status, 503);
   assert.equal(store.size, 0);
+  // The owner object's direct read is used first; the owner Worker route only
+  // while a live owner predates the method.
+  {
+    store.clear();
+    html = bookHtml;
+    renderHeaders = { "content-type": "text/html; charset=utf-8" };
+    const direct = { calls: [], answer: null, error: null };
+    const object = {
+      async storefrontRightsClockV1(territory) {
+        direct.calls.push(territory);
+        if (direct.error) throw direct.error;
+        return direct.answer?.(territory);
+      },
+    };
+    const directEnv = {
+      ...env,
+      COVE_SHELF_AUTHORITY: {
+        getByName(name) {
+          assert.equal(name, "cove-staged-legal-global-v1");
+          return object;
+        },
+      },
+    };
+    direct.answer = (territory) => ({
+      cacheable: true,
+      territory,
+      clock: "d".repeat(32),
+      primaryMs: 31,
+    });
+    owner.calls.length = 0;
+    res = await run(page("/book/1342"), { env: directEnv });
+    assert.equal(owner.calls.length, 0, "no owner Worker call on the direct path");
+    assert.deepEqual(direct.calls, ["US", "US"], "clock read before and after render");
+    assert.match(
+      res.headers.get("server-timing"),
+      /cove_clock_direct;dur=[0-9.]+, cove_clock_primary;dur=31\.0/,
+    );
+    assert.match([...store.keys()][0], /\/d{32}\/book\/1342$/);
+    const rendered = renders;
+    res = await run(page("/book/1342"), { env: directEnv });
+    assert.equal(renders, rendered, "hit through the direct clock");
+    // An owner without the method: fall back to the owner Worker route.
+    direct.error = new TypeError(
+      'The RPC receiver does not implement the method "storefrontRightsClockV1".',
+    );
+    res = await run(page("/book/1342"), { env: directEnv });
+    assert.ok(owner.calls.length > 0, "fallback to the owner Worker route");
+    // A refusal, another territory's clock or a failure: rendered live, no fallback.
+    for (const [label, setup] of [
+      ["refused", () => ((direct.error = null), (direct.answer = () => null))],
+      [
+        "other territory",
+        () => (
+          (direct.error = null),
+          (direct.answer = () => ({ cacheable: true, territory: "AU", clock: "e".repeat(32) }))
+        ),
+      ],
+      [
+        "uncacheable",
+        () => (
+          (direct.error = null),
+          (direct.answer = (t) => ({ cacheable: false, territory: t, reason: "timed_rights" }))
+        ),
+      ],
+      ["failure", () => (direct.error = new Error("owner overloaded"))],
+    ]) {
+      setup();
+      store.clear();
+      owner.calls.length = 0;
+      res = await run(page("/book/1342"), { env: directEnv });
+      assert.equal(res.status, 200, label);
+      assert.match(res.headers.get("server-timing"), /cove_edge_page_bypass/, label);
+      assert.equal(owner.calls.length, 0, label + ": no fallback");
+      assert.equal(store.size, 0, label);
+    }
+  }
   console.log(
     "PASS: edge page cache reuses only complete signed-out pages under the current rights clock",
   );

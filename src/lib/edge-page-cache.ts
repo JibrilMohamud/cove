@@ -31,7 +31,55 @@ type PageCache = {
   match(request: Request): Promise<Response | undefined>;
   put(request: Request, response: Response): Promise<void>;
 };
-export type EdgePageCacheEnv = NativeAppEnv & { COVE_EDGE_PAGE_CACHE?: string };
+export type EdgePageCacheEnv = NativeAppEnv & {
+  COVE_EDGE_PAGE_CACHE?: string;
+  COVE_SHELF_AUTHORITY?: unknown;
+};
+type ClockBody = { cacheable?: unknown; territory?: unknown; clock?: unknown; primaryMs?: unknown };
+const OWNER_OBJECT = "cove-staged-legal-global-v1";
+
+function validClock(body: ClockBody | null, country: string) {
+  return !!body &&
+    body.cacheable === true &&
+    body.territory === country &&
+    typeof body.clock === "string" &&
+    /^[a-f0-9]{32}$/.test(body.clock)
+    ? body.clock
+    : null;
+}
+
+/**
+ * The owner object's direct read: no owner Worker start on the way. Returns
+ * undefined only when the live owner predates the method (rolling release),
+ * so the caller falls back to the HTTP route.
+ */
+async function directRightsClock(
+  env: EdgePageCacheEnv,
+  country: string,
+  trace?: string[],
+): Promise<string | null | undefined> {
+  const binding = env.COVE_SHELF_AUTHORITY as
+    | { getByName?(name: string): { storefrontRightsClockV1(t: string): Promise<unknown> } }
+    | undefined;
+  if (typeof binding?.getByName !== "function") return undefined;
+  const started = performance.now();
+  try {
+    const body = (await binding
+      .getByName(OWNER_OBJECT)
+      .storefrontRightsClockV1(country)) as ClockBody | null;
+    trace?.push(`cove_clock_direct;dur=${(performance.now() - started).toFixed(1)}`);
+    if (typeof body?.primaryMs === "number" && Number.isFinite(body.primaryMs))
+      trace?.push(`cove_clock_primary;dur=${body.primaryMs.toFixed(1)}`);
+    return validClock(body, country);
+  } catch (error) {
+    if (
+      error instanceof TypeError &&
+      error.message === 'The RPC receiver does not implement the method "storefrontRightsClockV1".'
+    )
+      return undefined;
+    return null;
+  }
+}
 
 export function edgePageKind(url: URL): "book" | "category" | null {
   if (url.search) return null;
@@ -65,6 +113,8 @@ async function rightsClock(
   signal: AbortSignal | null,
   trace?: string[],
 ): Promise<string | null> {
+  const direct = await directRightsClock(env, client.country, trace);
+  if (direct !== undefined) return direct;
   try {
     const response = await env.COVE_FRONTEND_OWNER!.fetch(
       new Request(canonicalAppOrigin + "/api/fore/storefront/rights-clock", {
