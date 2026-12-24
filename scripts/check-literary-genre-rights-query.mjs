@@ -14,7 +14,9 @@ const isolated = file
     "async function rightsExactTaxonomyCandidates(",
     "export async function rightsExactTaxonomyCandidates(",
   );
-const compiled = await transform(isolated, { loader: "ts", format: "esm" });
+// The walk batches each round's genre pages with the shared batching helper.
+const helper = fs.readFileSync("src/features/fore/d1-batched-reads.ts", "utf8");
+const compiled = await transform(helper + "\n" + isolated, { loader: "ts", format: "esm" });
 const { rightsExactTaxonomyCandidates } = await import(
   "data:text/javascript;base64," + Buffer.from(compiled.code).toString("base64")
 );
@@ -70,6 +72,8 @@ function adapter(log) {
               `Full scan: ${row.detail}`,
             );
           return {
+            sql: statement,
+            params,
             async first() {
               log.push("first");
               return db.prepare(statement).get(...params);
@@ -81,6 +85,10 @@ function adapter(log) {
           };
         },
       };
+    },
+    async batch(statements) {
+      log.push("batch");
+      return statements.map((st) => ({ results: db.prepare(st.sql).all(...st.params) }));
     },
   };
 }
@@ -98,6 +106,7 @@ await checkMarket("GB", 2);
 // to zero candidates: the walk reads one more bounded page.
 db.prepare("UPDATE rights_grants SET status='revoked' WHERE edition_id<=?").run("book-0250");
 await checkMarket("US", 5);
+
 // Two genres walked together, one small: still the exact first 60.
 const tax2 = db.prepare("INSERT INTO edition_taxonomy_nodes VALUES (?,'genre-2',1)");
 for (const n of [5, 260, 261, 900]) tax2.run("book-" + String(n).padStart(4, "0"));
@@ -113,6 +122,37 @@ for (const n of [5, 260, 261, 900]) tax2.run("book-" + String(n).padStart(4, "0"
     .all()
     .map((r) => r.id);
   assert.deepEqual(actual, expected, "two genres");
+}
+// Several genres: each round reads every open genre's page in one batch and
+// checks the round's editions in one query, and the result is still exactly
+// the first 60 eligible books across the genres.
+const taxMany = db.prepare("INSERT INTO edition_taxonomy_nodes VALUES (?,?,1)");
+for (let n = 1; n <= 1160; n++) {
+  const id = "book-" + String(n).padStart(4, "0");
+  if (n % 2 === 0) taxMany.run(id, "genre-4");
+  if (n % 3 === 0) taxMany.run(id, "genre-5");
+}
+const multiReference = db.prepare(`
+ SELECT DISTINCT p.id FROM edition_taxonomy_nodes e
+ JOIN products p ON p.edition_id=e.edition_id
+ WHERE e.taxonomy_node_id IN (?,?,?) AND e.confidence>=0.25
+ AND p.storefront_status='active'
+ AND EXISTS(SELECT 1 FROM retail_product_availability a
+ WHERE a.product_id=p.id AND a.territory_code=upper(?))
+ ORDER BY p.id LIMIT 60`);
+for (const [market, expectedCalls] of [
+  ["US", ["first", "batch", "all", "batch", "all"]],
+  ["CA", ["first", "all"]],
+]) {
+  const calls = [];
+  const genres = ["genre-1", "genre-4", "genre-5"];
+  const actual = await rightsExactTaxonomyCandidates(adapter(calls), genres, market);
+  assert.deepEqual(
+    actual,
+    multiReference.all(...genres, market).map((r) => r.id),
+    "Exact ordered rights differ across genres for " + market,
+  );
+  assert.deepEqual(calls, expectedCalls, "Genre pages must be read one batch per round");
 }
 // Nearly everything unavailable: bounded best effort, never the whole genre.
 db.prepare("UPDATE rights_grants SET status='revoked'").run();
