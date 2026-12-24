@@ -793,6 +793,32 @@ try {
             assert.ok(rail.items.some((item) => item.productId === book.productId));
           }
       }
+      // Crawler documents are served (not held by the rights gate): the
+      // same bytes for everyone, read-only, exact paths without a query.
+      const crawler = (path, init = {}) =>
+        client.fetch("https://fixture.invalid" + path, {
+          ...init,
+          headers: { "x-cove-backend-token": backendToken, ...(init.headers || {}) },
+        });
+      const robots = await crawler("/robots.txt");
+      assert.equal(robots.status, 200, await robots.clone().text());
+      assert.match(await robots.text(), /Sitemap: .*\/sitemap\.xml/);
+      const index = await crawler("/sitemap.xml");
+      assert.equal(index.status, 200, await index.clone().text());
+      assert.match(await index.text(), /<sitemapindex[\s\S]*\/sitemaps\/categories\//);
+      for (const path of [
+        "/sitemaps/pages.xml",
+        "/sitemaps/categories/1.xml",
+        "/sitemaps/books/1.xml",
+      ]) {
+        const document = await crawler(path);
+        assert.equal(document.status, 200, path + ": " + (await document.clone().text()));
+        assert.match(await document.text(), /<urlset/);
+      }
+      assert.equal((await crawler("/sitemap.xml", { method: "HEAD" })).status, 200);
+      assert.notEqual((await crawler("/sitemap.xml?x=1")).status, 200, "no query strings");
+      assert.notEqual((await crawler("/sitemap.xml", { method: "POST" })).status, 200);
+      assert.notEqual((await crawler("/sitemaps/secret.xml")).status, 200, "exact paths only");
       const noTerritory = await client.fetch(
         "https://fixture.invalid/api/fore/recommendations/home?visitor=" + crypto.randomUUID(),
         { headers: { "x-cove-backend-token": backendToken } },

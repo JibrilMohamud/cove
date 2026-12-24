@@ -1,4 +1,5 @@
 import { publicDomainEdition } from "./public-domain-edition";
+import { isPublicSeoDocumentPath } from "../lib/public-seo-document-path";
 import { refreshPublicDomainBaseline } from "./current-legal-owner-public-domain";
 import { currentCanonicalLegalFacts } from "./current-legal-owner-inventory";
 import { indexBaselineAllows } from "./current-legal-owner-baseline";
@@ -1271,8 +1272,16 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
         "POST /api/fore/sync/push",
         "POST /api/fore/sync/pull",
       ].includes(request.method + " " + path);
+      // Crawler documents (robots.txt and sitemaps) are the same for every
+      // visitor and grant nothing: they list public addresses whose pages are
+      // rights-checked when opened. Read-only, exact paths, no query.
+      const crawlerDocument =
+        ["GET", "HEAD"].includes(request.method) &&
+        isPublicSeoDocumentPath(path) &&
+        !new URL(request.url).search;
       if (
         !customer &&
+        !crawlerDocument &&
         recommendation !== "event" &&
         !recordingAudio &&
         !quarantineBusinessRoute(request) &&
