@@ -1,0 +1,19 @@
+// The cover CDN publisher and rights-revocation watcher
+// (scripts/release/cover-cdn-worker.mjs). PURGE_TOKEN is a secret: a
+// Cloudflare API token limited to Zone > Cache Purge > Purge on covereads.com.
+{
+  "name": "cove-cover-cdn",
+  "main": "scripts/release/cover-cdn-worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "triggers": { "crons": ["* * * * *"] },
+  "r2_buckets": [
+    { "binding": "PRIVATE", "bucket_name": "cove-production-media" },
+    { "binding": "PUBLIC", "bucket_name": "cove-public-cover-artwork" }
+  ],
+  "vars": {
+    "COVE_ORIGIN": "https://www.covereads.com",
+    "ZONE_ID": "07e218b2e74bc522122e0994b8e37576"
+  },
+  "observability": { "enabled": true }
+}

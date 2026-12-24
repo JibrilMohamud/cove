@@ -1,0 +1,80 @@
+name: Cove cover CDN
+# Publishes rights-eligible covers to covers.covereads.com and lets an operator
+# revoke or restore a cover. Rights are checked by the cover CDN worker at
+# write time; its one-minute watcher withdraws covers the owner no longer allows.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cove-cover-cdn.yml"
+      - "scripts/release/cover-cdn-worker.mjs"
+      - "scripts/release/run-cover-cdn.py"
+      - "scripts/check-cover-cdn-worker.mjs"
+      - "scripts/test-cover-cdn.py"
+  schedule:
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: publish, revoke, restore, sweep or status
+        required: true
+        default: publish
+        type: choice
+        options: [publish, revoke, restore, sweep, status]
+      ids:
+        description: Comma-separated Gutenberg ids (revoke and restore)
+        required: false
+        default: ""
+      reason:
+        description: Why the cover is revoked (revoke only)
+        required: false
+        default: ""
+      limit:
+        description: Publish at most this many covers (0 = all)
+        required: false
+        default: "0"
+permissions:
+  contents: read
+concurrency:
+  group: cove-cover-cdn
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: python3 -m pip install Pillow==11.3.0
+      - run: python3 scripts/test-cover-cdn.py
+      - run: node scripts/check-cover-cdn-worker.mjs
+  cover-cdn:
+    needs: checks
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install Pillow==11.3.0
+      - name: Run
+        env:
+          ACTION: ${{ github.event_name == 'schedule' && 'publish' || inputs.action }}
+          IDS: ${{ inputs.ids }}
+          REASON: ${{ inputs.reason }}
+          LIMIT: ${{ inputs.limit || '0' }}
+        run: |
+          case "$ACTION" in
+            publish) python3 scripts/release/run-cover-cdn.py publish --limit "$LIMIT" ;;
+            revoke) python3 scripts/release/run-cover-cdn.py revoke --ids "$IDS" --reason "$REASON" ;;
+            restore) python3 scripts/release/run-cover-cdn.py restore --ids "$IDS" ;;
+            sweep|status) python3 scripts/release/run-cover-cdn.py "$ACTION" ;;
+            *) echo "unknown action" >&2; exit 2 ;;
+          esac

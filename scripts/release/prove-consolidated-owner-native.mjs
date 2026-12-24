@@ -819,6 +819,26 @@ try {
       assert.notEqual((await crawler("/sitemap.xml?x=1")).status, 200, "no query strings");
       assert.notEqual((await crawler("/sitemap.xml", { method: "POST" })).status, 200);
       assert.notEqual((await crawler("/sitemaps/secret.xml")).status, 200, "exact paths only");
+      // The cover CDN publisher's rights check answers through the real owner:
+      // an opaque rights clock and only currently eligible stored covers.
+      const sourceRef = String(approved.sourceExternalId || "").replace(/^prd_gutenberg_/, "");
+      const eligibility = await crawler(
+        "/api/fore/covers/eligibility?ids=" + encodeURIComponent(`${sourceRef},99999999`),
+        { headers: { "x-cove-client-ip": "198.51.100.7" } },
+      );
+      assert.equal(eligibility.status, 200, await eligibility.clone().text());
+      const eligible = await eligibility.json();
+      assert.match(eligible.clock, /^[a-f0-9]{24}$/, "rights clock");
+      assert.equal(typeof eligible.covers, "object");
+      assert.ok(!("99999999" in eligible.covers), "unknown titles are never eligible");
+      for (const hash of Object.values(eligible.covers)) assert.match(hash, /^[a-f0-9]{64}$/);
+      assert.equal(
+        (await crawler("/api/fore/covers/eligibility?ids=prd_gutenberg_1")).status,
+        400,
+        "numeric Gutenberg ids only",
+      );
+      const tooMany = Array.from({ length: 301 }, (_, i) => String(i + 1)).join(",");
+      assert.equal((await crawler("/api/fore/covers/eligibility?ids=" + tooMany)).status, 400);
       const noTerritory = await client.fetch(
         "https://fixture.invalid/api/fore/recommendations/home?visitor=" + crypto.randomUUID(),
         { headers: { "x-cove-backend-token": backendToken } },

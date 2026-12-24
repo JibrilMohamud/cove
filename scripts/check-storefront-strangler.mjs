@@ -116,6 +116,18 @@ try {
     }),
     "https://covers.covereads.com/epub/1342.webp",
   );
+  // A stored, approved cover (owner cover route projected) comes from the CDN.
+  assert.equal(
+    stranglerCover({
+      ...coverFixture,
+      publicProductId: "prd_gutenberg_1342",
+      formats: {
+        ...coverFixture.formats,
+        "image/webp": "/api/fore/books/prd_gutenberg_1342/cover",
+      },
+    }),
+    "https://covers.covereads.com/v1/1342/480.webp",
+  );
   const { signFastCountryClaim } = await import(path.join(root, "fast-country.js"));
   const { produceHomepagePresentation } = await import(path.join(root, "homepage-presentation.js"));
   let delegated = 0;

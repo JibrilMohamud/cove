@@ -27,6 +27,7 @@ import {
   api,
   authorOf,
   coverCandidates,
+  coverSrcSet,
   bookPath,
   productPath,
   editionPath,
@@ -58,10 +59,13 @@ export function BookArt({
   book,
   className = "",
   priority = false,
+  sizes = "(max-width: 700px) 46vw, 180px",
 }: {
   book: CatalogBook;
   className?: string;
   priority?: boolean;
+  /** The rendered cover width, for picking a CDN size. */
+  sizes?: string;
 }) {
   const candidates = coverCandidates(book);
   const [failed, setFailed] = useState<string[]>([]);
@@ -71,6 +75,8 @@ export function BookArt({
       {url ? (
         <img
           src={url}
+          srcSet={coverSrcSet(url) || undefined}
+          sizes={coverSrcSet(url) ? sizes : undefined}
           onError={() => setFailed((previous) => [...previous, url])}
           alt={"Cover of " + book.title}
           loading={priority ? "eager" : "lazy"}
