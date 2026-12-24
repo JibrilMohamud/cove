@@ -10,15 +10,15 @@ const q=s=>'"'+s+'"';
 const same=(a,b)=>a?.epoch===b?.epoch&&a?.revision===b?.revision;
 const stamp=r=>({epoch:r.source_epoch,revision:r.source_revision});
 const publicEdition="p.source_name='gutenberg' AND p.format='ebook'";
-const linked=(table,alias,column,reference)=>"EXISTS(SELECT 1 FROM "+table+" "+alias+" CROSS JOIN products p ON p.edition_id="+alias+".edition_id WHERE "+alias+"."+column+"="+reference+" AND "+publicEdition+")"; // CROSS JOIN pins the join order (links, then products by edition): SQLite otherwise scanned every public product per row (24 s, ~3M rows for categories), overloading primary D1.
+const linked=(table,alias,column,reference)=>"EXISTS(SELECT 1 FROM "+table+" "+alias+" JOIN products p ON p.edition_id="+alias+".edition_id WHERE "+alias+"."+column+"="+reference+" AND "+publicEdition+")";
 // The initial importer used a detached, redacted snapshot. The live source
 // must not export unrelated publisher, category, series or taxonomy metadata.
 const nodeScope=linked("edition_taxonomy_nodes","et","taxonomy_node_id","storefront_taxonomy_nodes.id");
 const liveScope={
-  publishers:"publishers.id IN (SELECT e.publisher_id FROM products p CROSS JOIN editions e ON e.id=p.edition_id WHERE "+publicEdition+")", // editions has no publisher index: collect the public publishers once.
+  publishers:"EXISTS(SELECT 1 FROM editions e JOIN products p ON p.edition_id=e.id WHERE e.publisher_id=publishers.id AND "+publicEdition+")",
   categories:linked("edition_categories","ec","category_id","categories.id"),
   series:linked("series_memberships","sm","series_id","series.id"),
-  storefront_taxonomies:"EXISTS(SELECT 1 FROM storefront_taxonomy_nodes tn CROSS JOIN edition_taxonomy_nodes et ON et.taxonomy_node_id=tn.id CROSS JOIN products p ON p.edition_id=et.edition_id WHERE tn.taxonomy_id=storefront_taxonomies.id AND "+publicEdition+")",
+  storefront_taxonomies:"EXISTS(SELECT 1 FROM storefront_taxonomy_nodes tn JOIN edition_taxonomy_nodes et ON et.taxonomy_node_id=tn.id JOIN products p ON p.edition_id=et.edition_id WHERE tn.taxonomy_id=storefront_taxonomies.id AND "+publicEdition+")",
   storefront_taxonomy_nodes:nodeScope,
   storefront_taxonomy_node_localizations:linked("edition_taxonomy_nodes","et","taxonomy_node_id","storefront_taxonomy_node_localizations.taxonomy_node_id"),
 };
