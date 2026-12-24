@@ -7,7 +7,7 @@ import { BookDiscussionDeferred } from "./BookDiscussionDeferred";
 import { AddToShelf } from "./Shelves";
 import { BookAudio } from "./Audio";
 import { saveEpubOffline, downloadBook, exportReadingData, downloadCoveBackup } from "./epub";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { bookDetailQuery } from "./book-detail-query";
@@ -230,6 +230,44 @@ type ProductDetail = {
     current: boolean;
   }[];
 };
+/**
+ * The page as a signed-out visitor in this country sees it, built from the
+ * route's public presentation. Everything that depends on the reader
+ * (entitlement, preorders, wishlist, ratings, editions, downloads) waits for
+ * their own detail; the page marks those parts as pending instead.
+ */
+function previewDetail(seo?: SeoPayload | null): ProductDetail | undefined {
+  const book = seo?.bookPreview?.book as CatalogBook | undefined;
+  if (!book?.title) return undefined;
+  return {
+    recommendationsEnabled: false,
+    book: { ...book, languages: Array.isArray(book.languages) ? book.languages : [] },
+    commerce: {
+      territory: "",
+      offer: (seo?.bookPreview?.offer as ProductDetail["commerce"]["offer"]) ?? null,
+      available: false,
+      entitled: false,
+      canReadFull: false,
+      publicDomain: false,
+      source: "",
+      preorder: null,
+    },
+    ratings: { average: 0, count: 0, distribution: {} },
+    rankings: [],
+    taxonomy: [],
+    preview: { available: false, policy: null },
+    wishlist: { saved: false, alerts: null },
+    distribution: {
+      drmStatus: "",
+      downloadable: false,
+      fileSizeBytes: null,
+      epubVersion: null,
+      assetVersion: null,
+    },
+    contentDisclosure: null,
+    editions: [],
+  };
+}
 function money(amount: number, currency: string) {
   return formatMinorCurrency(amount, currency, navigator.language || "en-US");
 }
@@ -409,7 +447,13 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
   const detail = useQuery<ProductDetail>({
     ...bookDetailQuery(id, data.user?.id, rightsCountry, locale, currency),
   });
-  const b = detail.data?.book;
+  // Paint the whole public page from the route's presentation at once; only
+  // the reader-specific parts wait for their own detail.
+  const preview = useMemo(() => previewDetail(initialSeo), [initialSeo]);
+  const view = detail.data ?? (detail.isError ? undefined : preview);
+  const pending = !detail.data;
+  const b = view?.book;
+  const liveBook = detail.data?.book;
   const [recVisitor, setRecVisitor] = useState("");
   useEffect(() => {
     setRecVisitor(visitorId());
@@ -421,12 +465,13 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       api(
         `/recommendations/book?bookId=${encodeURIComponent(id)}&visitor=${encodeURIComponent(recVisitor)}`,
       ),
-    enabled: recommendationsEnabled && !!recVisitor && !!b?.productId,
+    enabled: recommendationsEnabled && !!recVisitor && !!liveBook?.productId,
     staleTime: 5 * 60_000,
     retry: false,
   });
   useEffect(() => {
-    if (recommendationsEnabled && recVisitor && b?.productId) {
+    if (recommendationsEnabled && recVisitor && liveBook?.productId) {
+      const b = liveBook;
       void api("/recommendations/event", "POST", {
         type: "book_view",
         productId: b.productId,
@@ -442,7 +487,14 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         dedupeKey: `product-view:${recVisitor}:${b.productId}:${Math.floor(Date.now() / 1800000)}`,
       }).catch(() => {});
     }
-  }, [recommendationsEnabled, recVisitor, b?.productId, b?.id, b?.sourceExternalId]);
+  }, [
+    recommendationsEnabled,
+    recVisitor,
+    liveBook,
+    liveBook?.productId,
+    liveBook?.id,
+    liveBook?.sourceExternalId,
+  ]);
   const promotionImpressionId = useRef(
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()
@@ -450,16 +502,16 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
   );
   const promotionCampaignId = detail.data?.commerce.offer?.promotion?.campaignId || null;
   useEffect(() => {
-    if (recVisitor && b?.productId && promotionCampaignId)
+    if (recVisitor && liveBook?.productId && promotionCampaignId)
       void api("/promotions/event", "POST", {
         campaignId: promotionCampaignId,
-        productId: b.productId,
+        productId: liveBook.productId,
         eventType: "impression",
         visitorId: recVisitor,
         eventId: promotionImpressionId.current,
         sourceSurface: "book-detail",
       }).catch(() => {});
-  }, [recVisitor, b?.productId, promotionCampaignId]);
+  }, [recVisitor, liveBook?.productId, promotionCampaignId]);
   const recommendationAccount = useQuery<{ privacy: any; following: string[]; wishlist: string[] }>(
     {
       queryKey: ["recommendation-account", data.user?.id],
@@ -477,7 +529,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         x.bookId === String(b?.id || ""),
     ),
     [busy, setBusy] = useState("");
-  if (detail.isLoading)
+  if (detail.isLoading && !view)
     return (
       <div className="book-detail-loading" aria-busy="true">
         <p role="status" className="sr-only">
@@ -517,7 +569,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         </div>
       </div>
     );
-  if (!detail.data || !b)
+  if (!view || !b)
     return (
       <div className="empty-state">
         <h2>This book couldn’t be opened.</h2>
@@ -528,7 +580,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       </div>
     );
   const selectedBook = b;
-  const d = detail.data,
+  const d = view,
     offer = d.commerce.offer,
     preorder = d.commerce.preorder,
     wishlisted =
@@ -647,13 +699,15 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         <div className="detail-art">
           <BookArt book={b} priority />
           <div className="detail-source">
-            {b.uploaded
-              ? "YOUR PERSONAL EPUB"
-              : d.commerce.publicDomain
-                ? "PROJECT GUTENBERG EDITION"
-                : b.publisher
-                  ? `${b.publisher} EDITION`
-                  : "FORE EBOOK EDITION"}
+            {pending
+              ? "\u00a0"
+              : b.uploaded
+                ? "YOUR PERSONAL EPUB"
+                : d.commerce.publicDomain
+                  ? "PROJECT GUTENBERG EDITION"
+                  : b.publisher
+                    ? `${b.publisher} EDITION`
+                    : "FORE EBOOK EDITION"}
           </div>
           {d.rankings.length > 0 && (
             <div className="product-rankings">
@@ -668,17 +722,19 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         </div>
         <div className="detail-main">
           <span className="page-eyebrow">
-            {d.commerce.entitled
-              ? "IN YOUR ACCOUNT"
-              : d.commerce.publicDomain
-                ? "FREE TO READ · FREE TO KEEP"
-                : preorder?.existing
-                  ? `PREORDERED · RELEASES ${dateLabel(preorder.releaseAt || undefined).toUpperCase()}`
-                  : preorder?.accepting
-                    ? "AVAILABLE FOR PREORDER"
-                    : preorder
-                      ? "COMING SOON"
-                      : "DIGITAL EDITION"}
+            {pending
+              ? "\u00a0"
+              : d.commerce.entitled
+                ? "IN YOUR ACCOUNT"
+                : d.commerce.publicDomain
+                  ? "FREE TO READ · FREE TO KEEP"
+                  : preorder?.existing
+                    ? `PREORDERED · RELEASES ${dateLabel(preorder.releaseAt || undefined).toUpperCase()}`
+                    : preorder?.accepting
+                      ? "AVAILABLE FOR PREORDER"
+                      : preorder
+                        ? "COMING SOON"
+                        : "DIGITAL EDITION"}
           </span>
           <h1>{b.title}</h1>
           {b.subtitle && <p className="product-subtitle">{b.subtitle}</p>}
@@ -751,7 +807,15 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
           {!b.uploaded && (
             <div className="commerce-buy-box">
               <div className="commerce-price">
-                {offer ? (
+                {pending ? (
+                  offer?.amountMinor === 0 ? (
+                    <strong>Free</strong>
+                  ) : (
+                    <strong className="pending-line" aria-hidden="true">
+                      &nbsp;
+                    </strong>
+                  )
+                ) : offer ? (
                   <>
                     {offer.promotion && offer.listAmountMinor > offer.amountMinor && (
                       <del>{money(offer.listAmountMinor, offer.currency)}</del>
@@ -786,93 +850,101 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
                   for dependable access.
                 </p>
               )}
-              <div className="detail-actions">
-                {d.commerce.canReadFull && b.readingAvailability?.state !== "unavailable" && (
-                  <a href={readPath(id)} className="button gold">
-                    <BookOpen size={18} />
-                    {entry?.cfi ? "Continue reading" : "Read now"}
-                  </a>
-                )}
-                {!d.commerce.canReadFull && d.preview.available && (
-                  <a href={`${readPath(id)}?preview=1`} className="button gold">
-                    <BookOpen size={18} />
-                    Preview
-                  </a>
-                )}
-                {!d.commerce.canReadFull && preorder?.existing && (
-                  <>
-                    <button className="button gold" disabled>
-                      <Check size={17} /> Preordered
-                    </button>
-                    {preorder.existing.status === "paid_pending_release" &&
-                      preorder.cancellationPolicy === "customer_until_release" && (
-                        <button
-                          className="button outline"
-                          disabled={busy === "cancel-preorder"}
-                          onClick={cancelPreorder}
-                        >
-                          {busy === "cancel-preorder" ? (
-                            <Loader2 className="spin" size={17} />
-                          ) : null}{" "}
-                          Cancel preorder
-                        </button>
-                      )}
-                  </>
-                )}
-                {!d.commerce.canReadFull &&
-                  offer &&
-                  offer.amountMinor > 0 &&
-                  !preorder?.existing &&
-                  (!preorder || preorder.accepting) && (
+              {pending ? (
+                <div className="detail-actions detail-actions-pending" aria-busy="true">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              ) : (
+                <div className="detail-actions">
+                  {d.commerce.canReadFull && b.readingAvailability?.state !== "unavailable" && (
+                    <a href={readPath(id)} className="button gold">
+                      <BookOpen size={18} />
+                      {entry?.cfi ? "Continue reading" : "Read now"}
+                    </a>
+                  )}
+                  {!d.commerce.canReadFull && d.preview.available && (
+                    <a href={`${readPath(id)}?preview=1`} className="button gold">
+                      <BookOpen size={18} />
+                      Preview
+                    </a>
+                  )}
+                  {!d.commerce.canReadFull && preorder?.existing && (
                     <>
-                      <button
-                        className="button gold"
-                        disabled={busy === "buy"}
-                        onClick={() => cart(true)}
-                      >
-                        {busy === "buy" ? (
-                          <Loader2 className="spin" size={17} />
-                        ) : (
-                          <CreditCard size={17} />
-                        )}{" "}
-                        {preorder ? "Preorder now" : "Buy now"}
+                      <button className="button gold" disabled>
+                        <Check size={17} /> Preordered
                       </button>
-                      <button
-                        className="button outline"
-                        disabled={busy === "cart"}
-                        onClick={() => cart(false)}
-                      >
-                        {busy === "cart" ? (
-                          <Loader2 className="spin" size={17} />
-                        ) : (
-                          <ShoppingCart size={17} />
-                        )}{" "}
-                        {preorder ? "Add preorder to cart" : "Add to cart"}
-                      </button>
+                      {preorder.existing.status === "paid_pending_release" &&
+                        preorder.cancellationPolicy === "customer_until_release" && (
+                          <button
+                            className="button outline"
+                            disabled={busy === "cancel-preorder"}
+                            onClick={cancelPreorder}
+                          >
+                            {busy === "cancel-preorder" ? (
+                              <Loader2 className="spin" size={17} />
+                            ) : null}{" "}
+                            Cancel preorder
+                          </button>
+                        )}
                     </>
                   )}
-                {!d.commerce.canReadFull &&
-                  preorder &&
-                  !preorder.existing &&
-                  !preorder.accepting && (
-                    <button className="button outline" disabled>
-                      {preorder.reason === "not_open" && preorder.opensAt
-                        ? `Preorders open ${dateLabel(preorder.opensAt)}`
-                        : "Preorders unavailable"}
+                  {!d.commerce.canReadFull &&
+                    offer &&
+                    offer.amountMinor > 0 &&
+                    !preorder?.existing &&
+                    (!preorder || preorder.accepting) && (
+                      <>
+                        <button
+                          className="button gold"
+                          disabled={busy === "buy"}
+                          onClick={() => cart(true)}
+                        >
+                          {busy === "buy" ? (
+                            <Loader2 className="spin" size={17} />
+                          ) : (
+                            <CreditCard size={17} />
+                          )}{" "}
+                          {preorder ? "Preorder now" : "Buy now"}
+                        </button>
+                        <button
+                          className="button outline"
+                          disabled={busy === "cart"}
+                          onClick={() => cart(false)}
+                        >
+                          {busy === "cart" ? (
+                            <Loader2 className="spin" size={17} />
+                          ) : (
+                            <ShoppingCart size={17} />
+                          )}{" "}
+                          {preorder ? "Add preorder to cart" : "Add to cart"}
+                        </button>
+                      </>
+                    )}
+                  {!d.commerce.canReadFull &&
+                    preorder &&
+                    !preorder.existing &&
+                    !preorder.accepting && (
+                      <button className="button outline" disabled>
+                        {preorder.reason === "not_open" && preorder.opensAt
+                          ? `Preorders open ${dateLabel(preorder.opensAt)}`
+                          : "Preorders unavailable"}
+                      </button>
+                    )}
+                  {d.commerce.canReadFull && (
+                    <button className="button outline" onClick={() => save()} disabled={!!entry}>
+                      {entry ? <Check size={18} /> : <Plus size={18} />}{" "}
+                      {entry ? "In your library" : "Add to library"}
                     </button>
                   )}
-                {d.commerce.canReadFull && (
-                  <button className="button outline" onClick={() => save()} disabled={!!entry}>
-                    {entry ? <Check size={18} /> : <Plus size={18} />}{" "}
-                    {entry ? "In your library" : "Add to library"}
+                  <button className="button outline" onClick={wishlist}>
+                    <Heart size={17} fill={wishlisted ? "currentColor" : "none"} />{" "}
+                    {wishlisted ? "Wishlisted" : "Add to wishlist"}
                   </button>
-                )}
-                <button className="button outline" onClick={wishlist}>
-                  <Heart size={17} fill={wishlisted ? "currentColor" : "none"} />{" "}
-                  {wishlisted ? "Wishlisted" : "Add to wishlist"}
-                </button>
-                {d.commerce.canReadFull && <AddToShelf bookId={id} />}
-              </div>
+                  {d.commerce.canReadFull && <AddToShelf bookId={id} />}
+                </div>
+              )}
               {preorder && (
                 <p className="commerce-fineprint">
                   {preorder.existing
@@ -958,90 +1030,98 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
               </a>
             </p>
           )}
-          <section className="product-facts">
-            <h2>eBook details</h2>
-            <div className="product-facts-grid">
-              <div>
-                <span>Publisher</span>
-                <strong>
-                  {b.imprint && b.imprintId ? (
-                    <a href={imprintPath(b)}>{b.imprint}</a>
-                  ) : b.publisher && b.publisherId ? (
-                    <a href={publisherPath(b)}>{b.publisher}</a>
-                  ) : (
-                    b.imprint || b.publisher || "—"
-                  )}
-                </strong>
-              </div>
-              <div>
-                <span>Release date</span>
-                <strong>{dateLabel(b.releaseDate || b.publicationDate) || "—"}</strong>
-              </div>
-              <div>
-                <span>ISBN</span>
-                <strong>{b.isbn13 || "—"}</strong>
-              </div>
-              <div>
-                <span>Language</span>
-                <strong>{b.languages.join(", ").toUpperCase()}</strong>
-              </div>
-              <div>
-                <span>Length</span>
-                <strong>
-                  {b.pageEstimate
-                    ? `${b.pageEstimate.toLocaleString()} pages`
-                    : b.wordCount
-                      ? `${b.wordCount.toLocaleString()} words`
-                      : "—"}
-                </strong>
-              </div>
-              <div>
-                <span>Reading time</span>
-                <strong>
-                  {b.readingTimeMinutes
-                    ? `${Math.round(b.readingTimeMinutes / 60)} hr ${b.readingTimeMinutes % 60} min`
-                    : "—"}
-                </strong>
-              </div>
-              <div>
-                <span>File</span>
-                <strong>
-                  {d.distribution.epubVersion ? `EPUB ${d.distribution.epubVersion}` : "EPUB"} ·{" "}
-                  {bytesLabel(d.distribution.fileSizeBytes)}
-                </strong>
-              </div>
-              <div>
-                <span>Protection</span>
-                <strong>
-                  {d.distribution.drmStatus === "none" ? "DRM-free" : d.distribution.drmStatus}
-                </strong>
-              </div>
-              <div>
-                <span>Layout</span>
-                <strong>{b.layout || "Reflowable"}</strong>
-              </div>
-              <div>
-                <span>Edition</span>
-                <strong>
-                  {b.editionId ? (
-                    <a href={`/edition/${encodeURIComponent(b.editionId)}`}>
-                      {b.editionNumber || "Edition details"}
-                    </a>
-                  ) : (
-                    b.editionNumber || "—"
-                  )}
-                </strong>
-              </div>
-              <div>
-                <span>Download</span>
-                <strong>
-                  {d.distribution.downloadable ? "Available with entitlement" : "Cove reader only"}
-                </strong>
-              </div>
-            </div>
-          </section>
-          <BookAccessibility book={b} />
-          <BookFormatSupport book={b} />
+          {/* Locale-formatted facts wait for the reader's detail, so the
+              server's first paint and the browser's first render agree. */}
+          {!pending && (
+            <>
+              <section className="product-facts">
+                <h2>eBook details</h2>
+                <div className="product-facts-grid">
+                  <div>
+                    <span>Publisher</span>
+                    <strong>
+                      {b.imprint && b.imprintId ? (
+                        <a href={imprintPath(b)}>{b.imprint}</a>
+                      ) : b.publisher && b.publisherId ? (
+                        <a href={publisherPath(b)}>{b.publisher}</a>
+                      ) : (
+                        b.imprint || b.publisher || "—"
+                      )}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Release date</span>
+                    <strong>{dateLabel(b.releaseDate || b.publicationDate) || "—"}</strong>
+                  </div>
+                  <div>
+                    <span>ISBN</span>
+                    <strong>{b.isbn13 || "—"}</strong>
+                  </div>
+                  <div>
+                    <span>Language</span>
+                    <strong>{b.languages.join(", ").toUpperCase()}</strong>
+                  </div>
+                  <div>
+                    <span>Length</span>
+                    <strong>
+                      {b.pageEstimate
+                        ? `${b.pageEstimate.toLocaleString()} pages`
+                        : b.wordCount
+                          ? `${b.wordCount.toLocaleString()} words`
+                          : "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Reading time</span>
+                    <strong>
+                      {b.readingTimeMinutes
+                        ? `${Math.round(b.readingTimeMinutes / 60)} hr ${b.readingTimeMinutes % 60} min`
+                        : "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>File</span>
+                    <strong>
+                      {d.distribution.epubVersion ? `EPUB ${d.distribution.epubVersion}` : "EPUB"} ·{" "}
+                      {bytesLabel(d.distribution.fileSizeBytes)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Protection</span>
+                    <strong>
+                      {d.distribution.drmStatus === "none" ? "DRM-free" : d.distribution.drmStatus}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Layout</span>
+                    <strong>{b.layout || "Reflowable"}</strong>
+                  </div>
+                  <div>
+                    <span>Edition</span>
+                    <strong>
+                      {b.editionId ? (
+                        <a href={`/edition/${encodeURIComponent(b.editionId)}`}>
+                          {b.editionNumber || "Edition details"}
+                        </a>
+                      ) : (
+                        b.editionNumber || "—"
+                      )}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Download</span>
+                    <strong>
+                      {d.distribution.downloadable
+                        ? "Available with entitlement"
+                        : "Cove reader only"}
+                    </strong>
+                  </div>
+                </div>
+              </section>
+              <BookAccessibility book={b} />
+              <BookFormatSupport book={b} />
+            </>
+          )}
           {d.commerce.canReadFull && (
             <div className="download-panel separated-downloads">
               <div>
@@ -1191,7 +1271,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
               </div>
             </section>
           )}
-          <BookAudio book={b} />
+          {!pending && <BookAudio book={b} />}
           {entry && (
             <section className="personal-review">
               <h2>Your reading record</h2>
@@ -1216,10 +1296,12 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
         (related.data?.rails || []).map((rail) => (
           <RelatedRailView key={`${rail.key}:${rail.requestId}`} rail={rail} visitor={recVisitor} />
         ))}
-      <div id="reviews">
-        <Reviews bookId={id} personal={!!b.uploaded} />
-      </div>
-      {(b.workId || b.publicWorkId) && !b.uploaded && (
+      {!pending && (
+        <div id="reviews">
+          <Reviews bookId={id} personal={!!b.uploaded} />
+        </div>
+      )}
+      {!pending && (b.workId || b.publicWorkId) && !b.uploaded && (
         <BookDiscussionDeferred workId={String(b.workId || b.publicWorkId)} />
       )}
     </>

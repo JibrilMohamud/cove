@@ -19,6 +19,12 @@ export type SeoPayload = {
   bookIsbn?: string;
   /** Public, country-scoped first-paint title; never an entitlement proof. */
   bookTitle?: string;
+  /**
+   * The book's public, cookie-free presentation (the same a signed-out
+   * visitor in this country receives), so the page paints in full before the
+   * reader's own detail arrives. Never an entitlement proof.
+   */
+  bookPreview?: { book: { [key: string]: SeoJson }; offer: { [key: string]: SeoJson } | null };
   jsonLd?: Record<string, SeoJson>[];
   /** Same-site address this page moved to (a short category address). */
   redirectTo?: string;
@@ -279,8 +285,25 @@ export const loadBookSeo = createServerFn({ method: "GET" })
       // This same title already appears in public SEO metadata and JSON-LD.
       // Do not pass private detail, entitlements, grants or checkout data.
       bookTitle: plain(b.title, 120),
+      bookPreview: { book: b, offer: offer ?? null },
       jsonLd: [bookLd, productLd, breadcrumbs],
     };
+  });
+
+/**
+ * An author page's first page of books for its server-rendered first paint:
+ * the same public, cookie-free response a signed-out visitor in this country
+ * receives. The page uses it only for a guest whose storefront territory
+ * matches; the reader's own follow state always comes from their request.
+ */
+export const loadAuthorFirstPage = createServerFn({ method: "GET" })
+  .validator((value) => z.object({ ref: z.string().min(1).max(200) }).parse(value))
+  .handler(async ({ data }): Promise<string | null> => {
+    const result = (await publicFetch(
+      `/api/fore/authors/${encodeURIComponent(data.ref)}?page=1`,
+    )) as Record<string, unknown> | null;
+    if (!result?.author || !Array.isArray(result.bibliography) || !result.territory) return null;
+    return JSON.stringify({ ...result, at: Date.now() });
   });
 
 export const loadAuthorSeo = createServerFn({ method: "GET" })
@@ -336,6 +359,52 @@ export const loadAuthorSeo = createServerFn({ method: "GET" })
       authorNames: [a.name],
       jsonLd: [person, breadcrumbs],
     };
+  });
+
+/**
+ * A category page's first shelf for its server-rendered first paint: the
+ * same public storefront context, page and first catalog page a signed-out
+ * visitor's browser would request, fetched cookie-free for this country.
+ * StorePage uses it only when the browser's own context and catalog query
+ * match exactly (as with the home page's first paint); otherwise it fetches
+ * as before. Returned as JSON text, like the home bootstrap.
+ */
+export const loadCategoryFirstPage = createServerFn({ method: "GET" })
+  .validator((value) => z.object({ path: z.string().min(1).max(500) }).parse(value))
+  .handler(async ({ data }): Promise<string | null> => {
+    const normalized = data.path.startsWith("/ebooks/")
+      ? data.path
+      : `/ebooks/${data.path.replace(/^\/+/, "")}`;
+    type Json = Record<string, unknown>;
+    const [context, page] = (await Promise.all([
+      publicFetch("/api/fore/storefront/context"),
+      publicFetch(`/api/fore/storefront/page?path=${encodeURIComponent(normalized)}`),
+    ])) as [Json | null, (Json & { query?: Record<string, unknown> }) | null];
+    if (!context?.currency || !page?.query || typeof page.query !== "object") return null;
+    // Only plain category presets are mirrored here; anything richer is left
+    // to the browser's own request.
+    if (Object.keys(page.query).some((key) => key !== "taxonomy" && key !== "sort")) return null;
+    const preset = page.query.taxonomy;
+    const taxonomy = String(
+      (Array.isArray(preset) ? preset[0] : preset) ||
+        decodeURIComponent(normalized.slice("/ebooks/".length)),
+    );
+    const query = new URLSearchParams({
+      search: "",
+      sort: String(page.query.sort || "popular"),
+      page: "1",
+      currency: String(context.currency),
+    });
+    if (taxonomy) query.set("taxonomy", taxonomy);
+    const catalog = (await publicFetch(`/api/fore/catalog?${query}&deferCount=1`)) as Json | null;
+    if (!Array.isArray(catalog?.results)) return null;
+    return JSON.stringify({
+      context,
+      page,
+      catalog,
+      catalogQuery: query.toString(),
+      at: Date.now(),
+    });
   });
 
 export const loadCategorySeo = createServerFn({ method: "GET" })

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import {
   BadgeCheck,
@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { api, useAccount, type CatalogBook } from "./client";
 import { BookCard } from "./Store";
+import { useStorefrontLocale } from "./localization";
 
 type AuthorProfileResponse = {
   author: {
@@ -70,8 +71,29 @@ function AuthorBooks({ title, books }: { title: string; books: CatalogBook[] }) 
   );
 }
 
-export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
+export function AuthorProfilePage({
+  authorRef,
+  firstPage,
+}: {
+  authorRef: string;
+  /** The server's public guest response (JSON), for the first paint. */
+  firstPage?: string | null;
+}) {
   const { data: account, signIn } = useAccount();
+  const storefront = useStorefrontLocale();
+  // Use the server's guest copy only for a guest in the same territory.
+  const initial = useMemo(() => {
+    if (!firstPage || account.user) return undefined;
+    try {
+      const parsed = JSON.parse(firstPage) as AuthorProfileResponse & {
+        territory?: string;
+        at?: number;
+      };
+      return parsed.territory === storefront.rightsCountry ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [firstPage, account.user, storefront.rightsCountry]);
   const profile = useInfiniteQuery({
     queryKey: ["commercial-author", authorRef, account.user?.id],
     initialPageParam: 1,
@@ -79,6 +101,12 @@ export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
       api<AuthorProfileResponse>(`/authors/${encodeURIComponent(authorRef)}?page=${pageParam}`),
     getNextPageParam: (last) => last.nextPage ?? undefined,
     retry: 1,
+    initialData: initial ? { pages: [initial], pageParams: [1] } : undefined,
+    initialDataUpdatedAt: initial?.at,
+    staleTime: 60_000,
+    // A reader who signs in keeps seeing the page while their own copy (with
+    // their follow state) loads; following waits for it.
+    placeholderData: (previous) => previous,
   });
   const [busy, setBusy] = useState(false);
   const [socialBody, setSocialBody] = useState("");
@@ -236,7 +264,7 @@ export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
           <div className="author-profile-actions">
             <button
               className={`button ${author.following ? "outline" : "gold"}`}
-              disabled={busy}
+              disabled={busy || profile.isPlaceholderData}
               onClick={() => updateFollow(!author.following)}
             >
               {busy ? (
@@ -249,7 +277,7 @@ export function AuthorProfilePage({ authorRef }: { authorRef: string }) {
               {author.following ? "Following" : "Follow author"}
             </button>
             <span className="muted author-follow-count">
-              <Users size={15} /> {author.followers.toLocaleString()} followers
+              <Users size={15} /> {author.followers.toLocaleString(storefront.locale)} followers
             </span>
           </div>
           {author.following && (

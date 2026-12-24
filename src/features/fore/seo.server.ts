@@ -5,6 +5,18 @@ type Statement = {
 };
 export type SeoDB = { prepare(sql: string): Statement };
 const PAGE_SIZE = 20000;
+/**
+ * Works and authors check every row for a book on sale (three to four row
+ * reads each), so their pages are half as long: each request does half the
+ * database work. Books and editions are cheap per row.
+ */
+const PAGE_SIZES = {
+  books: PAGE_SIZE,
+  editions: PAGE_SIZE,
+  works: 10000,
+  authors: 10000,
+  categories: PAGE_SIZE,
+} as const;
 const esc = (v: unknown) =>
   String(v ?? "")
     .replace(/&/g, "&amp;")
@@ -48,7 +60,7 @@ const PAGED_TABLE = {
 } as const;
 type Kind = "books" | "authors" | "categories" | "works" | "editions";
 /**
- * Sitemap pages are fixed row-number ranges ((n-1)*PAGE_SIZE, n*PAGE_SIZE]
+ * Sitemap pages are fixed row-number ranges ((n-1)*size, n*size]
  * of one table, so a page reads only its own rows and a book keeps its page.
  * The page count comes from the table's largest row number (an index
  * lookup), never from a count over the catalog. Gaps leave a page short,
@@ -65,12 +77,12 @@ async function pageCount(db: SeoDB, kind: Kind) {
           .first<any>()
       )?.n || 0,
     );
-    return Math.max(1, Math.ceil(n / PAGE_SIZE));
+    return Math.max(1, Math.ceil(n / PAGE_SIZES.categories));
   }
   const last = Number(
     (await db.prepare(`SELECT MAX(rowid) n FROM ${PAGED_TABLE[kind]}`).first<any>())?.n || 0,
   );
-  return Math.max(1, Math.ceil(last / PAGE_SIZE));
+  return Math.max(1, Math.ceil(last / PAGE_SIZES[kind]));
 }
 async function typeIndex(request: Request, db: SeoDB, kind: Kind, publicUrl?: string) {
   const origin = originOf(request, publicUrl),
@@ -89,8 +101,9 @@ async function page(request: Request, db: SeoDB, kind: Kind, pageNo: number, pub
       status: 404,
       headers: { "cache-control": "public, max-age=900" },
     });
-  const from = (pageNo - 1) * PAGE_SIZE,
-    to = pageNo * PAGE_SIZE;
+  const size = PAGE_SIZES[kind],
+    from = (pageNo - 1) * size,
+    to = pageNo * size;
   let rows: any[] = [];
   if (kind === "books")
     rows = (
@@ -146,7 +159,7 @@ async function page(request: Request, db: SeoDB, kind: Kind, pageNo: number, pub
         .prepare(
           `SELECT n.path,n.updated_at FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id) ORDER BY n.path LIMIT ? OFFSET ?`,
         )
-        .bind(PAGE_SIZE, from)
+        .bind(size, from)
         .all<any>()
     ).results.map((r) => ({
       loc: `/ebooks/${String(r.path).split("/").map(encodeURIComponent).join("/")}`,

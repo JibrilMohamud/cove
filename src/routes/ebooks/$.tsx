@@ -1,7 +1,8 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { SiteShell } from "@/features/fore/App";
 import { StorePage } from "@/features/fore/Store";
-import { loadCategorySeo, seoHead } from "@/features/fore/seo-loader";
+import { loadCategoryFirstPage, loadCategorySeo, seoHead } from "@/features/fore/seo-loader";
+import type { StorefrontBootstrap } from "@/features/fore/storefront-bootstrap";
 
 export const Route = createFileRoute("/ebooks/$")({
   // Bare /ebooks (often with ?taxonomy=) has no landing page of its own: the
@@ -20,23 +21,31 @@ export const Route = createFileRoute("/ebooks/$")({
       throw redirect({ to: "/", search: true, replace: true, statusCode: 308 });
     }
   },
-  loader: async ({ params }) => {
-    const seo = await loadCategorySeo({
-      data: { path: String((params as { _splat?: string })._splat || "") },
-    });
+  loader: async ({ params, location }) => {
+    const path = String((params as { _splat?: string })._splat || "");
+    // The server's first paint includes the first shelf of books. In-app
+    // navigation keeps fetching it in the browser, so it never waits on this.
+    const [seo, firstPage] = await Promise.all([
+      loadCategorySeo({ data: { path } }),
+      typeof window === "undefined" && !location.searchStr
+        ? loadCategoryFirstPage({ data: { path } }).catch(() => null)
+        : null,
+    ]);
     // Short category addresses (/ebooks/classics) move to the full one.
     if (seo?.redirectTo) throw redirect({ href: seo.redirectTo, statusCode: 301 });
-    return seo;
+    const initial: StorefrontBootstrap | null = firstPage ? JSON.parse(firstPage) : null;
+    return { seo, initial };
   },
-  head: ({ loaderData }) => seoHead(loaderData),
+  head: ({ loaderData }) => seoHead(loaderData?.seo),
   component: Page,
 });
 function Page() {
   const { _splat } = Route.useParams();
   const path = `/ebooks/${_splat || ""}`.replace(/\/$/, "");
+  const { initial } = Route.useLoaderData();
   return (
     <SiteShell title="Browse eBooks">
-      <StorePage landingPath={path} />
+      <StorePage landingPath={path} initial={initial} />
     </SiteShell>
   );
 }
