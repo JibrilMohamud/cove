@@ -1868,9 +1868,37 @@ async function requestRecord(
         ),
     ),
   ];
-  // One transactional round trip for the request and all its impressions.
-  await db.batch(statements);
+  // One transactional round trip for the request and all its impressions,
+  // or, on a page that logs several rails, one write for the whole page.
+  const deferred = deferredRequestLogs.get(db);
+  if (deferred) deferred.push(statements);
+  else await db.batch(statements);
   return id;
+}
+
+/**
+ * A page with several rails logs each rail's request and impressions. Writing
+ * them as each rail is built costs one round trip per rail; the page instead
+ * collects them and writes once at the end (flushRequestLogs). A rail's
+ * request and impressions always stay in the same batch.
+ */
+const deferredRequestLogs = new WeakMap<object, MemoStatement[][]>();
+const LOG_BATCH = 90;
+function deferRequestLogs(db: CatalogDB) {
+  deferredRequestLogs.set(db, []);
+}
+async function flushRequestLogs(db: CatalogDB) {
+  const groups = deferredRequestLogs.get(db) || [];
+  deferredRequestLogs.delete(db);
+  let batch: MemoStatement[] = [];
+  for (const group of groups) {
+    if (batch.length && batch.length + group.length > LOG_BATCH) {
+      await db.batch(batch);
+      batch = [];
+    }
+    batch.push(...group);
+  }
+  if (batch.length) await db.batch(batch);
 }
 
 async function eligibleRecommendationIds(
@@ -2453,6 +2481,7 @@ export async function bookRecommendations(
   },
 ) {
   const env = withRequestReads(requestEnv);
+  deferRequestLogs(env.DB);
   const limit = Math.max(4, Math.min(20, opts.limit || 10)),
     model = await activeModel(env.DB),
     base = await candidatePool(env, {
@@ -2573,6 +2602,7 @@ export async function bookRecommendations(
       }),
     );
   }
+  await flushRequestLogs(env.DB);
   return { rails, model: { key: model.key, version: model.version, algorithm: model.algorithm } };
 }
 

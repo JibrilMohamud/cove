@@ -240,7 +240,9 @@ try {
         limit: 10,
       }),
   };
-  const TRIP_BUDGET = { "home (visitor)": 30, "home (reader)": 80, discover: 25, "book page": 55 };
+  // Production book pages cost ~40 calls more than this local catalog only
+  // where loops run longer, so the local budget stays well under 40.
+  const TRIP_BUDGET = { "home (visitor)": 25, "home (reader)": 60, discover: 15, "book page": 30 };
   const tripReport = [];
   const failures = [];
   let total = 0,
