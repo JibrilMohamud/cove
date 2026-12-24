@@ -129,7 +129,8 @@ export const loadSiteSeo = createServerFn({ method: "GET" }).handler(
   },
 );
 
-type PublicJson = typeof publicFetch;
+// Parsed JSON, as Response.json() gives it; never references the server-only fetcher.
+type PublicJson = (path: string) => ReturnType<Response["json"]>;
 
 /**
  * Public, cookie-free JSON for in-app navigation: the same signed-out view the
