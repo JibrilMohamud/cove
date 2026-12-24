@@ -222,6 +222,18 @@ const localCovers = new Set([
   "1080",
   "46",
 ]);
+/** Rights-eligible covers on Cove's image CDN, in fixed widths. Published and
+ * withdrawn by the cover CDN worker; see scripts/release/cover-cdn-worker.mjs. */
+export const COVER_CDN_ORIGIN = "https://covers.covereads.com";
+export const COVER_CDN_WIDTHS = [240, 480, 720] as const;
+export const coverCdnUrl = (sourceRef: string, width: number = 480) =>
+  `${COVER_CDN_ORIGIN}/v1/${sourceRef}/${width}.webp`;
+const cdnCoverPattern = /^https:\/\/covers\.covereads\.com\/v1\/([1-9][0-9]{0,9})\/480\.webp$/;
+/** The srcset for a CDN cover URL; empty for anything else. */
+export const coverSrcSet = (url: string) => {
+  const ref = url.match(cdnCoverPattern)?.[1];
+  return ref ? COVER_CDN_WIDTHS.map((w) => `${coverCdnUrl(ref, w)} ${w}w`).join(", ") : "";
+};
 export const coverCandidates = (b: CatalogBook): string[] => {
   const sourceRef = String(b.sourceExternalId ?? b.id);
   const canonical = !b.uploaded && b.editionId === "ed_gutenberg_" + sourceRef;
@@ -240,6 +252,10 @@ export const coverCandidates = (b: CatalogBook): string[] => {
     : "";
   const ownerCover =
     canonical && ownerCoverPath ? supplied.find((url) => url === ownerCoverPath) : undefined;
+  // A stored, approved cover: the CDN copy first, then the owner's rights-
+  // checked route. Nothing else, so a revoked cover has no way back on screen.
+  if (ownerCover && /^[1-9][0-9]{0,9}$/.test(sourceRef))
+    return [coverCdnUrl(sourceRef), ownerCover];
   return [
     ...new Set(
       [

@@ -65,7 +65,7 @@ for (const img of document.querySelectorAll("img[data-cover-alternatives]")) {
   const choices = JSON.parse(img.dataset.coverAlternatives || "[]");
   const seen = new Set([img.src]);
   const fallback = () => {
-    while(choices.length){const next=new URL(choices.shift(),location.href).href;if(seen.has(next))continue;seen.add(next);img.src=next;return;}
+    while(choices.length){const next=new URL(choices.shift(),location.href).href;if(seen.has(next))continue;seen.add(next);img.removeAttribute("srcset");img.removeAttribute("sizes");img.src=next;return;}
     const text=document.createElement("span");text.className="cover-fallback";text.textContent=img.dataset.coverTitle || "Book cover";img.replaceWith(text);
   };
   img.addEventListener("error",fallback);
@@ -354,7 +354,7 @@ installButton?.addEventListener("click", async () => {
 document.documentElement.dataset.coveClientReady = "true";
 `;
   const canonical = new URL("/", origin).href;
-  return `<!doctype html><html data-theme="dark" class="dark" lang="${escape(context.locale)}" dir="${context.direction === "rtl" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(page.seoTitle || headline)} | Cove</title><meta name="description" content="${escape(page.seoDescription || description)}"><link rel="canonical" href="${escape(canonical)}"><style>
+  return `<!doctype html><html data-theme="dark" class="dark" lang="${escape(context.locale)}" dir="${context.direction === "rtl" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(page.seoTitle || headline)} | Cove</title><meta name="description" content="${escape(page.seoDescription || description)}"><link rel="canonical" href="${escape(canonical)}"><link rel="preconnect" href="https://covers.covereads.com"><style>
 :root{--background:#0e1725;--foreground:#eceeea;--muted:#a1adbe;--gold:#e6c17a;--border:#2a3648;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--foreground);font:16px/1.55 Inter,Arial,sans-serif}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
 a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}

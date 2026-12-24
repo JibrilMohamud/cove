@@ -697,7 +697,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       </Link>
       <div className="book-detail commercial-product-detail">
         <div className="detail-art">
-          <BookArt book={b} priority />
+          <BookArt book={b} priority sizes="(max-width: 700px) 62vw, 230px" />
           <div className="detail-source">
             {pending
               ? "\u00a0"

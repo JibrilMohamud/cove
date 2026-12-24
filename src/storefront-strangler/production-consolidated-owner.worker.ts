@@ -10,7 +10,12 @@ import { readerProjection, drainReaderProjection } from "./reader-projection.mjs
 import type { CatalogBook } from "../features/fore/client";
 import { mintRecoveryLiteraryRead } from "./production-recovery-literary-access";
 import { recoveryReadBatch } from "./production-recovery-read-batch";
-import { recoveryCover, recoveryCoverPath } from "./production-recovery-cover";
+import {
+  recoveryCover,
+  recoveryCoverEligibility,
+  recoveryCoverEligibilityPath,
+  recoveryCoverPath,
+} from "./production-recovery-cover";
 import { nativeCustomerRequest } from "../lib/native-app-api";
 import { getCanonicalBook } from "../features/fore/catalog-model.server";
 import {
@@ -547,7 +552,7 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
       )
         return refuse();
       if (
-        [recoveryFreePath, recoveryHomepagePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryAudioPath].includes(route) &&
+        [recoveryFreePath, recoveryHomepagePath, recoveryFilePath, recoveryGrantPath, recoveryCoverPath, recoveryCoverEligibilityPath, recoveryAudioPath].includes(route) &&
         new URL(request.url).origin === "https://legal-authority.internal"
       ) {
         try {
@@ -571,6 +576,8 @@ export class CoveLegalAuthority extends ExistingLegalAuthority {
           }
           if (route === recoveryFilePath) return await recoveryFile(env, storage.sql, input);
           if (route === recoveryCoverPath) return await recoveryCover(env, storage.sql, input);
+          if (route === recoveryCoverEligibilityPath)
+            return await recoveryCoverEligibility(env, storage.sql, input);
           return await recoveryGrant(env, storage.sql, input);
         } catch (error) {
           if(route===recoveryHomepagePath){
@@ -1111,6 +1118,25 @@ export class CoveBusinessEntrypoint extends WorkerEntrypoint<Env> {
           const status = error instanceof Error && "status" in error ? error.status : 503;
           return recoveryJson({ error: "Author presentation unavailable." },
             status === 404 || status === 429 ? status : 503);
+        }
+      }
+      // The cover CDN publisher's rights check: which numeric Gutenberg
+      // titles' approved covers may be public now (at most 300 per request), plus
+      // the rights clock.
+      // Read-only, rate-limited, and never returns image bytes.
+      if (request.method === "GET" && path === "/api/fore/covers/eligibility") {
+        const raw = new URL(request.url).searchParams.get("ids") || "";
+        const ids = raw ? raw.split(",") : [];
+        if (ids.length > 300 || ids.some((id) => !/^[1-9][0-9]{0,9}$/.test(id)))
+          return recoveryJson({ error: "Invalid cover scope." }, 400);
+        try {
+          const business = nativeBusinessEnv(env, env.LEGAL_AUTHORITY!.getByName(PRODUCTION_OWNER_OBJECT), true);
+          await enforceFirstPaintRateLimit(business, "cover-eligibility:" +
+            (request.headers.get("x-cove-client-ip") || "anonymous").slice(0, 128), 180);
+          return await ownerCall(env, recoveryCoverEligibilityPath, { ids });
+        } catch (error) {
+          const status = error instanceof Error && "status" in error ? error.status : 503;
+          return recoveryJson({ error: "Cover eligibility unavailable." }, status === 429 ? 429 : 503);
         }
       }
       const presentationMatch = request.method === "GET" &&
