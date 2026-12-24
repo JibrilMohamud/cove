@@ -218,7 +218,7 @@ await Promise.all(jobs.splice(0));
 // Refresh proactively near expiration. Respond with current display labels;
 // the new aggregation is performed in request-owned waitUntil, never shared
 // as a Worker-global I/O promise or an authorization cache.
-now += 500_000;
+now += 3_500_000; // 100 s before the one-hour TTL ends
 let updateCalls = 0;
 const refresh = async () => {
   updateCalls++;
@@ -237,7 +237,7 @@ assert.equal(
 
 // Stale result is presentation-only; it may be reused briefly while one
 // refresh recomputes current display counts. Not a customer-rights check.
-now += 610_000;
+now += 3_610_000; // 10 s after the refreshed entry expires
 let staleCalls = 0;
 const afterExpiry = async () => {
   staleCalls++;
