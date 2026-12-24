@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {reverseProductionQuarantineDelta,reverseProductionQuarantineCommerceDelta} from "./production-quarantine-source-delta.mjs";
 import {reverseOwnerCompletionDelta} from "./owner-completion-source-delta.mjs";
+import {reverseSearchAvailabilityRowsDelta,reverseApiCatalogTitleDelta} from "./catalog-title-availability-source-delta.mjs";
 import {createHash} from "node:crypto";
 import {reverseColdHtmlLocalizationDelta,reverseReaderRecoveryApiDelta} from "./owner-integration-source-pins.mjs";
 import {readFileSync} from "node:fs";
@@ -85,8 +86,8 @@ function reverseFirstPaintTerritoryGuardDelta(bytes){
 const reverseCurrentOwner=bytes=>reverseNativePrimaryMarketDelta(reverseDetachedCommerceOwnerDelta(reverseOwnerCompletionDelta("src/storefront-strangler/legal-authority.worker.ts",reverseProductionQuarantineDelta(reverseAudioErasureDelta(reverseStripeTaxModeDelta(bytes))))));
 for(const [path,pin] of Object.entries(PINNED_CURRENT_SOURCES)){
   const bytes=readFileSync(path,"utf8");
-  let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,reverseFirstPaintTerritoryGuardDelta(bytes)):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
-  if(path==="src/features/fore/api.server.ts") reviewed=reverseReaderRecoveryApiDelta(reviewed);
+  let reviewed=path==="src/storefront-strangler/legal-authority.worker.ts"?reverseCurrentOwner(bytes):path==="src/features/fore/search.server.ts"?reverseOwnerCompletionDelta(path,reverseFirstPaintTerritoryGuardDelta(reverseSearchAvailabilityRowsDelta(bytes))):path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta(bytes):bytes;
+  if(path==="src/features/fore/api.server.ts") reviewed=reverseReaderRecoveryApiDelta(reverseApiCatalogTitleDelta(reviewed));
   if(path==="src/features/fore/localization.server.ts") reviewed=reverseColdHtmlLocalizationDelta(reviewed);
   // Reverse only the exact EPUB clock fix to preserve the historical source pin.
   if(path==="src/features/fore/delivery.server.ts"){
@@ -223,7 +224,7 @@ console.log("NO-GO: source closure is not active D1 binding/token exclusivity or
 // All native/writable environments retain their original initialization and
 // diagnostic semantics. Remove ONLY this guard to restore every prior API byte.
 const guardedStateInit = "  if (\n    (db as typeof db & { covePrimaryOnlyReadTransport?: boolean }).covePrimaryOnlyReadTransport !==\n    true\n  )\n    await ensureCatalogState(env);";
-let currentApi=reverseReaderRecoveryApiDelta(readFileSync("src/features/fore/api.server.ts","utf8"));
+let currentApi=reverseReaderRecoveryApiDelta(reverseApiCatalogTitleDelta(readFileSync("src/features/fore/api.server.ts","utf8")));
 for(const name of ["bounded","fetchGutenbergEpub"])currentApi=currentApi.replace("export async function "+name+"(","async function "+name+"(");
 assert.equal(currentApi.split(guardedStateInit).length,2);
 assert.equal(createHash("sha256").update(currentApi.replace(guardedStateInit,"  await ensureCatalogState(env);")).digest("hex"),

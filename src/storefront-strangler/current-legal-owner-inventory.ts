@@ -226,6 +226,53 @@ function pageReadCache(db: CatalogDB): CatalogDB {
   };
   return { prepare: (q: string) => wrap(q, [], db.prepare(q)), batch: (x) => db.batch(x) };
 }
+const SCOPE_PAGE = 512;
+const SCOPE_PRODUCT_WINDOW = 256;
+const SCOPE_WINDOW_FIRST =
+  "SELECT id FROM products WHERE id>=? AND format IN ('ebook','audiobook') ORDER BY id LIMIT ?";
+const SCOPE_WINDOW_NEXT =
+  "SELECT id FROM products WHERE id>? AND format IN ('ebook','audiobook') ORDER BY id LIMIT ?";
+// The scope inventory page: the first 512 (product, territory, format,
+// channel) scopes after the cursor, in that order. A single query keyed only
+// by the four-column cursor could use no index, so every page joined and
+// sorted the whole catalog (~700k rows read per page). The same join is now run
+// over consecutive windows of product ids taken from the primary key, so each
+// page reads only the products it returns. Rows, order and page boundaries are
+// unchanged; scripts/check-legal-inventory-scope-pages.mjs compares both forms.
+const SCOPE_ROWS = `SELECT DISTINCT p.id productId,p.edition_id editionId,p.format,p.storefront_status status,p.source_name sourceName,p.source_external_id sourceItemId,t.territory_code territory,c.channel
+    FROM products p JOIN rights_grants g ON g.edition_id=p.edition_id AND g.format=p.format JOIN rights_grant_territories t ON t.grant_id=g.id
+    CROSS JOIN (SELECT 'retail' channel UNION ALL SELECT 'subscription' UNION ALL SELECT 'library') c
+    WHERE p.id BETWEEN ? AND ? AND p.format IN ('ebook','audiobook') AND length(t.territory_code)=2 AND t.territory_code<>'ZZ' AND (p.id,t.territory_code,p.format,c.channel)>(?,?,?,?)
+    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT ?`;
+type ScopeRow = OwnerProduct & { territory: string; channel: string };
+export async function canonicalScopeRows(
+  db: CatalogDB,
+  cursor: string[],
+  window = SCOPE_PRODUCT_WINDOW,
+): Promise<ScopeRow[]> {
+  const found: ScopeRow[] = [];
+  let after: string | null = null;
+  while (found.length < SCOPE_PAGE) {
+    const ids: { id: string }[] =
+      (
+        await db
+          .prepare(after === null ? SCOPE_WINDOW_FIRST : SCOPE_WINDOW_NEXT)
+          .bind(after === null ? cursor[0] : after, window)
+          .all<{ id: string }>()
+      ).results || [];
+    if (!ids.length) break;
+    const first: string = ids[0].id,
+      last: string = ids[ids.length - 1].id;
+    const page = await db
+      .prepare(SCOPE_ROWS)
+      .bind(first, last, ...cursor, SCOPE_PAGE - found.length)
+      .all<ScopeRow>();
+    found.push(...(page.results || []));
+    if (ids.length < window) break;
+    after = last;
+  }
+  return found;
+}
 export async function captureCanonicalLegalInventoryPage(
   db: CatalogDB,
   sql: AuthoritySql,
@@ -267,19 +314,9 @@ export async function captureCanonicalLegalInventoryPage(
   }
   if (!Array.isArray(cursor) || cursor.length !== 4 || cursor.some((x) => typeof x !== "string"))
     throw Error("owner_inventory_cursor");
-  const page = await db
-    .prepare(
-      `SELECT DISTINCT p.id productId,p.edition_id editionId,p.format,p.storefront_status status,p.source_name sourceName,p.source_external_id sourceItemId,t.territory_code territory,c.channel
-    FROM products p JOIN rights_grants g ON g.edition_id=p.edition_id AND g.format=p.format JOIN rights_grant_territories t ON t.grant_id=g.id
-    CROSS JOIN (SELECT 'retail' channel UNION ALL SELECT 'subscription' UNION ALL SELECT 'library') c
-    WHERE p.format IN ('ebook','audiobook') AND length(t.territory_code)=2 AND t.territory_code<>'ZZ' AND (p.id,t.territory_code,p.format,c.channel)>(?,?,?,?)
-    ORDER BY p.id,t.territory_code,p.format,c.channel LIMIT 512`,
-    )
-    .bind(...cursor)
-    .all<OwnerProduct & { territory: string; channel: string }>();
+  const found = await canonicalScopeRows(db, cursor);
   check();
-  const found = page.results || [],
-    rows: OwnerInventoryRow[] = [];
+  const rows: OwnerInventoryRow[] = [];
   // Bounded parallel fact reads: same per-scope checks and clock fence, in
   // the original deterministic order. The caller yields on D1 overload.
   const SCOPE_CONCURRENCY = 64;

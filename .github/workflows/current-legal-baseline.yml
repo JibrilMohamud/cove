@@ -5,6 +5,7 @@ on:
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "scripts/test-current-legal-owner-baseline.mjs"
       - "scripts/test-current-legal-owner-public-domain.mjs"
+      - "scripts/check-legal-inventory-scope-pages.mjs"
       - "src/storefront-strangler/public-domain-edition.ts"
       - "scripts/release/public-domain-edition.test.mjs"
       - "scripts/release/prepare-current-legal-owner-publication*.mjs"
@@ -21,6 +22,7 @@ on:
       - "src/storefront-strangler/current-legal-owner*.ts"
       - "scripts/test-current-legal-owner-baseline.mjs"
       - "scripts/test-current-legal-owner-public-domain.mjs"
+      - "scripts/check-legal-inventory-scope-pages.mjs"
       - "src/storefront-strangler/public-domain-edition.ts"
       - "scripts/release/public-domain-edition.test.mjs"
       - "scripts/release/prepare-current-legal-owner-publication*.mjs"
@@ -47,6 +49,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node scripts/test-current-legal-owner-baseline.mjs
       - run: node scripts/test-current-legal-owner-public-domain.mjs
+      - run: node scripts/check-legal-inventory-scope-pages.mjs
       - run: node --test scripts/release/public-domain-edition.test.mjs
       - run: node --check scripts/release/compile-current-legal-baseline.local.mjs
       - run: node --test scripts/release/current-legal-baseline.test.mjs scripts/test-current-legal-scope-discovery.mjs

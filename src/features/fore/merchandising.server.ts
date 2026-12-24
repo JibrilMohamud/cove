@@ -172,7 +172,7 @@ async function resolveCollection(
     `SELECT mci.product_id FROM merch_collection_items mci
     WHERE mci.collection_id=?
       AND (mci.starts_at IS NULL OR mci.starts_at<=datetime('now')) AND (mci.ends_at IS NULL OR mci.ends_at>datetime('now'))
-      AND EXISTS(SELECT 1 FROM retail_product_availability rpa WHERE rpa.product_id=mci.product_id AND rpa.territory_code=upper(?))
+      AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa WHERE rpa.product_id=mci.product_id AND rpa.territory_code=upper(?))
     ORDER BY mci.sort_order,mci.product_id LIMIT ?`,
   )
     .bind(row.id, territory, maxItems)
@@ -195,7 +195,7 @@ async function resolvePlacement(
   const maxItems = Math.max(1, Math.min(60, Number(row.max_items || 12)));
   if (row.source_type === "product" && row.product_id) {
     const eligible = await env.DB.prepare(
-      "SELECT 1 ok FROM retail_product_availability WHERE product_id=? AND territory_code=upper(?) LIMIT 1",
+      "SELECT 1 ok FROM retail_product_availability_rows WHERE product_id=? AND territory_code=upper(?) LIMIT 1",
     )
       .bind(String(row.product_id), territory)
       .first<any>();

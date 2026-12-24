@@ -1002,7 +1002,10 @@ export async function runSyntheticChecks(db: OpsDB) {
       if (check.check_type === "storefront") {
         const r = await db
           .prepare(
-            "SELECT COUNT(*) count FROM retail_product_availability rpa JOIN products p ON p.id=rpa.product_id WHERE rpa.territory_code=? AND p.storefront_status='active'",
+            // Health check: is anything sellable in this territory? Counting every
+            // availability row built the whole DISTINCT view (~650k rows); a
+            // capped count over the rows view stops after the first 1,000.
+            "SELECT COUNT(*) count FROM (SELECT 1 FROM retail_product_availability_rows rpa WHERE rpa.territory_code=? LIMIT 1000)",
           )
           .bind(check.storefront_country || "US")
           .first<any>();
@@ -1019,7 +1022,7 @@ export async function runSyntheticChecks(db: OpsDB) {
       } else if (check.check_type === "checkout") {
         const product = await db
           .prepare(
-            `SELECT p.id FROM products p JOIN offers o ON o.product_id=p.id AND o.active=1 JOIN retail_product_availability rpa ON rpa.product_id=p.id AND rpa.territory_code=? WHERE p.storefront_status='active' ORDER BY p.updated_at DESC LIMIT 1`,
+            `SELECT p.id FROM products p JOIN offers o ON o.product_id=p.id AND o.active=1 WHERE p.storefront_status='active' AND EXISTS(SELECT 1 FROM retail_product_availability_rows rpa WHERE rpa.product_id=p.id AND rpa.territory_code=?) ORDER BY p.updated_at DESC LIMIT 1`,
           )
           .bind(check.storefront_country || "US")
           .first<any>();

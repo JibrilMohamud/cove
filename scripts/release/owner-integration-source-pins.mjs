@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {reverseProductionQuarantineDelta,reverseProductionQuarantineCommerceDelta} from "./production-quarantine-source-delta.mjs";
+import {reverseSearchAvailabilityRowsDelta,reverseApiCatalogTitleDelta} from "./catalog-title-availability-source-delta.mjs";
 
 // Exact source bytes from the independent 2026-11-22 integration scanner.
 // These are a *new* review boundary, not edits to historical attestations and
@@ -162,8 +163,8 @@ export function expectedCurrentOwnerIntegrationHash(path,historicalSha256) {
  const reverse=path==="src/features/fore/commerce.server.ts"?reverseProductionQuarantineCommerceDelta:
    path==="src/storefront-strangler/legal-authority.worker.ts"?reverseProductionQuarantineDelta:
    path==="src/features/fore/localization.server.ts"?reverseColdHtmlLocalizationDelta:
-   path==="src/features/fore/api.server.ts"?source=>reverseProductionRecoveryExports(path,reverseReaderRecoveryApiDelta(source)):
-   path==="src/features/fore/search.server.ts"?source=>reverseProductionRecoveryExports(path,source):null;
+   path==="src/features/fore/api.server.ts"?source=>reverseProductionRecoveryExports(path,reverseReaderRecoveryApiDelta(reverseApiCatalogTitleDelta(source))):
+   path==="src/features/fore/search.server.ts"?source=>reverseProductionRecoveryExports(path,reverseSearchAvailabilityRowsDelta(source)):null;
  if(reverse){
    const source=readFileSync(path,"utf8"),sha=s=>createHash("sha256").update(s).digest("hex");
    assert.equal(sha(reverse(source)),integrated[path],"Reversible delta must reconstruct the exact reviewed source");

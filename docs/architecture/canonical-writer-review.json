@@ -411,7 +411,7 @@
       "reason": "Evaluation history is written after resolving rights. Authorization re-evaluates grants; the recorded decision is not a reusable positive grant."
     },
     {
-      "siteId": "e4c86603ae8261028731e294eed11b6b9bfa7f9d394c9ca9aa43f6ca6831f616",
+      "siteId": "1342986db620934d6a4bef48cbe2f1ccd0dedfdcee1fe3d38323fa7f40e90450",
       "file": "src/features/fore/search.server.ts",
       "line": 2337,
       "functionName": "refreshSearchQualitySignals",
@@ -420,7 +420,7 @@
       "sqlSha256": "b44b6a38f0afbbebca207293beeb8f920a9ab2f4d9429e3735fd6df1735d4846",
       "disposition": "non-authorizing-write",
       "productionOwnerGuarded": false,
-      "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization. Re-reviewed 2026-11-13 after the same-file facet SELECT-only planner change. This SQL digest, table, write scope, and non-authorizing classification remain unchanged.",
+      "reason": "This exact projection UPDATE changes ratings, ranking scores or taxonomy text only. It does not change rights, offers, suppression or permission; candidate delivery still needs current legal authorization. Re-reviewed 2026-11-13 after the same-file facet SELECT-only planner change. Re-reviewed 2026-12-23 after two same-file SELECT-only rights reads moved to retail_product_availability_rows. This SQL digest, table, write scope, and non-authorizing classification remain unchanged.",
       "domain": "source_catalog",
       "literal": true
     },

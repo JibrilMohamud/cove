@@ -458,6 +458,7 @@ import {
   runTrackedWorker,
 } from "./operations.server";
 import { emitIsolatedAnonymousHttpMetric } from "./anonymous-http-metric.server";
+import { cleanCatalogTitle } from "./catalog-title";
 import {
   securityOperationsSnapshot,
   saveThreatModel,
@@ -866,7 +867,7 @@ export function catalogInsert(
     sourceId,
     fields: [
       String(book.id),
-      book.title,
+      cleanCatalogTitle(book.title),
       JSON.stringify(book.authors || []),
       book.summaries?.[0] || "",
       JSON.stringify(book.subjects || []),

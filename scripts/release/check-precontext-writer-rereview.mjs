@@ -4,6 +4,7 @@ import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {currentWriterSites,reconcileWriterSites} from "../reconcile-canonical-writers.mjs";
+import {reverseApiCatalogTitleDelta} from "./catalog-title-availability-source-delta.mjs";
 
 const BASE="c25fa51c2e380428cd91a045d458574160b5dead";
 const SOURCE="src/features/fore/api.server.ts";
@@ -45,8 +46,10 @@ const candidate=readFileSync(SOURCE,"utf8");
 // Full file remains pinned; no new authorizing SQL, and fixture verifies stale version and rights denial.
 // PR1048 commits library progress and completion together. No grant SQL or precontext edits.
 // PR1080 passes a bounded page to the author read. No change to identity, precontext or protected SQL.
+// 2026-12-23: the source-cache title passes through cleanCatalogTitle. Reversing exactly that
+// delta must reproduce the pinned bytes; no identity, precontext or protected SQL change.
 const INTEGRATED_API_SHA256="8b5c3b7103d38318a70b3c04d27e96d01a35e54e0bd181cbb6a1161c68b19fe1";
-if(createHash("sha256").update(candidate).digest("hex")===INTEGRATED_API_SHA256){
+if(createHash("sha256").update(reverseApiCatalogTitleDelta(candidate)).digest("hex")===INTEGRATED_API_SHA256){
   assert.ok(candidate.includes(HELPER),"Integrated API lost bounded diagnostic helper");
   for(const [added] of PATCHES)
     assert.ok(candidate.includes(added),"Integrated API lost a reviewed precontext marker");
