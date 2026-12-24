@@ -367,7 +367,7 @@ export async function syncReadingData(): Promise<void> {
   if (syncInFlight) return syncInFlight;
 
   syncInFlight = (async () => {
-    const client = getSupabaseClient();
+    const client = await getSupabaseClient();
     if (!client) return;
     const { data } = await client.auth.getSession();
     const user = data.session?.user;

@@ -7,19 +7,24 @@ export function useAuth() {
   const [loading, setLoading] = useState(isSupabaseConfigured);
 
   useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) {
-      setSession(null);
-      setLoading(false);
-      return;
-    }
-
     let mounted = true;
-    void client.auth
-      .getSession()
-      .then(({ data }) => {
+    let unsubscribe = () => {};
+    void getSupabaseClient()
+      .then((client) => {
         if (!mounted) return;
-        setSession(data.session);
+        if (!client) {
+          setSession(null);
+          setLoading(false);
+          return;
+        }
+        const { data } = client.auth.onAuthStateChange((_event, nextSession) => {
+          setSession(nextSession);
+          setLoading(false);
+        });
+        unsubscribe = () => data.subscription.unsubscribe();
+        return client.auth.getSession().then(({ data }) => {
+          if (mounted) setSession(data.session);
+        });
       })
       .catch(() => {
         if (mounted) setSession(null);
@@ -27,15 +32,9 @@ export function useAuth() {
       .finally(() => {
         if (mounted) setLoading(false);
       });
-
-    const { data } = client.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setLoading(false);
-    });
-
     return () => {
       mounted = false;
-      data.subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 

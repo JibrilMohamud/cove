@@ -287,9 +287,10 @@ export default {
       // visitor data, catalog contents or backend credentials. These timings
       // distinguish Vercel cold module loading from backend/SSR render work.
       // In particular, Vercel runtime logs may be unavailable to the audit.
+      // Every server-rendered page reports them, so an uncached render can be
+      // told apart into module start-up and data/render work.
       if (
         request.method === "GET" &&
-        new URL(request.url).pathname === "/" &&
         secured.status === 200 &&
         secured.headers.get("content-type")?.includes("text/html")
       ) {

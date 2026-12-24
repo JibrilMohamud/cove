@@ -8,7 +8,8 @@ import {
 } from "./native-app-api";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { maybeEdgeFirstPaint } from "./edge-first-paint";
-import { edgeCachedPage } from "./edge-page-cache";
+import { edgeCachedPage, edgePageKind } from "./edge-page-cache";
+import { withSpeculationRules } from "./speculation-rules";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
 import { applySecurityHeaders, securityTxt } from "./security-headers";
 
@@ -50,16 +51,28 @@ export async function nativeAppIngress(
   if (document) return seal(document);
   const client = nativeAppClient(request);
   if (!client) return unavailable();
-  const api = await nativeAppApi(request, { ...env, COVE_NATIVE_CLIENT: client });
+  const apiEnv = { ...env, COVE_NATIVE_CLIENT: client };
+  // Public catalogue JSON for signed-out visitors, under the rights clock.
+  if (ctx && edgePageKind(url) === "json") {
+    const cached = await edgeCachedPage(
+      request,
+      env,
+      ctx,
+      async () => (await nativeAppApi(request, apiEnv)) ?? new Response(null, { status: 404 }),
+    );
+    if (cached) return seal(cached);
+  }
+  const api = await nativeAppApi(request, apiEnv);
   if (api) return seal(api);
   if (url.pathname === "/" && !url.search && request.method === "GET") {
     const safe = isolateWorkerCountry(request);
     if (!safe) return unavailable();
     const scoped = new Request(canonicalAppOrigin + "/", safe);
     const edge = await maybeEdgeFirstPaint(scoped, env);
-    if (edge) return seal(edge);
+    if (edge) return seal(withSpeculationRules(edge));
     const thin = await maybeNativeThinFirstPaint(scoped, env);
-    if (thin?.ok || thin?.status === 429) return seal(thin);
+    if (thin?.ok) return seal(withSpeculationRules(thin));
+    if (thin?.status === 429) return seal(thin);
     // Legacy non-enrolled clients retain their original transient fallback.
     await thin?.body?.cancel();
   }

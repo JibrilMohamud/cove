@@ -6,6 +6,7 @@ on:
       - "scripts/build-native-app-ingress.mjs"
       - "scripts/test-native-app-migration.mjs"
       - "scripts/test-edge-page-cache.mjs"
+      - "scripts/check-bundle-budget.mjs"
       - "scripts/release/native-app-*.mjs"
       - "wrangler.frontend.production.toml"
       - "wrangler.frontend-full.production.toml"
@@ -42,6 +43,7 @@ jobs:
       - run: node scripts/test-native-app-migration.mjs
       - run: node scripts/test-edge-page-cache.mjs
       - run: npm run build
+      - run: node scripts/check-bundle-budget.mjs
       - run: node scripts/build-native-app-ingress.mjs
       - run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend.production.toml
       - run: npm exec --yes --package=wrangler@4.151.0 -- wrangler deploy --dry-run --config wrangler.frontend-full.production.toml

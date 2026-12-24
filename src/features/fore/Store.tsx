@@ -1,6 +1,6 @@
 import { catalogStatus } from "./catalog-status";
 import { emptyCategoryPaths } from "./category-address";
-import { tasteControlsSchema, type TasteControls } from "./discovery-engine";
+import type { TasteControls } from "./discovery-engine";
 import { useUiText } from "./ui-text";
 import { formatMinorCurrency } from "./currency";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -194,7 +194,6 @@ export function BookCard({
         className="cover-link"
         to={book.publicProductId ? productPath(book) : editionPath(book)}
         {...detailIntent}
-        preload={false}
       >
         <BookArt key={book.editionId || book.id} book={book} priority={priority} />
         <span className="cover-open">
@@ -222,7 +221,6 @@ export function BookCard({
           to={book.publicProductId ? productPath(book) : editionPath(book)}
           className="book-title"
           {...detailIntent}
-          preload={false}
         >
           {book.title}
         </Link>
@@ -381,8 +379,9 @@ function LiteraryDiscoveryPanel({ visitor }: { visitor: string }) {
     setAdventure(controls?.adventurousness ?? 0.3);
     setResponse(null);
   }, [saved.data, data.user?.id]);
-  const controls = () =>
-    tasteControlsSchema.parse({
+  // The schema (with zod) loads only when a reader submits preferences.
+  const controls = async () =>
+    (await import("./discovery-engine")).tasteControlsSchema.parse({
       likes: likes
         .split(",")
         .map((s) => s.trim())
@@ -413,7 +412,7 @@ function LiteraryDiscoveryPanel({ visitor }: { visitor: string }) {
               await api(
                 `/recommendations/discover?visitor=${encodeURIComponent(visitor)}`,
                 "POST",
-                { query, controls: controls() },
+                { query, controls: await controls() },
               ),
             );
           } catch {
@@ -513,7 +512,7 @@ function LiteraryDiscoveryPanel({ visitor }: { visitor: string }) {
               type="button"
               onClick={async () => {
                 try {
-                  await api("/recommendations/taste", "POST", controls());
+                  await api("/recommendations/taste", "POST", await controls());
                   setMessage(
                     "Taste preferences saved. Search wording applies only to this search.",
                   );

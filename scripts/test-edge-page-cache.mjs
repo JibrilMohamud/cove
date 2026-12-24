@@ -1,5 +1,6 @@
-// Signed-out book and category HTML is reused only under the owner's current
-// territory rights clock, and only when the page rendered completely.
+// Signed-out book, category and author HTML, and the public catalogue JSON
+// the browser reads between pages, are reused only under the owner's current
+// territory rights clock, and only when they rendered completely.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -207,7 +208,8 @@ try {
   await run(page("/ebooks/fiction/classics"));
   assert.equal(store.size, 1);
   const stored = [...store.values()][0];
-  assert.equal(stored.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(stored.headers.get("cache-control"), "public, max-age=86400");
+  assert.match(stored.headers.get("x-cove-edge-stored-at"), /^\d{13}$/);
   const before = renders;
   res = await run(page("/ebooks/fiction/classics"));
   assert.equal(renders, before);
@@ -297,8 +299,137 @@ try {
       assert.equal(store.size, 0, label);
     }
   }
+  // Author pages and public JSON are recognised; anything personal or
+  // unlisted is not.
+  const kind = (p) => edgePageKind(new URL("https://www.covereads.com" + p));
+  assert.equal(kind("/author/jane-austen"), "author");
+  for (const p of [
+    "/api/fore/books/prd_x/presentation",
+    "/api/fore/authors/jane-austen?view=presentation",
+    "/api/fore/storefront/page?path=%2Febooks%2Ffiction",
+    "/api/fore/storefront/context",
+    "/api/fore/taxonomy",
+    "/api/fore/catalog?search=austen&sort=relevance&page=1&currency=USD&deferCount=1",
+  ])
+    assert.equal(kind(p), "json", p);
+  for (const p of [
+    "/author/jane-austen?tab=posts",
+    "/api/fore/authors/jane-austen",
+    "/api/fore/authors/jane-austen?view=presentation&x=1",
+    "/api/fore/books/prd_x/detail",
+    "/api/fore/account",
+    "/api/fore/storefront/context?x=1",
+    "/api/fore/storefront/page?path=%2Febooks&path=%2Fx",
+    "/api/fore/catalog?library=1",
+    "/api/fore/catalog?visitor=abc",
+    "/api/fore/catalog?territory=AU",
+    "/api/fore/catalog?search=a&search=b",
+    "/api/fore/catalog?search=" + "x".repeat(201),
+  ])
+    assert.equal(kind(p), null, p);
+
+  store.clear();
+  // Author pages: complete, at their canonical address, with the first books.
+  const authorHtml = (canonical, firstPage = true) =>
+    `<html><head><link rel="canonical" href="https://www.covereads.com${canonical}"/>` +
+    '<script type="application/ld+json">{"@type":"Person"}</script></head>' +
+    `<script>$R[3]={seo:$R[4]={},firstPage:${firstPage ? '"{}"' : "null"}}</script></html>`;
+  html = authorHtml("/author/jane-austen", false);
+  await run(page("/author/jane-austen"));
+  assert.equal(store.size, 0, "author page without its first books");
+  html = authorHtml("/author/jane-austen");
+  await run(page("/author/con_name_123"));
+  assert.equal(store.size, 0, "an alias address is not the canonical author page");
+  await run(page("/author/jane-austen"));
+  assert.equal(store.size, 1, "complete author page stored");
+
+  // Public JSON: complete bodies only, keyed by the canonical query.
+  store.clear();
+  renderHeaders = { "content-type": "application/json" };
+  html = JSON.stringify({ results: [{ id: 1 }], count: 1 });
+  let before2 = renders;
+  await run(page("/api/fore/catalog?sort=popular&search=austen"));
+  await run(page("/api/fore/catalog?search=austen&sort=popular"));
+  assert.equal(renders, before2 + 1, "the same query in another order is the same entry");
+  assert.match([...store.keys()][0], /\/api\/fore\/catalog\?search=austen&sort=popular$/);
+  for (const [label, path, body, headers] of [
+    ["an error body", "/api/fore/catalog?page=2", { error: "unavailable" }, {}],
+    ["a body without results", "/api/fore/catalog?page=3", { count: 0 }, {}],
+    ["HTML for a JSON route", "/api/fore/taxonomy", { nodes: [] }, { "content-type": "text/html" }],
+    ["another country's context", "/api/fore/storefront/context", { rightsCountry: "AU" }, {}],
+    ["a presentation without its book", "/api/fore/books/prd_y/presentation", {}, {}],
+  ]) {
+    store.clear();
+    html = JSON.stringify(body);
+    renderHeaders = { "content-type": "application/json", ...headers };
+    await run(page(path));
+    assert.equal(store.size, 0, label);
+  }
+  store.clear();
+  html = JSON.stringify({ rightsCountry: "US", locale: "en-US" });
+  renderHeaders = { "content-type": "application/json; charset=utf-8" };
+  await run(page("/api/fore/storefront/context"));
+  assert.equal(store.size, 1, "this country's context is stored");
+
+  // Stale-while-revalidate: past its soft TTL a clock-valid entry is served at
+  // once, and one background render (not one per request) refreshes it.
+  const realNow = Date.now;
+  try {
+    store.clear();
+    html = bookHtml;
+    renderHeaders = { "content-type": "text/html; charset=utf-8" };
+    await run(page("/book/1342"));
+    const firstStoredAt = [...store.values()][0].headers.get("x-cove-edge-stored-at");
+    before2 = renders;
+    Date.now = () => realNow() + 901_000;
+    html = bookHtml.replace("</head>", "<meta name=fresh></head>");
+    const first = await edgeCachedPage(page("/book/1342"), env, ctx, render, cache);
+    const second = await edgeCachedPage(page("/book/1342"), env, ctx, render, cache);
+    assert.match(first.headers.get("server-timing"), /cove_edge_page_stale/);
+    assert.equal(await first.text(), bookHtml, "the stale page is served at once");
+    assert.equal(await second.text(), bookHtml);
+    await settle();
+    assert.equal(renders, before2 + 1, "one background refresh");
+    const refreshed = [...store.values()][0];
+    assert.match(refreshed.body, /<meta name=fresh>/);
+    assert.notEqual(refreshed.headers.get("x-cove-edge-stored-at"), firstStoredAt);
+    res = await run(page("/book/1342"));
+    assert.match(res.headers.get("server-timing"), /cove_edge_page_hit/);
+    assert.match(res.text_, /<meta name=fresh>/);
+    // A refresh that renders under a moved clock is not stored.
+    Date.now = () => realNow() + 2_000_000;
+    onRender = () => (owner.clock = "f".repeat(32));
+    html = bookHtml.replace("</head>", "<meta name=newer></head>");
+    await run(page("/book/1342"));
+    onRender = null;
+    assert.ok(![...store.values()].some((e) => e.body.includes("newer")));
+  } finally {
+    Date.now = realNow;
+  }
+
+  // A miss streams: the visitor's response arrives before the page finishes.
+  {
+    store.clear();
+    let controller;
+    const stream = new ReadableStream({ start: (c) => (controller = c) });
+    const streaming = async () =>
+      new Response(stream, { status: 200, headers: { "content-type": "text/html" } });
+    const response = await Promise.race([
+      edgeCachedPage(page("/book/84"), env, ctx, streaming, cache),
+      new Promise((resolve) => setTimeout(() => resolve("blocked"), 500)),
+    ]);
+    assert.notEqual(response, "blocked", "the response does not wait for the whole page");
+    const encoder = new TextEncoder();
+    controller.enqueue(encoder.encode(bookHtml.slice(0, 40)));
+    controller.enqueue(encoder.encode(bookHtml.slice(40)));
+    controller.close();
+    assert.equal(await response.text(), bookHtml);
+    await settle();
+    assert.equal(store.size, 1, "the streamed page is stored once complete");
+  }
+
   console.log(
-    "PASS: edge page cache reuses only complete signed-out pages under the current rights clock",
+    "PASS: edge page cache reuses only complete signed-out pages and public JSON under the current rights clock",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });
