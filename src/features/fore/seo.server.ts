@@ -49,7 +49,7 @@ async function count(db: SeoDB, kind: "books" | "authors" | "categories" | "work
   else if (kind === "authors")
     sql = `SELECT COUNT(DISTINCT c.id) n FROM contributors c JOIN edition_contributors ec ON ec.contributor_id=c.id AND ec.role='author' JOIN editions e ON e.id=ec.edition_id JOIN products p ON p.edition_id=e.id WHERE p.storefront_status='active' AND p.source_name<>'upload' AND e.release_status IN ('available','preorder')`;
   else
-    sql = `SELECT COUNT(*) n FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1`;
+    sql = `SELECT COUNT(*) n FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id)`;
   return Number((await db.prepare(sql).first<any>())?.n || 0);
 }
 async function typeIndex(
@@ -136,7 +136,7 @@ async function page(
     rows = (
       await db
         .prepare(
-          `SELECT n.path,n.updated_at FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 ORDER BY n.path LIMIT ? OFFSET ?`,
+          `SELECT n.path,n.updated_at FROM storefront_taxonomy_nodes n JOIN storefront_taxonomies t ON t.id=n.taxonomy_id WHERE t.is_default=1 AND t.status='active' AND n.visible=1 AND EXISTS(SELECT 1 FROM edition_taxonomy_nodes et WHERE et.taxonomy_node_id=n.id) ORDER BY n.path LIMIT ? OFFSET ?`,
         )
         .bind(PAGE_SIZE, offset)
         .all<any>()

@@ -1,4 +1,5 @@
 import { catalogStatus } from "./catalog-status";
+import { emptyCategoryPaths } from "./category-address";
 import { tasteControlsSchema, type TasteControls } from "./discovery-engine";
 import { useUiText } from "./ui-text";
 import { formatMinorCurrency } from "./currency";
@@ -1269,6 +1270,11 @@ export function StorePage({
     initialData: language === "all" ? matchingInitial?.taxonomy : undefined,
     initialDataUpdatedAt: matchingInitial?.at,
   });
+  // Subcategories known to have no available books are not offered.
+  const emptyCategories = useMemo(
+    () => emptyCategoryPaths(taxonomy.data?.nodes, taxonomy.data?.countsPending),
+    [taxonomy.data],
+  );
   const fastShelf = useQuery<CatalogResponse>({
     queryKey: [
       "bookstore-first-paint",
@@ -1688,17 +1694,19 @@ export function StorePage({
           ))}
         </nav>
       )}
-      {!!storefrontPage.data?.children?.length && (
+      {!!storefrontPage.data?.children?.some((child) => !emptyCategories.has(child.path)) && (
         <div
           className="subcategory-grid"
           aria-label={`Browse within ${storefrontPage.data.title || "this category"}`}
         >
-          {storefrontPage.data.children.map((child) => (
-            <a key={child.id} href={child.href}>
-              <strong>{child.name}</strong>
-              {child.description && <small>{child.description}</small>}
-            </a>
-          ))}
+          {storefrontPage.data.children
+            .filter((child) => !emptyCategories.has(child.path))
+            .map((child) => (
+              <a key={child.id} href={child.href}>
+                <strong>{child.name}</strong>
+                {child.description && <small>{child.description}</small>}
+              </a>
+            ))}
         </div>
       )}
 
