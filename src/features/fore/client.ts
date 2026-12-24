@@ -234,6 +234,11 @@ export const coverSrcSet = (url: string) => {
   const ref = url.match(cdnCoverPattern)?.[1];
   return ref ? COVER_CDN_WIDTHS.map((w) => `${coverCdnUrl(ref, w)} ${w}w`).join(", ") : "";
 };
+/** A canonical Gutenberg edition's cover comes only from Cove: its own paths
+ * or its image CDN. A gutenberg.org hotlink is slow and outside the rights
+ * pipeline, so the typographic fallback stands in instantly instead. */
+export const coveHostedCover = (url: string) =>
+  /^\/(?!\/)/.test(url) || url.startsWith(COVER_CDN_ORIGIN + "/");
 export const coverCandidates = (b: CatalogBook): string[] => {
   const sourceRef = String(b.sourceExternalId ?? b.id);
   const canonical = !b.uploaded && b.editionId === "ed_gutenberg_" + sourceRef;
@@ -264,7 +269,7 @@ export const coverCandidates = (b: CatalogBook): string[] => {
         ownerCover,
         legacy ? "/covers/" + sourceRef + ".jpg" : "",
         ...supplied,
-      ].filter((url): url is string => !!url),
+      ].filter((url): url is string => !!url && (!canonical || coveHostedCover(url))),
     ),
   ];
 };

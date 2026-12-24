@@ -25,14 +25,15 @@ export const Route = createFileRoute("/ebooks/$")({
     const path = String((params as { _splat?: string })._splat || "");
     // The server's first paint includes the first shelf of books. In-app
     // navigation keeps fetching it in the browser, so it never waits on this.
-    const [seo, firstPage] = await Promise.all([
-      loadCategorySeo({ data: { path } }),
+    const shelf =
       typeof window === "undefined" && !location.searchStr
         ? loadCategoryFirstPage({ data: { path } }).catch(() => null)
-        : null,
-    ]);
-    // Short category addresses (/ebooks/classics) move to the full one.
+        : null;
+    const seo = await loadCategorySeo({ data: { path } });
+    // Short category addresses (/ebooks/classics) move to the full one at
+    // once, without waiting for a shelf the redirect would throw away.
     if (seo?.redirectTo) throw redirect({ href: seo.redirectTo, statusCode: 301 });
+    const firstPage = await shelf;
     const initial: StorefrontBootstrap | null = firstPage ? JSON.parse(firstPage) : null;
     return { seo, initial };
   },

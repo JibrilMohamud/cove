@@ -376,6 +376,20 @@ export const loadCategoryFirstPage = createServerFn({ method: "GET" })
       ? data.path
       : `/ebooks/${data.path.replace(/^\/+/, "")}`;
     type Json = Record<string, unknown>;
+    const catalogQuery = (taxonomy: string, sort: string, currency: string) => {
+      const query = new URLSearchParams({ search: "", sort, page: "1", currency });
+      if (taxonomy) query.set("taxonomy", taxonomy);
+      return query;
+    };
+    // Most visitors see the plain preset in USD, so fetch that shelf
+    // alongside the context and page instead of after them. A different
+    // currency or preset falls back to one more request below.
+    const guessed = catalogQuery(
+      decodeURIComponent(normalized.slice("/ebooks/".length)),
+      "popular",
+      "USD",
+    );
+    const speculative = publicFetch(`/api/fore/catalog?${guessed}&deferCount=1`).catch(() => null);
     const [context, page] = (await Promise.all([
       publicFetch("/api/fore/storefront/context"),
       publicFetch(`/api/fore/storefront/page?path=${encodeURIComponent(normalized)}`),
@@ -389,14 +403,16 @@ export const loadCategoryFirstPage = createServerFn({ method: "GET" })
       (Array.isArray(preset) ? preset[0] : preset) ||
         decodeURIComponent(normalized.slice("/ebooks/".length)),
     );
-    const query = new URLSearchParams({
-      search: "",
-      sort: String(page.query.sort || "popular"),
-      page: "1",
-      currency: String(context.currency),
-    });
-    if (taxonomy) query.set("taxonomy", taxonomy);
-    const catalog = (await publicFetch(`/api/fore/catalog?${query}&deferCount=1`)) as Json | null;
+    const query = catalogQuery(
+      taxonomy,
+      String(page.query.sort || "popular"),
+      String(context.currency),
+    );
+    const catalog = (
+      query.toString() === guessed.toString()
+        ? await speculative
+        : await publicFetch(`/api/fore/catalog?${query}&deferCount=1`)
+    ) as Json | null;
     if (!Array.isArray(catalog?.results)) return null;
     return JSON.stringify({
       context,
