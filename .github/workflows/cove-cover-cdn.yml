@@ -51,11 +51,16 @@ jobs:
       - run: python3 -m pip install Pillow==11.3.0
       - run: python3 scripts/test-cover-cdn.py
       - run: node scripts/check-cover-cdn-worker.mjs
-  cover-cdn:
+  # Publishing runs as nine shards (ids by first digit) side by side.
+  publish:
     needs: checks
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.action == 'publish' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
     permissions:
       contents: read
       id-token: write
@@ -64,15 +69,30 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install Pillow==11.3.0
+      - name: Publish shard ${{ matrix.shard }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          LIMIT: ${{ inputs.limit || '0' }}
+        run: python3 scripts/release/run-cover-cdn.py publish --shard "$SHARD" --limit "$LIMIT"
+  operate:
+    needs: checks
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'publish' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Run
         env:
-          ACTION: ${{ github.event_name == 'schedule' && 'publish' || inputs.action }}
+          ACTION: ${{ inputs.action }}
           IDS: ${{ inputs.ids }}
           REASON: ${{ inputs.reason }}
-          LIMIT: ${{ inputs.limit || '0' }}
         run: |
           case "$ACTION" in
-            publish) python3 scripts/release/run-cover-cdn.py publish --limit "$LIMIT" ;;
             revoke) python3 scripts/release/run-cover-cdn.py revoke --ids "$IDS" --reason "$REASON" ;;
             restore) python3 scripts/release/run-cover-cdn.py restore --ids "$IDS" ;;
             sweep|status) python3 scripts/release/run-cover-cdn.py "$ACTION" ;;
