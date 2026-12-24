@@ -461,5 +461,13 @@ do {
 } while (cursor);
 assert.ok(pages >= 2, "private listing is paged");
 assert.ok(owner.calls - callsBefore >= 3, "eligibility is asked in batches of at most 300");
+// Shards scan only ids starting with their digit.
+owner.covers = { 3001: hex("epub3001"), 2701: hex("epub2701") };
+const shard3 = await jsonCall("/candidates?shard=3");
+assert.deepEqual(
+  shard3.items.map((i) => i.id),
+  ["3001"],
+);
+assert.equal((await call("/candidates?shard=0")).status, 400);
 assert.equal((await call("/nope")).status, 404);
 console.log("cover CDN worker checks passed");

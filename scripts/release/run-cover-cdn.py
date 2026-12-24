@@ -30,7 +30,7 @@ ORIGIN = os.environ.get("COVE_COVER_CDN_ORIGIN", "https://cove-cover-cdn.cove-ji
 AUDIENCE = "cove-cover-cdn"
 WIDTHS = (240, 480, 720)
 QUALITY = 80
-BUNDLE_SIZE = 20
+BUNDLE_SIZE = 25
 MAX_VARIANT_BYTES = 400 * 1024
 
 _lock = threading.Lock()
@@ -97,11 +97,11 @@ def variants(source):
             height = max(16, round(image.height * target / image.width))
             resized = image if target == image.width else image.resize((target, height), Image.LANCZOS)
             buffer = io.BytesIO()
-            resized.save(buffer, "WEBP", quality=QUALITY, method=6)
+            resized.save(buffer, "WEBP", quality=QUALITY, method=4)
             data = buffer.getvalue()
             if len(data) > MAX_VARIANT_BYTES:
                 buffer = io.BytesIO()
-                resized.save(buffer, "WEBP", quality=60, method=6)
+                resized.save(buffer, "WEBP", quality=60, method=4)
                 data = buffer.getvalue()
             if len(data) > MAX_VARIANT_BYTES:
                 raise ValueError("variant too large")
@@ -146,20 +146,26 @@ def prepare(item):
         return None
 
 
-def publish(limit):
+def upload(chunk):
+    return call("/publish", "POST", bundle(chunk), "application/octet-stream")
+
+
+def publish(limit, shard=""):
     cursor, totals = "", {"scanned": 0, "planned": 0, "published": 0, "skipped": 0, "failed": 0}
     started = time.time()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    query = {"shard": shard} if shard else {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, concurrent.futures.ThreadPoolExecutor(
+        max_workers=3
+    ) as uploads:
         while True:
-            page = call("/candidates" + ("?cursor=" + urllib.parse.quote(cursor) if cursor else ""))
+            page = call("/candidates?" + urllib.parse.urlencode({**query, **({"cursor": cursor} if cursor else {})}))
             totals["scanned"] += page["scanned"]
             items = page["items"][: max(0, limit - totals["planned"])] if limit else page["items"]
             totals["planned"] += len(items)
             prepared = [p for p in pool.map(prepare, items) if p]
             totals["failed"] += len(items) - len(prepared)
-            for i in range(0, len(prepared), BUNDLE_SIZE):
-                data = bundle(prepared[i : i + BUNDLE_SIZE])
-                result = call("/publish", "POST", data, "application/octet-stream")
+            chunks = [prepared[i : i + BUNDLE_SIZE] for i in range(0, len(prepared), BUNDLE_SIZE)]
+            for result in uploads.map(upload, chunks):
                 totals["published"] += len(result["published"])
                 totals["skipped"] += len(result["skipped"])
                 for key, reason in result["skipped"].items():
@@ -184,9 +190,10 @@ def main():
     parser.add_argument("--ids")
     parser.add_argument("--reason", default="")
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--shard", default="", choices=["", *"123456789"])
     args = parser.parse_args()
     if args.action == "publish":
-        diagnostic(phase="done", **publish(args.limit))
+        diagnostic(phase="done", shard=args.shard, **publish(args.limit, args.shard))
     elif args.action in ("revoke", "restore"):
         body = {"ids": ids_argument(args.ids)}
         if args.action == "revoke":

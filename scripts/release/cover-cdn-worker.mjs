@@ -282,9 +282,12 @@ async function approvedPrivateCover(env, id, assetHash) {
 
 /** One page of the private derived covers, reduced to the ones that are
  * eligible now and not already published from the same approved cover. */
-async function candidates(env, cursor) {
+/** `shard` (1-9) limits the scan to ids starting with that digit, so the
+ * publish workflow can run nine scans side by side. */
+async function candidates(env, cursor, shard) {
+  if (shard && !/^[1-9]$/.test(shard)) throw new StageError("invalid_shard", 400);
   const page = await env.PRIVATE.list({
-    prefix: PRIVATE_ROOT,
+    prefix: PRIVATE_ROOT + (shard || ""),
     cursor: cursor || undefined,
     limit: 1000,
   });
@@ -397,46 +400,41 @@ async function publish(env, buffer) {
     env,
     entries.map((e) => e.id),
   );
-  const published = [];
   const skipped = {};
-  for (const entry of entries) {
-    if (blocked.has(entry.id)) {
-      skipped[entry.id] = "blocked";
-      continue;
-    }
-    if (covers[entry.id] !== entry.assetHash) {
-      skipped[entry.id] = "not_eligible";
-      continue;
-    }
-    const cover = await approvedPrivateCover(env, entry.id, entry.assetHash);
-    if (!cover || cover.coverSha !== entry.coverSha) {
-      skipped[entry.id] = "cover_not_approved";
-      continue;
-    }
-    let valid = true;
-    for (const variant of entry.variants)
-      valid &&= isWebp(variant.body) && (await sha256(variant.body)) === variant.digest;
-    if (!valid) {
-      skipped[entry.id] = "invalid_variant";
-      continue;
-    }
-    // The marker width goes last: a half-written cover is retried next run.
-    const ordered = [...entry.variants].sort(
-      (a, b) => (a.slot === MARKER_WIDTH) - (b.slot === MARKER_WIDTH),
-    );
-    for (const variant of ordered)
-      await env.PUBLIC.put(variantKey(entry.id, variant.slot), variant.body, {
-        httpMetadata: { contentType: "image/webp", cacheControl: CACHE_CONTROL },
-        customMetadata: {
-          "asset-sha256": entry.assetHash,
-          "cover-sha256": entry.coverSha,
-          width: String(variant.width),
-          height: String(variant.height),
-          "rights-clock": clock,
-        },
-      });
-    published.push(entry.id);
-  }
+  const write = (entry, variant) =>
+    env.PUBLIC.put(variantKey(entry.id, variant.slot), variant.body, {
+      httpMetadata: { contentType: "image/webp", cacheControl: CACHE_CONTROL },
+      customMetadata: {
+        "asset-sha256": entry.assetHash,
+        "cover-sha256": entry.coverSha,
+        width: String(variant.width),
+        height: String(variant.height),
+        "rights-clock": clock,
+      },
+    });
+  // Entries are independent, so they are checked and written concurrently.
+  const outcomes = await Promise.all(
+    entries.map(async (entry) => {
+      if (blocked.has(entry.id)) return ((skipped[entry.id] = "blocked"), null);
+      if (covers[entry.id] !== entry.assetHash) return ((skipped[entry.id] = "not_eligible"), null);
+      const cover = await approvedPrivateCover(env, entry.id, entry.assetHash);
+      if (!cover || cover.coverSha !== entry.coverSha)
+        return ((skipped[entry.id] = "cover_not_approved"), null);
+      for (const variant of entry.variants)
+        if (!isWebp(variant.body) || (await sha256(variant.body)) !== variant.digest)
+          return ((skipped[entry.id] = "invalid_variant"), null);
+      // The marker width goes last: a half-written cover is retried next run.
+      await Promise.all(
+        entry.variants.filter((v) => v.slot !== MARKER_WIDTH).map((v) => write(entry, v)),
+      );
+      await write(
+        entry,
+        entry.variants.find((v) => v.slot === MARKER_WIDTH),
+      );
+      return entry.id;
+    }),
+  );
+  const published = outcomes.filter(Boolean);
   // A previous cover (or a cached 404) may sit at these URLs.
   await purge(
     env,
@@ -659,7 +657,9 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname;
       if (request.method === "GET" && path === "/candidates")
-        return json(await candidates(env, url.searchParams.get("cursor")));
+        return json(
+          await candidates(env, url.searchParams.get("cursor"), url.searchParams.get("shard")),
+        );
       const source = path.match(/^\/source\/([1-9][0-9]{0,9})\/([a-f0-9]{64})$/);
       if (request.method === "GET" && source) {
         const cover = await approvedPrivateCover(env, source[1], source[2]);
