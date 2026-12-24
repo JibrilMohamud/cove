@@ -6670,6 +6670,22 @@ a svg {
   height: 80px;
   width: 90%;
 }
+/* Reader-specific parts of a book page that is otherwise already painted. */
+.detail-actions-pending i {
+  display: block;
+  height: 46px;
+  width: 150px;
+  border-radius: 6px;
+  background: var(--muted);
+  opacity: 0.18;
+}
+.commerce-price .pending-line {
+  display: inline-block;
+  min-width: 90px;
+  border-radius: 4px;
+  background: var(--muted);
+  opacity: 0.18;
+}
 .audio-loading .audio-card {
   min-height: 164px;
 }
