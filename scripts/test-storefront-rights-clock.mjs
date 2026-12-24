@@ -287,10 +287,28 @@ try {
   );
   await expectMoved("product edit", () => primary.exec("UPDATE products SET note='y'"), all);
 
-  // A veto committed while the primary was being read cannot be paired with it.
-  env.PRIMARY_DB.onRead = () =>
+  // The halves are read separately (in production, concurrently). A veto
+  // committed between them yields a clock that the very next read differs
+  // from, so the edge's before/after comparison never stores or serves a page
+  // rendered across it.
+  {
+    const ownerHalf = await m.ownerRightsClock(env, sql, { territory: "US" }, (now += 20_000));
     ownerDb.exec("INSERT INTO cove_legal_fences VALUES('12','US',1,'deny')");
-  assert.equal((await clock("US")).reason, "owner_moved");
+    const primaryHalf = await m.primaryRightsClock(env.PRIMARY_DB);
+    const split = await m.combineRightsClock(ownerHalf, primaryHalf);
+    assert.equal(split.cacheable, true);
+    assert.notEqual(split.clock, await value("US"), "a veto between the halves moves the clock");
+    assert.deepEqual(await m.combineRightsClock(ownerHalf, { ok: false, reason: "timed_rights" }), {
+      cacheable: false,
+      territory: "US",
+      reason: "timed_rights",
+    });
+    assert.equal(
+      (await m.combineRightsClock({ cacheable: false, territory: "US", reason: "x" }, primaryHalf))
+        .reason,
+      "x",
+    );
+  }
   before = await snapshot();
 
   // A lost owner trigger is reinstalled and every clock moves past the gap.
