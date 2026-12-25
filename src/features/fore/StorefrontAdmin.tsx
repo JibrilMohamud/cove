@@ -18,7 +18,7 @@ import {
   Sparkles,
   WalletCards,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 
 function Metric({ label, value }: { label: string; value: string | number }) {
   return (

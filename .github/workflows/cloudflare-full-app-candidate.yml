@@ -9,6 +9,7 @@ on:
       - "scripts/check-bundle-budget.mjs"
       - "scripts/carry-previous-assets.mjs"
       - "scripts/test-web-vitals.mjs"
+      - "scripts/test-restorable-home.mjs"
       - "scripts/release/native-app-*.mjs"
       - "wrangler.frontend.production.toml"
       - "wrangler.frontend-full.production.toml"
@@ -45,6 +46,7 @@ jobs:
       - run: node scripts/test-native-app-migration.mjs
       - run: node scripts/test-edge-page-cache.mjs
       - run: node scripts/test-web-vitals.mjs
+      - run: node scripts/test-restorable-home.mjs
       - run: npm run build
       - run: node scripts/check-bundle-budget.mjs
       # After the budget, which measures this build's own files only.

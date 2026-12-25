@@ -34,18 +34,9 @@ import {
   ChevronRight,
   X,
 } from "lucide-react";
-import { Toaster, toast } from "sonner";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { toast } from "@/lib/toast";
+import { LazyToaster } from "@/components/LazyToaster";
 import { AccountContext, api, type AccountData } from "./client";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import "./fore.css";
 import "./legal.css";
 import "./account-menu.css";
@@ -57,6 +48,26 @@ import {
 import { useUiText } from "./ui-text";
 // Auth and offline/reader mutation tools are never rendered or invoked during SSR.
 // Leave them in client-only chunks instead of evaluating them on a cold homepage.
+// Loaded when needed: signed-out visitors never use the account menu, and the
+// phone drawer's dialog code is fetched when the page is idle or on first tap.
+const AccountMenu = lazy(() =>
+  import("./AccountMenu").then(
+    (module) => ({ default: module.AccountMenu }),
+    // A load cut short (navigation, offline): the avatar still leads to the
+    // account pages, without an application error.
+    () => ({
+      default: ({ user }: { user: NonNullable<AccountData["user"]> }) => (
+        <Link to="/settings" className="cove-avatar-trigger" aria-label="Open account settings">
+          <span className="avatar" aria-hidden="true">
+            {(user.name || user.username || user.email || "R").slice(0, 1).toUpperCase()}
+          </span>
+        </Link>
+      ),
+    }),
+  ),
+);
+const loadMobileNav = () => import("./MobileNav").then((module) => ({ default: module.MobileNav }));
+const MobileNav = lazy(loadMobileNav);
 const AuthDialog = lazy(() => import("./Auth").then((module) => ({ default: module.AuthDialog })));
 
 const nav = [
@@ -248,7 +259,7 @@ export function CoveProvider({
             <AuthDialog mode={auth} onChange={setAuth} onSuccess={reload} />
           </Suspense>
         )}
-        <Toaster theme="dark" position="bottom-right" richColors />
+        <LazyToaster theme="dark" position="bottom-right" richColors />
       </StorefrontLocaleProvider>
     </AccountContext.Provider>
   );
@@ -263,6 +274,19 @@ export function SiteShell({
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
+  // The drawer mounts on first use; its code is fetched once the page is idle.
+  const [drawerUsed, setDrawerUsed] = useState(false);
+  useEffect(() => {
+    // A preload cut short by navigation is harmless: the tap loads it again.
+    const preload = () => void loadMobileNav().catch(() => {});
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(preload, { timeout: 8000 })
+      : window.setTimeout(preload, 4000);
+    return () => {
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else window.clearTimeout(idle);
+    };
+  }, []);
   const store = useStorefrontLocale();
   const ui = useUiText();
   const links = (
@@ -312,21 +336,28 @@ export function SiteShell({
       <aside className="sidebar" aria-label={ui("Desktop navigation")}>
         {links}
       </aside>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent
-          side={store.direction === "rtl" ? "right" : "left"}
-          className="mobile-sidebar"
-        >
-          <SheetTitle className="sr-only">{ui("Navigation")}</SheetTitle>
-          {links}
-        </SheetContent>
-      </Sheet>
+      {drawerUsed && (
+        <Suspense fallback={null}>
+          <MobileNav
+            open={open}
+            onOpenChange={setOpen}
+            side={store.direction === "rtl" ? "right" : "left"}
+            title={ui("Navigation")}
+          >
+            {links}
+          </MobileNav>
+        </Suspense>
+      )}
       <div className="main-shell">
         <header className="topbar">
           <div className="breadcrumb">
             <button
               className="icon-button mobile-only"
-              onClick={() => setOpen(true)}
+              onPointerDown={() => void loadMobileNav().catch(() => {})}
+              onClick={() => {
+                setDrawerUsed(true);
+                setOpen(true);
+              }}
               aria-label={store.t("shell.openNav", "Open navigation")}
             >
               <Menu size={22} />
@@ -367,6 +398,8 @@ function AccountButton() {
   const store = useStorefrontLocale();
   const ui = useUiText();
   const [signingOut, setSigningOut] = useState(false);
+  // A tap on the placeholder before the menu's code arrives opens it on arrival.
+  const [openOnLoad, setOpenOnLoad] = useState(false);
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
@@ -379,80 +412,38 @@ function AccountButton() {
       setSigningOut(false);
     }
   }
-  return data.user ? (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="cove-avatar-trigger"
-          aria-label={ui("Open account menu")}
-          title={data.user.name || data.user.username || store.t("account.mine", "My account")}
-        >
-          <span className="avatar" aria-hidden="true">
-            {(data.user.name || data.user.username || data.user.email || "R")
-              .slice(0, 1)
-              .toUpperCase()}
-          </span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} className="cove-account-menu">
-        <DropdownMenuLabel className="cove-account-menu-id">
-          <strong>{data.user.name || store.t("account.mine", "My account")}</strong>
-          <small>{data.user.username ? `@${data.user.username}` : data.user.email}</small>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link
-            to="/community"
-            search={{ profile: data.user.username || data.user.id }}
-            preload={false}
+  if (data.user) {
+    const initial = (data.user.name || data.user.username || data.user.email || "R")
+      .slice(0, 1)
+      .toUpperCase();
+    const label = data.user.name || data.user.username || store.t("account.mine", "My account");
+    return (
+      // The same button while the menu's code loads, so nothing moves.
+      <Suspense
+        fallback={
+          <button
+            type="button"
+            className="cove-avatar-trigger"
+            aria-label={ui("Open account menu")}
+            title={label}
+            onClick={() => setOpenOnLoad(true)}
           >
-            <UserRound size={17} />
-            {ui("Profile")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/profile" search={{ section: "received" }} preload={false}>
-            <Inbox size={17} />
-            {ui("Shared inbox")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/notifications" preload={false}>
-            <Bell size={17} />
-            {ui("Notifications")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/settings" search={{ tab: "network" }} preload={false}>
-            <Network size={17} />
-            {ui("Network")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/cart" preload={false}>
-            <ShoppingCart size={17} />
-            {ui("Cart")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/settings" preload={false}>
-            <Settings size={17} />
-            {ui("Settings")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          className="cove-account-signout"
-          onSelect={() => void signOut()}
-          disabled={signingOut}
-        >
-          <LogOut size={17} />
-          {signingOut ? ui("Signing out…") : ui("Sign out")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  ) : (
+            <span className="avatar" aria-hidden="true">
+              {initial}
+            </span>
+          </button>
+        }
+      >
+        <AccountMenu
+          user={data.user}
+          signingOut={signingOut}
+          signOut={signOut}
+          defaultOpen={openOnLoad}
+        />
+      </Suspense>
+    );
+  }
+  return (
     <div className="account-actions">
       <button className="text-link" onClick={signIn}>
         {store.t("account.login", "Log in")}

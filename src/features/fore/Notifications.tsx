@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { coveServiceWorkerReady } from "./service-worker";
 import { Bell, CheckCheck, Mail, ShieldAlert, Smartphone, Webcam } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount } from "./client";
 
 type Item = {

@@ -27,8 +27,9 @@ import {
   CreditCard,
   Library,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import {
+  BOOK_COVER_SIZES,
   api,
   useAccount,
   authorOf,
@@ -715,7 +716,7 @@ export function BookPage({ id, initialSeo }: { id: string; initialSeo?: SeoPaylo
       </Link>
       <div className="book-detail commercial-product-detail">
         <div className="detail-art">
-          <BookArt book={b} priority sizes="(max-width: 700px) 62vw, 230px" />
+          <BookArt book={b} priority sizes={BOOK_COVER_SIZES} />
           <div className="detail-source">
             {pending
               ? "\u00a0"

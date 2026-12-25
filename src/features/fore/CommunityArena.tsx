@@ -15,7 +15,7 @@ import {
   Sparkles,
   ShieldAlert,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { api, useAccount } from "./client";
 import { ARENA_KINDS, makeArenaPost, type ArenaKind } from "./community-arena";

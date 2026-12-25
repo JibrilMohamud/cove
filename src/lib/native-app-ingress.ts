@@ -8,7 +8,7 @@ import {
 } from "./native-app-api";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { maybeEdgeFirstPaint } from "./edge-first-paint";
-import { edgeCachedPage, edgePageKind } from "./edge-page-cache";
+import { edgeCachedPage, edgePageKind, PRIVATE_HEADERS } from "./edge-page-cache";
 import { withSpeculationRules } from "./speculation-rules";
 import { recordWebVitals, webVitalsPath, withWebVitals } from "./web-vitals";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
@@ -94,7 +94,7 @@ export async function nativeAppIngress(
     };
     // Signed-out visitors: the owner-rendered home under the rights clock.
     const page = (await edgeCachedPage(request, env, ctx, home)) ?? (await home());
-    return seal(withWebVitals(withSpeculationRules(page), "home"));
+    return seal(restorableHome(request, withWebVitals(withSpeculationRules(page), "home")));
   }
   // Every other page, with the real-user speed beacon (never in the cache).
   const kind = edgePageKind(url);
@@ -105,4 +105,28 @@ export async function nativeAppIngress(
   const page = await edgeCachedPage(request, env, ctx, fallback);
   if (page) return measured(page);
   return measured(await fallback());
+}
+
+/**
+ * The signed-out home as "private, no-cache" instead of "no-store": still never
+ * stored by a shared cache, and revalidated on every load, but the browser may
+ * keep it in its back-forward cache, so Back restores it at once. Signed-in
+ * requests keep "no-store", so a restored page never shows an old account.
+ */
+export function restorableHome(request: Request, response: Response): Response {
+  if (
+    response.status !== 200 ||
+    !response.headers.get("content-type")?.startsWith("text/html") ||
+    !/^(?:private,\s*)?no-store$/i.test(response.headers.get("cache-control")?.trim() || "") ||
+    response.headers.has("set-cookie") ||
+    PRIVATE_HEADERS.some((name) => request.headers.has(name))
+  )
+    return response;
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "private, no-cache");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }

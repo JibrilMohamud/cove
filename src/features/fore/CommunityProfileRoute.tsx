@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount } from "./client";
 import { DiscussionThread } from "./Community";
 import { ReaderProfileOverview, type ReaderProfileData } from "./ReaderProfileOverview";

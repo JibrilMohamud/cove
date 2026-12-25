@@ -14,7 +14,7 @@ import {
   Users,
   WalletCards,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount } from "./client";
 import { TraditionalPublishingPanel } from "./TraditionalPublishing";
 

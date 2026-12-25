@@ -31,7 +31,7 @@ import {
   Users,
   WandSparkles,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, authorOf, useAccount, type CatalogBook } from "./client";
 import { MemberPicker, type ShareMember } from "./Sharing";
 import { useStorefrontLocale } from "./localization";

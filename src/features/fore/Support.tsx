@@ -8,7 +8,7 @@ import {
   Smartphone,
   UserRound,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount } from "./client";
 import { SupportWorkspace } from "./Help";
 

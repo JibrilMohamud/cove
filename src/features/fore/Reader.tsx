@@ -45,7 +45,7 @@ import {
   Eye,
   Menu,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 
 type ReaderHighlightVisibility = HighlightShareAudience["visibility"] | "private";
 import {

@@ -226,6 +226,8 @@ const localCovers = new Set([
  * withdrawn by the cover CDN worker; see scripts/release/cover-cdn-worker.mjs. */
 export const COVER_CDN_ORIGIN = "https://covers.covereads.com";
 export const COVER_CDN_WIDTHS = [240, 480, 720] as const;
+/** The book page cover's rendered width (see .detail-art in fore.css). */
+export const BOOK_COVER_SIZES = "(max-width: 600px) 170px, 230px";
 export const coverCdnUrl = (sourceRef: string, width: number = 480) =>
   `${COVER_CDN_ORIGIN}/v1/${sourceRef}/${width}.webp`;
 const cdnCoverPattern = /^https:\/\/covers\.covereads\.com\/v1\/([1-9][0-9]{0,9})\/480\.webp$/;

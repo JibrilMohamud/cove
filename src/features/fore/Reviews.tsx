@@ -2,7 +2,7 @@ import "./review-discovery.css";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Heart, Star, Lock, Globe, Flag, Loader2, Trash2, Search } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import {
   Select,
   SelectContent,

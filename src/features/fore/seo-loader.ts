@@ -1,5 +1,5 @@
 import { currencyMinorUnitDigits, minorUnitsToMajor } from "./currency";
-import { coverOf } from "./client";
+import { BOOK_COVER_SIZES, coverOf, coverSrcSet } from "./client";
 import { categoryPathForName, type CategoryTreeNode } from "./category-address";
 import { createServerFn } from "@tanstack/react-start";
 import {
@@ -762,7 +762,22 @@ export function seoHead(payload: SeoPayload | null | undefined) {
   }
   return {
     meta,
-    links: [{ rel: "canonical", href: payload.canonical }],
+    links: [
+      { rel: "canonical", href: payload.canonical },
+      // The book's cover is the page's largest paint: fetch it with the head.
+      ...(payload.type === "book" && payload.image && coverSrcSet(payload.image)
+        ? [
+            {
+              rel: "preload",
+              as: "image",
+              href: payload.image,
+              imageSrcSet: coverSrcSet(payload.image),
+              imageSizes: BOOK_COVER_SIZES,
+              fetchPriority: "high" as const,
+            },
+          ]
+        : []),
+    ],
     scripts: (payload.jsonLd || []).map((value) => ({
       type: "application/ld+json",
       children: JSON.stringify(value).replace(/</g, "\\u003c"),

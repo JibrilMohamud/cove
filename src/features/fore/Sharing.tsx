@@ -2,7 +2,7 @@ import { useUiText } from "./ui-text";
 import { CoveRequestError } from "./api-transport";
 import { useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount } from "./client";
 
 export type ShareMember = { id: string; username: string; name: string };

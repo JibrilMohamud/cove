@@ -11,7 +11,7 @@ import {
   ShoppingCart,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { useMemo, useState } from "react";
 import { api, useAccount, productPath, type CatalogBook } from "./client";
 import { BookArt } from "./Store";

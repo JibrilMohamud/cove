@@ -3,7 +3,8 @@
 // Every page downloads and runs the entry chunk before it responds to taps;
 // the catalogue pages add their own static imports. These budgets keep them
 // small, and keep libraries that only some readers need (the optional Supabase
-// account client, JSZip for EPUB tools, zod for preference forms) out of what
+// account client, JSZip for EPUB tools, zod for preference forms, the toast
+// library, which loads on the first toast or when the page is idle) out of what
 // every visitor loads. They are still allowed in lazily loaded chunks.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -45,12 +46,13 @@ const BANNED = {
   "the Supabase client": /GoTrueClient/,
   JSZip: /Corrupted zip/,
   zod: /ZodError/,
+  "the toast library": /data-sonner-toaster/,
 };
 const entry = one("index");
 const budgets = [
-  ["entry (every page)", [entry], 205],
-  ["book page", [entry, one("Book")], 250],
-  ["catalogue pages", [entry, one("Store")], 225],
+  ["entry (every page)", [entry], 155],
+  ["book page", [entry, one("Book")], 235],
+  ["catalogue pages", [entry, one("Store")], 210],
 ];
 const report = [];
 for (const [label, roots, limitKB] of budgets) {

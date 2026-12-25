@@ -172,6 +172,19 @@ export function safeProbeTelemetry(headers, ttfbMs, totalMs) {
   };
 }
 
+export function privateStorefrontCacheControl(value) {
+  const directives = String(value || "")
+    .toLowerCase()
+    .split(",")
+    .map((directive) => directive.trim());
+  if (directives.some((directive) => /^(?:public|s-maxage|max-age=[1-9])/.test(directive)))
+    return false;
+  return (
+    directives.includes("no-store") ||
+    (directives.includes("private") && directives.includes("no-cache"))
+  );
+}
+
 export async function probeHomepage(origin, language, sample) {
   const started = performance.now();
   const response = await fetch(origin + "/", {
@@ -190,8 +203,11 @@ export async function probeHomepage(origin, language, sample) {
   let cards;
   try {
     cards = validateHtml(response.status, response.headers.get("content-type") || "", html);
-    if (!/\bno-store\b/i.test(response.headers.get("cache-control") || ""))
-      throw new Error("Personalized storefront HTML was not marked no-store.");
+    // Never stored by a shared cache: "no-store", or for the signed-out home
+    // "private, no-cache" (revalidated each load, but allowed in the browser's
+    // back-forward cache; see restorableHome in src/lib/native-app-ingress.ts).
+    if (!privateStorefrontCacheControl(response.headers.get("cache-control")))
+      throw new Error("Storefront HTML was not marked no-store or private, no-cache.");
   } catch (error) {
     // Never retain HTML, cookies or user headers. Preserve aggregate timing
     // so a failed server-rendered shelf remains diagnosable.
