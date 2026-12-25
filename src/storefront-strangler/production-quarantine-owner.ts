@@ -292,6 +292,8 @@ export function quarantineSoundtrackRoute(request: Request) {
   if (request.method === "GET") {
     return (
       path === "/api/fore/admin/music-profiles/status" ||
+      // Additive scene-score backfill for earlier analyses (same scoped token).
+      path === "/api/fore/admin/music-profiles/scene-due" ||
       /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path) ||
       /^\/api\/fore\/soundtracks\/recordings\/(?:cm_[0-9]{1,15}|ex_[a-f0-9-]{36})\/profile$/.test(
         path,
@@ -307,6 +309,7 @@ export function quarantineSoundtrackRoute(request: Request) {
       "/api/fore/admin/music-profiles/claim",
       "/api/fore/admin/music-profiles/complete",
       "/api/fore/admin/music-profiles/fail",
+      "/api/fore/admin/music-profiles/scene-complete",
     ].includes(path) ||
       /^\/api\/fore\/admin\/soundtracks\/recordings\/cm_[0-9]{1,15}$/.test(path))
   );
