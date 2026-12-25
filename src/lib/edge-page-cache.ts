@@ -49,7 +49,7 @@ const SOFT_TTL_SECONDS: Record<EdgePageKind, number> = {
 /** How long a clock-valid entry may be kept for stale-while-revalidate. */
 const HARD_TTL_SECONDS = 86_400;
 const MAX_BYTES = 512 * 1024;
-const PRIVATE_HEADERS = [
+export const PRIVATE_HEADERS = [
   "authorization",
   "cookie",
   "oai-authenticated-user-id",

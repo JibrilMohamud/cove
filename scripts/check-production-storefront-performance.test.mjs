@@ -8,6 +8,7 @@ import {
   estimatedOutsideAppTtfbMs,
   percentile,
   probeHomepage,
+  privateStorefrontCacheControl,
   probeSequence,
   productionOrigin,
   requestedLanguages,
@@ -284,4 +285,18 @@ test("native stage requires primary, live calls, local rights and complete recov
     nativeLiveRightsProof(headers([...common, ...recovery, "cove_backend_owner_calls;dur=0"])),
     false,
   );
+});
+
+test("homepage HTML must never be storable by a shared cache", () => {
+  for (const value of ["no-store", "private, no-store", "private, no-cache"])
+    assert.equal(privateStorefrontCacheControl(value), true, value);
+  for (const value of [
+    "",
+    "no-cache",
+    "public, no-cache",
+    "private, max-age=60",
+    "public, max-age=0, must-revalidate",
+    "private, no-cache, s-maxage=60",
+  ])
+    assert.equal(privateStorefrontCacheControl(value), false, value);
 });

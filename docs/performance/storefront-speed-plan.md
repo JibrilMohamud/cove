@@ -132,18 +132,21 @@ decide.
   otherwise; `BOOK_COVER_SIZES`), so phones no longer fetch a cover wider than
   they show.
 
+- **Back and forward cache.** The signed-out home now sends
+  `private, no-cache` instead of `no-store` (`restorableHome` in
+  `native-app-ingress.ts`). No shared cache may store it and the browser
+  revalidates it on every load, but Back restores it instantly from the
+  back-forward cache. Signed-in requests, responses that set a cookie and
+  failures keep `no-store`. The production performance check accepts either.
+
 ## Next
 
 1. **AVIF covers.** This needs the cover pipeline to publish AVIF beside the
    WebP files (a full re-run over every cover), then a `<picture>` source.
-2. **Back and forward cache.** The home sends `no-store`, and the production
-   performance check requires it ("personalized storefront HTML"). Changing it
-   means relaxing that check, so it is a policy decision, not just a
-   speed change.
-3. **Warm after clock moves.** Wait for a few weeks of real-user data to pick
+2. **Warm after clock moves.** Wait for a few weeks of real-user data to pick
    the pages. The warmer must also render outside the request that triggered
    it.
-4. **Faster data reads for uncached pages.** The full app cannot be handed the
+3. **Faster data reads for uncached pages.** The full app cannot be handed the
    rights clock safely in a header: an old clock would read old rights. This
    needs a design in which the full app reads the clock itself (for example
    through the same owner binding) before it reads the edge JSON cache.
