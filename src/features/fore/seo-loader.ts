@@ -93,6 +93,17 @@ async function publicFetch(path: string) {
         : typeof process === "undefined"
           ? {}
           : process.env;
+    // Data the edge already holds for this page, used only under the rights
+    // clock this Worker reads itself (see edge-data.server.ts).
+    if (local?.COVE_NATIVE_FRONTEND === "1") {
+      const { trustedEdgeData } = await import("@/lib/edge-data.server");
+      const handed = await trustedEdgeData(
+        request,
+        local as Parameters<typeof trustedEdgeData>[1],
+        path,
+      ).catch(() => undefined);
+      if (handed !== undefined) return handed;
+    }
     const response =
       (await proxyPersistenceApi(target, env)) ??
       (env.COVE_NATIVE_FRONTEND === "1"

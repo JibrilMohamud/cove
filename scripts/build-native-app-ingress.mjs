@@ -21,9 +21,9 @@ const result = await build({
       import { nativeAppIngress } from "./src/lib/native-app-ingress";
       export default {
         fetch(request, env, ctx) {
-          return nativeAppIngress(request, env, async () => {
+          return nativeAppIngress(request, env, async (forwarded) => {
             const app = await import("./index.mjs");
-            return app.default.fetch(request, env, ctx);
+            return app.default.fetch(forwarded, env, ctx);
           });
         }
       };
@@ -68,10 +68,10 @@ const edgeResult = await build({
       import { nativeAppIngress } from "./src/lib/native-app-ingress";
       export default {
         fetch(request, env, ctx) {
-          return nativeAppIngress(request, env, () => {
+          return nativeAppIngress(request, env, (forwarded) => {
             if (typeof env.COVE_APP_FULL?.fetch !== "function")
               return new Response("Application unavailable", { status: 503 });
-            return env.COVE_APP_FULL.fetch(request);
+            return env.COVE_APP_FULL.fetch(forwarded);
           }, ctx);
         }
       };

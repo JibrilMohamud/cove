@@ -34,6 +34,12 @@ for variant in large:
     with Image.open(io.BytesIO(data)) as decoded:
         assert decoded.size == (variant["width"], variant["height"])
         assert "exif" not in decoded.info
+    # Every width also comes as AVIF: the same picture, the same size.
+    avif = variant["avif"]
+    assert avif[4:8] == b"ftyp" and b"avif" in avif[8:32], avif[:32]
+    with Image.open(io.BytesIO(avif)) as decoded:
+        assert decoded.format == "AVIF"
+        assert decoded.size == (variant["width"], variant["height"])
 
 # Small covers are never upscaled; wider slots carry the source width.
 small = runner.variants(webp(300, 450))
@@ -59,11 +65,14 @@ data = runner.bundle(entries)
 header = json.loads(data[4 : 4 + length])
 offset = 4 + length
 for entry, original in zip(header, entries):
-    assert entry["id"] == original["id"] and len(entry["variants"]) == 3
-    for row, variant in zip(entry["variants"], original["variants"]):
-        body = data[offset : offset + row["bytes"]]
-        assert body == variant["data"] and hashlib.sha256(body).hexdigest() == row["sha256"]
-        offset += row["bytes"]
+    assert entry["id"] == original["id"] and len(entry["variants"]) == 3 and len(entry["avif"]) == 3
+    # WebP bodies first, then AVIF, as the worker's parser reads them.
+    for key, field in (("variants", "data"), ("avif", "avif")):
+        for row, variant in zip(entry[key], original["variants"]):
+            body = data[offset : offset + row["bytes"]]
+            assert body == variant[field] and hashlib.sha256(body).hexdigest() == row["sha256"]
+            assert (row["width"], row["height"]) == (variant["width"], variant["height"])
+            offset += row["bytes"]
 assert offset == len(data)
 
 for bad in ("", "1,x", "0", "12345678901"):
