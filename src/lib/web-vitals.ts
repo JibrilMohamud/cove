@@ -19,9 +19,28 @@ const NAVIGATIONS = ["navigate", "reload", "back_forward", "prerender", "other"]
 const CONNECTIONS = ["slow-2g", "2g", "3g", "4g", ""];
 const METRICS = ["lcp", "cls", "inp", "fcp", "ttfb"] as const;
 
+const INLINE_SCRIPT_CHAR_MAP: Record<string, string> = {
+  "<": "\\u003C",
+  ">": "\\u003E",
+  "/": "\\u002F",
+  "\\": "\\\\",
+  "\b": "\\b",
+  "\f": "\\f",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\0": "\\0",
+  "\u2028": "\\u2028",
+  "\u2029": "\\u2029",
+};
+
+function escapeForInlineScript(value: string): string {
+  return value.replace(/[<>\/\\\b\f\n\r\t\0\u2028\u2029]/g, (ch) => INLINE_SCRIPT_CHAR_MAP[ch] || ch);
+}
+
 /** The page's beacon script; `kind` is one of the fixed page types. */
 export function webVitalsScript(kind: WebVitalsKind) {
-  return `<script>(function(){try{var n=navigator,w=window,p=w.performance;if(n.globalPrivacyControl||n.doNotTrack==="1"||w.doNotTrack==="1"||!w.PerformanceObserver||!n.sendBeacon||!p)return;var m={},s=0,nav=p.getEntriesByType("navigation")[0],a=(nav&&nav.activationStart)||0,t=document.prerendering||a>0?"prerender":nav?nav.type:"other";function o(y,f,x){try{var q=new PerformanceObserver(function(l){l.getEntries().forEach(f)});x=x||{};x.type=y;x.buffered=true;q.observe(x)}catch(e){}}function r(v){return Math.max(0,v-a)}o("paint",function(e){if(e.name==="first-contentful-paint")m.fcp=r(e.startTime)});o("largest-contentful-paint",function(e){m.lcp=r(e.startTime)});var c=0,v=0,f=0,l=0;o("layout-shift",function(e){if(e.hadRecentInput)return;if(v&&e.startTime-l<1e3&&e.startTime-f<5e3)v+=e.value;else{v=e.value;f=e.startTime}l=e.startTime;if(v>c)c=v;m.cls=c});o("event",function(e){if(e.interactionId&&!(e.duration<=m.inp))m.inp=e.duration},{durationThreshold:40});if(nav)m.ttfb=r(nav.responseStart);function send(){if(s)return;s=1;var k=n.connection&&n.connection.effectiveType||"";n.sendBeacon(${JSON.stringify(webVitalsPath)},JSON.stringify({k:${JSON.stringify(kind)},t:t,c:k,d:w.innerWidth<768?"m":"d",m:m}))}document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")send()});w.addEventListener("pagehide",send)}catch(e){}})();</script>`;
+  return `<script>(function(){try{var n=navigator,w=window,p=w.performance;if(n.globalPrivacyControl||n.doNotTrack==="1"||w.doNotTrack==="1"||!w.PerformanceObserver||!n.sendBeacon||!p)return;var m={},s=0,nav=p.getEntriesByType("navigation")[0],a=(nav&&nav.activationStart)||0,t=document.prerendering||a>0?"prerender":nav?nav.type:"other";function o(y,f,x){try{var q=new PerformanceObserver(function(l){l.getEntries().forEach(f)});x=x||{};x.type=y;x.buffered=true;q.observe(x)}catch(e){}}function r(v){return Math.max(0,v-a)}o("paint",function(e){if(e.name==="first-contentful-paint")m.fcp=r(e.startTime)});o("largest-contentful-paint",function(e){m.lcp=r(e.startTime)});var c=0,v=0,f=0,l=0;o("layout-shift",function(e){if(e.hadRecentInput)return;if(v&&e.startTime-l<1e3&&e.startTime-f<5e3)v+=e.value;else{v=e.value;f=e.startTime}l=e.startTime;if(v>c)c=v;m.cls=c});o("event",function(e){if(e.interactionId&&!(e.duration<=m.inp))m.inp=e.duration},{durationThreshold:40});if(nav)m.ttfb=r(nav.responseStart);function send(){if(s)return;s=1;var k=n.connection&&n.connection.effectiveType||"";n.sendBeacon(${escapeForInlineScript(JSON.stringify(webVitalsPath))},JSON.stringify({k:${escapeForInlineScript(JSON.stringify(kind))},t:t,c:k,d:w.innerWidth<768?"m":"d",m:m}))}document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")send()});w.addEventListener("pagehide",send)}catch(e){}})();</script>`;
 }
 
 type Rewriter = {
