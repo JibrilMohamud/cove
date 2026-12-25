@@ -10,6 +10,7 @@ import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { maybeEdgeFirstPaint } from "./edge-first-paint";
 import { edgeCachedPage, edgePageKind } from "./edge-page-cache";
 import { withSpeculationRules } from "./speculation-rules";
+import { recordWebVitals, webVitalsPath, withWebVitals } from "./web-vitals";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
 import { applySecurityHeaders, securityTxt } from "./security-headers";
 
@@ -18,7 +19,7 @@ type Env = NativeAppEnv &
     COVE_EDGE_FIRST_PAINT?: string;
     COVE_EDGE_PAGE_CACHE?: string;
     ASSETS?: { fetch(request: Request): Promise<Response> };
-  };
+  } & Parameters<typeof recordWebVitals>[1];
 
 export async function nativeAppIngress(
   request: Request,
@@ -47,10 +48,24 @@ export async function nativeAppIngress(
       /^\/(?:favicon\.ico|manifest\.webmanifest|site\.webmanifest)$/.test(url.pathname))
   )
     return seal(env.ASSETS ? await env.ASSETS.fetch(request) : new Response(null, { status: 503 }));
+  // Which asset files this release serves, for the next release to keep.
+  if (url.pathname === "/__cove/asset-manifest" && request.method === "GET") {
+    const manifest = env.ASSETS
+      ? await env.ASSETS.fetch(new Request(url.origin + "/cove-asset-manifest.json"))
+      : null;
+    return seal(
+      new Response(manifest?.ok ? manifest.body : null, {
+        status: manifest?.ok ? 200 : 404,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      }),
+    );
+  }
   const document = securityTxt(request, env);
   if (document) return seal(document);
   const client = nativeAppClient(request);
   if (!client) return unavailable();
+  if (url.pathname === webVitalsPath && request.method === "POST")
+    return seal(await recordWebVitals(request, env, client));
   const apiEnv = { ...env, COVE_NATIVE_CLIENT: client };
   // Public catalogue JSON for signed-out visitors, under the rights clock.
   if (ctx && edgePageKind(url) === "json") {
@@ -68,15 +83,26 @@ export async function nativeAppIngress(
     const safe = isolateWorkerCountry(request);
     if (!safe) return unavailable();
     const scoped = new Request(canonicalAppOrigin + "/", safe);
-    const edge = await maybeEdgeFirstPaint(scoped, env);
-    if (edge) return seal(withSpeculationRules(edge));
-    const thin = await maybeNativeThinFirstPaint(scoped, env);
-    if (thin?.ok) return seal(withSpeculationRules(thin));
-    if (thin?.status === 429) return seal(thin);
-    // Legacy non-enrolled clients retain their original transient fallback.
-    await thin?.body?.cancel();
+    const home = async () => {
+      const edge = await maybeEdgeFirstPaint(scoped, env);
+      if (edge) return edge;
+      const thin = await maybeNativeThinFirstPaint(scoped, env);
+      if (thin?.ok || thin?.status === 429) return thin;
+      // Legacy non-enrolled clients retain their original transient fallback.
+      await thin?.body?.cancel();
+      return fallback();
+    };
+    // Signed-out visitors: the owner-rendered home under the rights clock.
+    const page = (await edgeCachedPage(request, env, ctx, home)) ?? (await home());
+    return seal(withWebVitals(withSpeculationRules(page), "home"));
   }
+  // Every other page, with the real-user speed beacon (never in the cache).
+  const kind = edgePageKind(url);
+  const measured = (response: Response) =>
+    request.method === "GET"
+      ? withWebVitals(response, kind && kind !== "json" && kind !== "home" ? kind : "other")
+      : response;
   const page = await edgeCachedPage(request, env, ctx, fallback);
-  if (page) return page;
-  return fallback();
+  if (page) return measured(page);
+  return measured(await fallback());
 }

@@ -1,4 +1,5 @@
 import { catalogStatus } from "./catalog-status";
+import { storePathPreset, type StoreInitial } from "./catalog-first-page";
 import { emptyCategoryPaths } from "./category-address";
 import type { TasteControls } from "./discovery-engine";
 import { useUiText } from "./ui-text";
@@ -789,27 +790,6 @@ function useUrlSearch(landingPath: string) {
   return { params, update };
 }
 
-function pathPreset(path: string) {
-  const out: Record<string, string | boolean> = {};
-  if (path.startsWith("/ebooks/")) out.taxonomy = decodeURIComponent(path.slice("/ebooks/".length));
-  if (path === "/deals") out.deals = true;
-  if (path === "/new-releases") {
-    out.newRelease = true;
-    out.sort = "released";
-  }
-  if (path === "/preorders") {
-    out.preorder = true;
-    out.sort = "coming_soon";
-  }
-  if (path === "/bestsellers") out.sort = "bestselling";
-  if (path === "/trending") out.sort = "trending";
-  if (path === "/most-read") out.sort = "most_read";
-  if (path === "/most-wishlisted") out.sort = "most_wishlisted";
-  if (path === "/new-and-noteworthy") out.sort = "noteworthy";
-  if (path === "/top-rated") out.sort = "top_rated";
-  return out;
-}
-
 export function visitorId() {
   if (typeof window === "undefined") return "";
   const key = "fore:merch-visitor:v1";
@@ -1049,12 +1029,12 @@ export function StorePage({
   initial,
 }: {
   landingPath?: string;
-  initial?: StorefrontBootstrap | null;
+  initial?: StoreInitial | null;
 }) {
   const storefront = useStorefrontLocale();
   const { data } = useAccount();
   const { params: url, update } = useUrlSearch(landingPath);
-  const routePreset = pathPreset(landingPath);
+  const routePreset = storePathPreset(landingPath);
   const q = url.get("q") || url.get("search") || "";
   const [query, setQuery] = useState(q);
   const [suggestQuery, setSuggestQuery] = useState(q);

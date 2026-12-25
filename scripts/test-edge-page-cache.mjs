@@ -20,7 +20,9 @@ try {
     platform: "neutral",
     logLevel: "error",
   });
-  const { edgeCachedPage, edgePageKind } = await import(pathToFileURL(out).href);
+  const { edgeCachedPage, edgePageKind, forgetRightsClocks } = await import(
+    pathToFileURL(out).href
+  );
 
   const bookHtml =
     '<html><head><link rel="canonical" href="https://www.covereads.com/books/prd_x"/>' +
@@ -30,16 +32,24 @@ try {
     '<script type="application/ld+json">{"@type":"CollectionPage"}</script></head>' +
     `<script>l:$R[14]={seo:$R[15]={},initial:${initial ? "$R[24]={context:1}" : "null"}}</script></html>`;
 
+  // Pages and the colo's remembered rights clocks are kept apart.
   const store = new Map();
+  const clockStore = new Map();
+  const where = (req) => (req.url.includes("/__cove_edge_clock/") ? clockStore : store);
   const cache = {
     async match(req) {
-      const hit = store.get(req.url);
+      const hit = where(req).get(req.url);
       return hit ? new Response(hit.body, { headers: hit.headers }) : undefined;
     },
     async put(req, res) {
       assert.match(res.headers.get("cache-control"), /^public, max-age=\d+$/);
-      store.set(req.url, { body: await res.text(), headers: new Headers(res.headers) });
+      where(req).set(req.url, { body: await res.text(), headers: new Headers(res.headers) });
     },
+  };
+  // Most checks below read the clock on every request; the memo has its own.
+  const forget = () => {
+    forgetRightsClocks();
+    clockStore.clear();
   };
   const owner = { clock: "a".repeat(32), cacheable: true, calls: [] };
   const env = {
@@ -80,6 +90,7 @@ try {
     return new Response(html, { status: 200, headers: renderHeaders });
   };
   const run = async (request, opts = {}) => {
+    if (!opts.memo) forget();
     const res = await edgeCachedPage(
       request,
       opts.env ?? env,
@@ -99,7 +110,7 @@ try {
     "category",
   );
   for (const p of [
-    "/",
+    "/?ref=x",
     "/book/1342?x=1",
     "/library",
     "/book/1342/read",
@@ -116,7 +127,8 @@ try {
   assert.equal(renders, 1);
   assert.equal(store.size, 1);
   const [key] = store.keys();
-  assert.match(key, /\/__cove_edge_page\/v1\/abc123\/US\/-\/a{32}\/book\/1342$/);
+  assert.match(key, /\/__cove_edge_page\/v2\/US\/-\/a{32}\/book\/1342$/);
+  assert.equal([...store.values()][0].headers.get("x-cove-edge-build"), "abc123");
   const clockRequest = owner.calls[0];
   assert.equal(new URL(clockRequest.url).pathname, "/api/fore/storefront/rights-clock");
   assert.equal(clockRequest.headers.get("x-cove-client-country"), "US");
@@ -426,6 +438,167 @@ try {
     assert.equal(await response.text(), bookHtml);
     await settle();
     assert.equal(store.size, 1, "the streamed page is stored once complete");
+  }
+
+  // The home page, listings and searches.
+  {
+    const kind = (p) => edgePageKind(new URL("https://www.covereads.com" + p));
+    assert.equal(kind("/"), "home");
+    for (const p of ["/bestsellers", "/deals", "/new-releases", "/trending", "/search?q=austen"])
+      assert.equal(kind(p), "list", p);
+    for (const p of [
+      "/bestsellers?page=2",
+      "/search",
+      "/search?q=",
+      "/search?q=%20",
+      "/search?q=a&sort=price",
+      "/search?q=a&q=b",
+      "/search?q=" + "x".repeat(101),
+      "/store",
+      "/library",
+    ])
+      assert.equal(kind(p), null, p);
+
+    const homeHtml = (shelf = true) =>
+      '<!doctype html><html><head><link rel="canonical" href="https://www.covereads.com/"></head>' +
+      `<body>${shelf ? '<a href="/books/prd_a">A</a>' : ""}` +
+      '<script>document.documentElement.dataset.coveClientReady = "true";</script></body></html>';
+    store.clear();
+    for (const [label, body] of [
+      ["home without its shelf", homeHtml(false)],
+      ["home cut short", homeHtml().slice(0, -20)],
+      ["framework fallback", "<html><title>Cove</title></html>"],
+    ]) {
+      html = body;
+      await run(page("/"));
+      assert.equal(store.size, 0, label);
+    }
+    html = homeHtml();
+    await run(page("/", { headers: { "accept-language": "en-US,en;q=0.9" } }));
+    assert.equal(store.size, 1);
+    assert.match([...store.keys()][0], /\/US\/h[0-9a-f]{16}\/[0-9a-f]{32}\/$/);
+    let r = renders;
+    await run(page("/", { headers: { "accept-language": "en-US,en;q=0.9" } }));
+    assert.equal(renders, r, "home hit");
+    await run(page("/", { headers: { "accept-language": "en-GB,en;q=0.9" } }));
+    assert.equal(renders, r + 1, "the home page is keyed by the whole language header");
+
+    const listHtml = (initial) =>
+      `<html><script>l:$R[3]={listInitial:${initial ? "$R[4]={context:1}" : "null"}}</script></html>`;
+    store.clear();
+    html = listHtml(false);
+    await run(page("/bestsellers"));
+    assert.equal(store.size, 0, "listing without its first shelf");
+    html = listHtml(true);
+    await run(page("/bestsellers"));
+    await run(page("/search?q=jane%20austen"));
+    assert.equal(store.size, 2);
+    assert.ok([...store.keys()].some((k) => k.endsWith("/search?q=jane+austen")));
+    r = renders;
+    await run(page("/search?q=jane+austen"));
+    assert.equal(renders, r, "one entry per search term, however it is encoded");
+  }
+
+  // A release: pages from the previous build are served once more, then
+  // replaced by this build's render.
+  {
+    store.clear();
+    html = bookHtml;
+    renderHeaders = { "content-type": "text/html; charset=utf-8" };
+    await run(page("/book/11"));
+    const [k] = store.keys();
+    store.get(k).headers.set("x-cove-edge-build", "previous");
+    const r = renders;
+    html = bookHtml.replace("</head>", "<meta name=release></head>");
+    const res2 = await run(page("/book/11"));
+    assert.match(res2.headers.get("server-timing"), /cove_edge_page_stale/);
+    assert.equal(res2.text_, bookHtml, "the previous build's page, at once");
+    assert.equal(res2.headers.get("x-cove-edge-build"), null);
+    assert.equal(renders, r + 1, "this build renders it behind the visitor");
+    assert.equal(store.get(k).headers.get("x-cove-edge-build"), "abc123");
+    assert.match((await run(page("/book/11"))).text_, /<meta name=release>/);
+  }
+
+  // The remembered clock: cached pages are served without waiting for the
+  // owner, within the approved staleness bound, and never stored under it.
+  {
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      forget();
+      store.clear();
+      owner.clock = "1".repeat(32);
+      html = bookHtml;
+      renderHeaders = { "content-type": "text/html; charset=utf-8" };
+      const memo = (path = "/book/1342", country = "US") =>
+        run(page(path, { country }), { memo: true });
+      await memo();
+      owner.calls.length = 0;
+      const rendered = renders;
+      res = await memo();
+      assert.equal(owner.calls.length, 0, "a fresh clock is not read again");
+      assert.equal(renders, rendered);
+      assert.match(
+        res.headers.get("server-timing"),
+        /cove_edge_page_hit;dur=[0-9.]+, cove_clock_age;dur=\d+/,
+      );
+      // A rights change within the fresh window is not yet seen...
+      owner.clock = "2".repeat(32);
+      now += 4_000;
+      res = await memo();
+      assert.equal(owner.calls.length, 0);
+      assert.equal(renders, rendered, "still the page under the remembered clock");
+      // ...past it, the request is still answered at once and the clock is
+      // refreshed behind it; the next request uses the new clock.
+      now += 2_000;
+      res = await memo();
+      assert.equal(renders, rendered, "answered under the remembered clock");
+      assert.equal(owner.calls.length, 1, "one background clock read");
+      res = await memo();
+      assert.equal(renders, rendered + 1, "the moved clock reaches the next request");
+      assert.match(res.headers.get("server-timing"), /cove_edge_page_miss/);
+      // Concurrent stale requests share one background read.
+      owner.calls.length = 0;
+      now += 6_000;
+      await Promise.all([memo(), memo(), memo()]);
+      assert.equal(owner.calls.length, 1, "one read for concurrent requests");
+      // Past the hard bound the request waits for a new reading.
+      owner.clock = "3".repeat(32);
+      now += 61_000;
+      owner.calls.length = 0;
+      const before3 = renders;
+      res = await memo();
+      assert.equal(renders, before3 + 1, "a reading over a minute old is never used");
+      assert.ok(owner.calls.length >= 1);
+      // Another isolate in the same colo uses the colo's reading.
+      forgetRightsClocks();
+      owner.calls.length = 0;
+      res = await memo();
+      assert.equal(owner.calls.length, 0, "colo reading reused by a new isolate");
+      assert.match(res.headers.get("server-timing"), /cove_edge_page_hit/);
+      // Readings are per territory.
+      owner.calls.length = 0;
+      await memo("/book/1342", "AU");
+      assert.ok(owner.calls.some((r) => r.headers.get("x-cove-client-country") === "AU"));
+      // A page rendered under a remembered clock that has since moved is not stored.
+      store.clear();
+      owner.clock = "4".repeat(32);
+      now += 1_000;
+      await memo("/book/2701");
+      assert.equal(store.size, 0, "stored only under the clock read after rendering");
+      // An unavailable clock forgets the reading: nothing is cached meanwhile.
+      now += 70_000;
+      owner.fail = true;
+      res = await memo();
+      assert.match(res.headers.get("server-timing"), /cove_edge_page_bypass/);
+      owner.fail = false;
+      owner.calls.length = 0;
+      await memo();
+      assert.ok(owner.calls.length >= 1, "read again after a failure");
+    } finally {
+      Date.now = realNow;
+    }
   }
 
   console.log(

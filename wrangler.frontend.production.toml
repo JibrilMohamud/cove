@@ -32,6 +32,11 @@ namespace_id = "731904"
 limit = 180
 period = 60
 
+# Real-user page speed (src/lib/web-vitals.ts): anonymous, aggregate only.
+[[analytics_engine_datasets]]
+binding = "COVE_WEB_VITALS"
+dataset = "cove_web_vitals"
+
 [[services]]
 binding = "COVE_FIRST_PAINT_OWNER"
 service = "cove-legal-authority-production"

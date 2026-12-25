@@ -2,6 +2,11 @@ import { currencyMinorUnitDigits, minorUnitsToMajor } from "./currency";
 import { coverOf } from "./client";
 import { categoryPathForName, type CategoryTreeNode } from "./category-address";
 import { createServerFn } from "@tanstack/react-start";
+import {
+  firstPageCatalogQuery,
+  serverShelfListings,
+  type StoreInitial,
+} from "./catalog-first-page";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod/v3";
 
@@ -412,57 +417,88 @@ export async function authorSeo(
  */
 export const loadCategoryFirstPage = createServerFn({ method: "GET" })
   .validator((value) => z.object({ path: z.string().min(1).max(500) }).parse(value))
-  .handler(async ({ data }): Promise<string | null> => {
+  .handler(({ data }): Promise<string | null> => {
     const normalized = data.path.startsWith("/ebooks/")
       ? data.path
       : `/ebooks/${data.path.replace(/^\/+/, "")}`;
-    type Json = Record<string, unknown>;
-    const catalogQuery = (taxonomy: string, sort: string, currency: string) => {
-      const query = new URLSearchParams({ search: "", sort, page: "1", currency });
-      if (taxonomy) query.set("taxonomy", taxonomy);
-      return query;
-    };
-    // Most visitors see the plain preset in USD, so fetch that shelf
-    // alongside the context and page instead of after them. A different
-    // currency or preset falls back to one more request below.
-    const guessed = catalogQuery(
-      decodeURIComponent(normalized.slice("/ebooks/".length)),
-      "popular",
-      "USD",
-    );
-    const speculative = publicFetch(`/api/fore/catalog?${guessed}&deferCount=1`).catch(() => null);
-    const [context, page] = (await Promise.all([
-      publicFetch("/api/fore/storefront/context"),
-      publicFetch(`/api/fore/storefront/page?path=${encodeURIComponent(normalized)}`),
-    ])) as [Json | null, (Json & { query?: Record<string, unknown> }) | null];
-    if (!context?.currency || !page?.query || typeof page.query !== "object") return null;
-    // Only plain category presets are mirrored here; anything richer is left
-    // to the browser's own request.
-    if (Object.keys(page.query).some((key) => key !== "taxonomy" && key !== "sort")) return null;
-    const preset = page.query.taxonomy;
-    const taxonomy = String(
-      (Array.isArray(preset) ? preset[0] : preset) ||
-        decodeURIComponent(normalized.slice("/ebooks/".length)),
-    );
-    const query = catalogQuery(
-      taxonomy,
-      String(page.query.sort || "popular"),
-      String(context.currency),
-    );
-    const catalog = (
-      query.toString() === guessed.toString()
-        ? await speculative
-        : await publicFetch(`/api/fore/catalog?${query}&deferCount=1`)
-    ) as Json | null;
-    if (!Array.isArray(catalog?.results)) return null;
-    return JSON.stringify({
-      context,
-      page,
-      catalog,
-      catalogQuery: query.toString(),
-      at: Date.now(),
-    });
+    return storeFirstPage(normalized, new URLSearchParams(), publicFetch);
   });
+
+/** A bookstore listing's first shelf (Bestsellers, Deals, search and so on). */
+export const loadListingFirstPage = createServerFn({ method: "GET" })
+  .validator((value) =>
+    z
+      .object({
+        path: z.enum(serverShelfListings),
+        q: z.string().max(100).optional(),
+      })
+      .parse(value),
+  )
+  .handler(({ data }): Promise<string | null> => {
+    const search = new URLSearchParams();
+    if (data.q) search.set("q", data.q);
+    return storeFirstPage(data.path, search, publicFetch);
+  });
+
+/** Server first paint for a listing route; the browser fetches its own. */
+export function routeListingFirstPage(
+  path: (typeof serverShelfListings)[number],
+  searchStr: string,
+) {
+  if (typeof window !== "undefined") return Promise.resolve(null);
+  const search = new URLSearchParams(searchStr);
+  const keys = [...search.keys()];
+  if (keys.some((key) => key !== "q")) return Promise.resolve(null);
+  const q = (search.get("q") || "").trim();
+  if (path === "/search" ? !q || q.length > 100 : keys.length) return Promise.resolve(null);
+  return loadListingFirstPage({ data: { path, ...(q ? { q: search.get("q")! } : {}) } })
+    .then((raw) => (raw ? (JSON.parse(raw) as StoreInitial) : null))
+    .catch(() => null);
+}
+
+/**
+ * The context, page and first catalogue page a listing paints with, fetched
+ * as the signed-out visitor in this country sees them. Null when the listing
+ * asks for anything richer than its plain preset.
+ */
+async function storeFirstPage(
+  landingPath: string,
+  search: URLSearchParams,
+  publicFetch: PublicJson,
+): Promise<string | null> {
+  type Json = Record<string, unknown>;
+  // Most visitors see the plain preset in USD, so fetch that shelf alongside
+  // the context and page instead of after them. A different currency or a
+  // richer page preset falls back to one more request below.
+  const guessed = firstPageCatalogQuery(landingPath, {}, search, "USD");
+  const speculative = guessed
+    ? publicFetch(`/api/fore/catalog?${guessed}&deferCount=1`).catch(() => null)
+    : null;
+  const [context, page] = (await Promise.all([
+    publicFetch("/api/fore/storefront/context"),
+    publicFetch(`/api/fore/storefront/page?path=${encodeURIComponent(landingPath)}`),
+  ])) as [Json | null, (Json & { query?: Record<string, unknown> }) | null];
+  if (!context?.currency || !page || typeof page !== "object") return null;
+  // A listing without an editorial page of its own (Trending, Most read)
+  // uses its address preset; the browser keeps asking for the page itself.
+  const known = !("error" in page);
+  const preset = known && page.query && typeof page.query === "object" ? page.query : {};
+  const query = firstPageCatalogQuery(landingPath, preset, search, String(context.currency));
+  if (!query) return null;
+  const catalog = (
+    query === guessed
+      ? await speculative
+      : await publicFetch(`/api/fore/catalog?${query}&deferCount=1`)
+  ) as Json | null;
+  if (!Array.isArray(catalog?.results)) return null;
+  return JSON.stringify({
+    context,
+    ...(known ? { page } : {}),
+    catalog,
+    catalogQuery: query,
+    at: Date.now(),
+  });
+}
 
 export const loadCategorySeo = createServerFn({ method: "GET" })
   .validator((value) => z.object({ path: z.string().min(1).max(500) }).parse(value))

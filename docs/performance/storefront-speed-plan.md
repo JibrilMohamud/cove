@@ -35,59 +35,110 @@ Lab runs (Chromium, US East, warm CDN):
 
 ## What storefronts do, and what Cove does
 
-| Practice                                       | Cove                                                                                                                                                                                               |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Serve catalogue HTML from the edge             | Book and category pages under the rights clock (done earlier). Author pages added here.                                                                                                            |
-| Serve the data behind navigation from the edge | Done here: book presentation, author presentation, storefront page and context, taxonomy and catalogue queries, all under the same clock.                                                          |
-| Stale-while-revalidate                         | Done here. A clock-valid entry past its soft TTL is served at once and refreshed in the background, at most once per isolate. Rights cannot go stale: the clock is still checked on every request. |
-| Stream misses                                  | Done here. The visitor's copy streams while the cache copy is read alongside, instead of the whole page being buffered first.                                                                      |
-| Preload on intent                              | Done here. Hovering or touching a book card loads its route code and public data (50 ms delay). Preloads unused after 60 s are dropped.                                                            |
-| Skip the server for client navigation          | Done here. Book, author and category loaders fetch cookie-free public JSON from the edge in the browser and run the same transform the server runs.                                                |
-| Prerender likely next pages                    | Done here for the bookstore home, which uses plain links: Speculation Rules prefetch on hover and prerender on pointer down.                                                                       |
-| Ship little JavaScript                         | Done here. Supabase, JSZip and EPUB tools, the account screens, audio and zod all load on demand. Entry chunk 250 to 190 KB gzip.                                                                  |
-| Guard it in CI                                 | Done here. `scripts/check-bundle-budget.mjs` fails the frontend build over budget, or when an optional library is loaded statically again.                                                         |
-| Measure every render                           | Done here. Every server-rendered page reports `cove_entry`, `cove_render` and `cove_total` server timings, alongside the edge's `cove_edge_page_*` and `cove_clock_*`.                             |
+| Practice                                       | Cove                                                                                                                                                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Serve catalogue HTML from the edge             | Book and category pages under the rights clock (done earlier). Author pages added here.                                                                                                                 |
+| Serve the data behind navigation from the edge | Done here: book presentation, author presentation, storefront page and context, taxonomy and catalogue queries, all under the same clock.                                                               |
+| Stale-while-revalidate                         | Done here. A clock-valid entry past its soft TTL is served at once and refreshed in the background, at most once per isolate. The rights clock is still checked for every request (see "Rights clock"). |
+| Stream misses                                  | Done here. The visitor's copy streams while the cache copy is read alongside, instead of the whole page being buffered first.                                                                           |
+| Preload on intent                              | Done here. Hovering or touching a book card loads its route code and public data (50 ms delay). Preloads unused after 60 s are dropped.                                                                 |
+| Skip the server for client navigation          | Done here. Book, author and category loaders fetch cookie-free public JSON from the edge in the browser and run the same transform the server runs.                                                     |
+| Prerender likely next pages                    | Done here for the bookstore home, which uses plain links: Speculation Rules prefetch on hover and prerender on pointer down.                                                                            |
+| Ship little JavaScript                         | Done here. Supabase, JSZip and EPUB tools, the account screens, audio and zod all load on demand. Entry chunk 250 to 190 KB gzip.                                                                       |
+| Guard it in CI                                 | Done here. `scripts/check-bundle-budget.mjs` fails the frontend build over budget, or when an optional library is loaded statically again.                                                              |
+| Measure every render                           | Done here. Every server-rendered page reports `cove_entry`, `cove_render` and `cove_total` server timings, alongside the edge's `cove_edge_page_*` and `cove_clock_*`.                                  |
 
-## Phase 2 (next, in order of value)
+## Phase 2 (done, 25 December 2026)
 
-1. **Lists rendered on the server.** Bestsellers, New releases, Deals, Coming
-   soon and Trending render their first shelf on the server, like categories,
-   and are added to the edge cache. This fixes their 2.2 s LCP and 0.34 CLS.
-2. **The bookstore home under the rights clock.** The owner renders it in
-   0.2 to 0.3 s on every request today. Caching it like the other catalogue
-   pages makes the most visited page an edge hit.
-3. **Keep the cache across frontend releases.** Cache keys include the build,
-   so every release starts the cache cold. Keeping the previous build's assets
-   available for a day would let a release revalidate pages in the background
-   instead of cold-missing them. After that, warm the top pages for the largest
-   territories after each release.
-4. **Faster uncached renders.** Shrink the full-app Worker (8.4 MB unminified):
-   - Prove minified output under real cold deploys.
-   - Keep EPUB and reader libraries out of the server render graph.
-   - Split rarely used server routes.
-5. **Real-user monitoring.** Send Core Web Vitals (LCP, INP, CLS, TTFB) with
-   page type and country to an aggregate endpoint, and report p75 per page
-   type. `/api/fore/events` answers 451 for anonymous visitors today, so it
-   needs a public, privacy-safe vitals path.
-6. **Smaller shared JavaScript.** Load the toast library, menus and dialogs
+1. **Lists and searches rendered on the server.** Bestsellers, Deals, New
+   releases, Coming soon, Top rated, Trending, Most read, Most wishlisted, New
+   and noteworthy and `/search?q=` render their first shelf on the server and
+   are edge cached (soft TTL 300 s). `src/features/fore/catalog-first-page.ts`
+   builds the catalogue query for both the server and the page, and the page
+   uses the server's shelf only when the two queries match exactly, so a
+   mismatch costs speed, never correctness. Searches are cached by the term
+   alone; any other filter is served live.
+2. **The bookstore home under the rights clock.** Signed-out visitors get the
+   owner-rendered home from the edge cache, keyed by the whole
+   `Accept-Language` header (the home is rendered for all of it), soft TTL
+   120 s. Only a complete home (canonical link, at least one book, the closing
+   script) is stored.
+3. **The cache survives releases.** The build is no longer part of the cache
+   key. A page stored by an earlier release is served once more and refreshed
+   by the new release behind the visitor. That is safe because
+   `scripts/carry-previous-assets.mjs` keeps each release's hashed scripts and
+   styles deployed for 7 days after it is replaced (about 3 MB a release),
+   using a manifest the edge serves uncached at `/__cove/asset-manifest`. This
+   also stops open tabs from breaking on a release. The first release with
+   this change starts the chain, so it carries nothing.
+4. **Uncached renders: measured before changing anything.** The 8.4 MB server
+   bundle is not what makes them slow. A book page render loads 65 modules
+   (2.0 MB), which evaluate in about 80 ms; the rest is the account and
+   publishing API, which page renders reach only over the network. With a warm
+   Worker, rendering takes 35-95 ms. In production an uncached book took
+   0.33-0.74 s to render, mostly its one data read (about 300 ms) and isolate
+   warm-up, plus the rights-clock read (about 160 ms, now gone, see 6). So the
+   work went into avoiding uncached renders (items 2, 3 and 6). The bundle
+   budget now also fails the build if a page render statically loads more
+   than 2.4 MB, or any `*.server` module, Supabase, JSZip, epub.js or xmldom.
+   Minifying was not changed: it would save tens of milliseconds on a cold
+   isolate and still needs cold deploy tests.
+5. **Real-user monitoring.** See "Real-user monitoring" below.
+6. **The rights-clock read is off the request path** (approved by Cove's
+   owner). See "Rights clock" below.
+
+## Rights clock
+
+Each isolate remembers each territory's clock, and so does each colo (in its
+cache). A reading under 5 s old is used as it is. From 5 s to 60 s it is used
+and refreshed in the background, once per isolate and territory. Past 60 s the
+request waits for a new reading. So a rights change reaches cached pages
+within about 5 s under steady traffic and within 60 s at worst. A page is
+still stored only under a clock read after it rendered, so a page rendered
+across a rights change is never stored. Server timing shows the reading's age
+as `cove_clock_age`.
+
+## Real-user monitoring
+
+The edge appends a small inline script (under 2 KB) to every HTML page,
+cached or not. When the page is hidden it sends one beacon to
+`/__cove/vitals` with:
+
+- the page type, named by the edge, not read from the address;
+- the navigation type, including `prerender`, whose timings start when the
+  visitor opened the page;
+- the connection class and a phone or desktop width class;
+- LCP, CLS, INP (the slowest interaction), FCP and TTFB.
+
+Nothing identifies a visitor: no cookie, storage, address, user agent or IP.
+Browsers sending Global Privacy Control or Do Not Track send nothing. The edge
+validates the beacon, rate-limits by IP without keeping it, adds the country
+and release, and writes one Analytics Engine point (`cove_web_vitals`).
+`scripts/performance/web-vitals-report.mjs` prints p75 per page type and width
+class. Whether the privacy policy should mention this is for Cove's owner to
+decide.
+
+## Next
+
+1. **Smaller shared JavaScript.** Load the toast library, menus and dialogs
    when first used (about 40 KB gzip). Audit `tailwind-merge`.
-7. **Images.** Serve AVIF where supported. Preload the book page's cover in
+2. **Images.** Serve AVIF where supported. Preload the book page's cover in
    the head with `imagesrcset`. Check `sizes` on every grid.
-8. **Back and forward cache.** The home's `no-store` keeps it out of the
+3. **Back and forward cache.** The home's `no-store` keeps it out of the
    browser's back-forward cache. Consider `private, no-cache`, which
    revalidates each time but still lets the browser restore the page on back.
-9. **Push invalidation (a decision for Cove's owner).** Every cached request
-   still costs one rights-clock read (about 150 ms, to one global object).
-   Purging by territory when rights change would remove that read. A purge is
-   not transactional, though, so a withdrawn title could be served briefly
-   while the purge propagates. That is a legal trade-off, not an engineering
-   one.
+4. **Warm after clock moves.** When a territory's clock moves, every page in
+   it misses once. Refreshing the most visited pages in the background would
+   hide that. Use real-user data to pick them.
+5. **Faster data reads for uncached pages.** The page render's one data read
+   (about 300 ms) does not use the edge's JSON cache. Letting the full app
+   read the same cache would roughly halve uncached book renders.
 
 ## Invariants
 
-- No cached entry is served unless the visitor's territory rights clock is the
-  one it was stored under. The clock is read on every request, including
-  stale ones.
+- No cached entry is served unless the visitor's territory rights clock, as
+  read at most 60 s earlier, is the one it was stored under (see "Rights
+  clock").
 - Only signed-out, cookie-free requests are cached. Anything personal
   (accounts, libraries, `visitor` parameters, unknown catalogue parameters) is
   served live.
