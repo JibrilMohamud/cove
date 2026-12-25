@@ -8,7 +8,7 @@ import {
 } from "./native-app-api";
 import { maybeNativeThinFirstPaint } from "./native-thin-first-paint.server";
 import { maybeEdgeFirstPaint } from "./edge-first-paint";
-import { edgeCachedPage, edgePageKind, PRIVATE_HEADERS } from "./edge-page-cache";
+import { edgeCachedPage, edgePageKind, PRIVATE_HEADERS, withEdgeData } from "./edge-page-cache";
 import { withSpeculationRules } from "./speculation-rules";
 import { recordWebVitals, webVitalsPath, withWebVitals } from "./web-vitals";
 import { isolateWorkerCountry } from "./cloudflare-country.server";
@@ -24,7 +24,10 @@ type Env = NativeAppEnv &
 export async function nativeAppIngress(
   request: Request,
   env: Env,
-  fallback: () => Promise<Response>,
+  // The full application. It receives `forwarded` (never the raw request):
+  // the request without any client copy of the edge data header, plus the
+  // edge's cached data for the page when it has some.
+  fallback: (forwarded: Request) => Promise<Response>,
   // Only the public edge Worker passes its context; the full application
   // Worker behind it never caches pages a second time.
   ctx?: { waitUntil(promise: Promise<unknown>): void },
@@ -90,7 +93,7 @@ export async function nativeAppIngress(
       if (thin?.ok || thin?.status === 429) return thin;
       // Legacy non-enrolled clients retain their original transient fallback.
       await thin?.body?.cancel();
-      return fallback();
+      return fallback(await withEdgeData(request, env, undefined));
     };
     // Signed-out visitors: the owner-rendered home under the rights clock.
     const page = (await edgeCachedPage(request, env, ctx, home)) ?? (await home());
@@ -102,9 +105,10 @@ export async function nativeAppIngress(
     request.method === "GET"
       ? withWebVitals(response, kind && kind !== "json" && kind !== "home" ? kind : "other")
       : response;
-  const page = await edgeCachedPage(request, env, ctx, fallback);
+  const app = async () => fallback(await withEdgeData(request, env, ctx));
+  const page = await edgeCachedPage(request, env, ctx, app);
   if (page) return measured(page);
-  return measured(await fallback());
+  return measured(await app());
 }
 
 /**

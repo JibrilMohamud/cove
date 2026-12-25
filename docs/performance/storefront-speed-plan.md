@@ -139,17 +139,33 @@ decide.
   back-forward cache. Signed-in requests, responses that set a cookie and
   failures keep `no-store`. The production performance check accepts either.
 
+## Phase 4
+
+- **AVIF covers.** The cover pipeline now publishes every cover in both WebP
+  and AVIF (quality 60: the same quality as the WebP files by PSNR, about 12%
+  smaller). The 480 px WebP file stays the marker and records the formats.
+  Covers published before AVIF are planned again. For those, the worker writes
+  only the AVIF files and rewrites the marker with its own bytes, so no WebP
+  file changes and only AVIF URLs are purged. Withdrawals, sweeps and revokes
+  remove both formats. `coverage` reports how many published covers have all
+  six files; the site starts asking for AVIF (`<picture>`) once it reports none
+  missing.
+- **Uncached pages use the edge's data, under the app's own clock.** For a
+  book or author page it is about to render, the edge looks up the page's
+  public JSON in its cache (never fetching it) and hands it to the full app in
+  one header (`x-cove-edge-data`), stamped with the territory and the clock it
+  was stored under. The full app reads that territory's rights clock itself,
+  reusing a reading for at most 5 s, and uses the entry only if the clocks
+  match. Otherwise it reads from the owner as before, so an entry from an
+  earlier clock can never be used. The edge strips the header from every
+  incoming request, and the full app is reachable only through the edge.
+  `scripts/test-edge-data.mjs` covers both sides.
+
 ## Next
 
-1. **AVIF covers.** This needs the cover pipeline to publish AVIF beside the
-   WebP files (a full re-run over every cover), then a `<picture>` source.
-2. **Warm after clock moves.** Wait for a few weeks of real-user data to pick
+1. **Warm after clock moves.** Wait for a few weeks of real-user data to pick
    the pages. The warmer must also render outside the request that triggered
    it.
-3. **Faster data reads for uncached pages.** The full app cannot be handed the
-   rights clock safely in a header: an old clock would read old rights. This
-   needs a design in which the full app reads the clock itself (for example
-   through the same owner binding) before it reads the edge JSON cache.
 
 ## Invariants
 
@@ -161,3 +177,5 @@ decide.
   served live.
 - An entry is stored only if it rendered completely and the clock did not move
   while it rendered.
+- The full app uses data handed over by the edge only under a rights clock it
+  read itself, at most 5 s earlier, equal to the one the data was stored under.
