@@ -15,11 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: publish, revoke, restore, sweep or status
+        description: publish, revoke, restore, sweep, status or coverage
         required: true
         default: publish
         type: choice
-        options: [publish, revoke, restore, sweep, status]
+        options: [publish, revoke, restore, sweep, status, coverage]
       ids:
         description: Comma-separated Gutenberg ids (revoke and restore)
         required: false
@@ -97,6 +97,6 @@ jobs:
           case "$ACTION" in
             revoke) python3 scripts/release/run-cover-cdn.py revoke --ids "$IDS" --reason "$REASON" ;;
             restore) python3 scripts/release/run-cover-cdn.py restore --ids "$IDS" ;;
-            sweep|status) python3 scripts/release/run-cover-cdn.py "$ACTION" ;;
+            sweep|status|coverage) python3 scripts/release/run-cover-cdn.py "$ACTION" ;;
             *) echo "unknown action" >&2; exit 2 ;;
           esac

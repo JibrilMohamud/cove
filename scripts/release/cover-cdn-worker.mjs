@@ -1,7 +1,7 @@
 // Cove cover CDN publisher and rights-revocation watcher.
 //
 // Public covers live in the cove-public-cover-artwork bucket at
-// https://covers.covereads.com/v1/<gutenbergId>/<width>.webp and are cached by
+// https://covers.covereads.com/v1/<gutenbergId>/<width>.<webp|avif> and are cached by
 // Cloudflare's CDN. Only covers the production rights owner currently allows
 // are ever written there, and the watcher removes them again:
 //   * every minute it reads the owner's rights clock (owner epoch, withdrawal
@@ -17,6 +17,9 @@
 // the protected main branch, proven by a GitHub OIDC token.
 
 export const WIDTHS = [240, 480, 720];
+/** Every cover is published in both formats, or not at all. Browsers pick AVIF
+ * through <picture>; WebP is the fallback and carries the marker. */
+export const FORMATS = ["webp", "avif"];
 export const MARKER_WIDTH = 480;
 export const PUBLIC_ORIGIN = "https://covers.covereads.com";
 export const CACHE_CONTROL =
@@ -40,8 +43,17 @@ const MASS_WITHDRAWAL_SHARE = 0.1;
 const idPattern = /^[1-9][0-9]{0,9}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 
-export const variantKey = (id, width) => `v1/${id}/${width}.webp`;
-export const variantUrl = (id, width) => `${PUBLIC_ORIGIN}/${variantKey(id, width)}`;
+export const variantKey = (id, width, format = "webp") => `v1/${id}/${width}.${format}`;
+export const variantUrl = (id, width, format = "webp") =>
+  `${PUBLIC_ORIGIN}/${variantKey(id, width, format)}`;
+/** Every public object and URL of a cover, in all widths and formats. */
+export const coverKeys = (id) =>
+  FORMATS.flatMap((format) => WIDTHS.map((w) => variantKey(id, w, format)));
+export const coverUrls = (id) =>
+  FORMATS.flatMap((format) => WIDTHS.map((w) => variantUrl(id, w, format)));
+const AVIF_URLS = (id) => WIDTHS.map((w) => variantUrl(id, w, "avif"));
+/** The marker (480 WebP, written last) lists the formats published. */
+const complete = (marker) => (marker?.customMetadata?.formats || "").split(",").includes("avif");
 
 class StageError extends Error {
   constructor(stage, status = 403) {
@@ -248,9 +260,9 @@ export async function purge(env, urls) {
  * by the next watcher tick. */
 export async function withdraw(env, ids, reason) {
   if (!ids.length) return;
-  const keys = ids.flatMap((id) => WIDTHS.map((w) => variantKey(id, w)));
+  const keys = ids.flatMap(coverKeys);
   for (let i = 0; i < keys.length; i += 1000) await env.PUBLIC.delete(keys.slice(i, i + 1000));
-  const urls = ids.flatMap((id) => WIDTHS.map((w) => variantUrl(id, w)));
+  const urls = ids.flatMap(coverUrls);
   try {
     await purge(env, urls);
   } catch (error) {
@@ -316,7 +328,7 @@ async function candidates(env, cursor, shard) {
           ids.slice(i, i + 50).map(async (id) => {
             const marker = await env.PUBLIC.head(variantKey(id, MARKER_WIDTH));
             const asset = marker?.customMetadata?.["asset-sha256"];
-            return asset && found.get(id).includes(asset) ? null : id;
+            return asset && found.get(id).includes(asset) && complete(marker) ? null : id;
           }),
         )
       ).filter(Boolean),
@@ -337,7 +349,8 @@ async function candidates(env, cursor, shard) {
         const published = await env.PUBLIC.head(variantKey(id, MARKER_WIDTH));
         if (
           published?.customMetadata?.["cover-sha256"] === cover.coverSha &&
-          published?.customMetadata?.["asset-sha256"] === assetHash
+          published?.customMetadata?.["asset-sha256"] === assetHash &&
+          complete(published)
         )
           return null;
         return { id, assetHash, coverSha: cover.coverSha };
@@ -350,8 +363,9 @@ async function candidates(env, cursor, shard) {
 
 // ---------------------------------------------------------------- publish
 /** Bundle: 4-byte big-endian header length, JSON header, then the variant
- * bodies in header order. Header: [{ id, assetHash, coverSha, variants:
- * [{ width, height, bytes, sha256 }] }]. */
+ * bodies in header order (each entry's WebP variants, then its AVIF ones).
+ * Header: [{ id, assetHash, coverSha, variants: [{ width, height, bytes,
+ * sha256 }], avif: [same, one per width, same dimensions] }]. */
 export function parseBundle(buffer) {
   const view = new DataView(buffer);
   if (buffer.byteLength < 4) throw new StageError("bundle_invalid", 400);
@@ -376,11 +390,13 @@ export function parseBundle(buffer) {
       !hashPattern.test(entry.assetHash) ||
       !hashPattern.test(entry.coverSha) ||
       !Array.isArray(entry.variants) ||
-      entry.variants.length !== WIDTHS.length
+      entry.variants.length !== WIDTHS.length ||
+      !Array.isArray(entry.avif) ||
+      entry.avif.length !== WIDTHS.length
     )
       throw new StageError("bundle_invalid", 400);
     seen.add(entry.id);
-    const variants = entry.variants.map((variant, index) => {
+    const read = (variant, index, format) => {
       const { width, height, bytes, sha256: digest } = variant || {};
       if (
         !Number.isInteger(width) ||
@@ -398,9 +414,20 @@ export function parseBundle(buffer) {
         throw new StageError("bundle_invalid", 400);
       const body = buffer.slice(offset, offset + bytes);
       offset += bytes;
-      return { slot: WIDTHS[index], width, height, digest, body };
-    });
-    return { id: entry.id, assetHash: entry.assetHash, coverSha: entry.coverSha, variants };
+      return { slot: WIDTHS[index], format, width, height, digest, body };
+    };
+    const variants = entry.variants.map((v, i) => read(v, i, "webp"));
+    const avif = entry.avif.map((v, i) => read(v, i, "avif"));
+    // Both formats show the same picture at the same size.
+    if (avif.some((v, i) => v.width !== variants[i].width || v.height !== variants[i].height))
+      throw new StageError("bundle_invalid", 400);
+    return {
+      id: entry.id,
+      assetHash: entry.assetHash,
+      coverSha: entry.coverSha,
+      variants,
+      avif,
+    };
   });
   if (offset !== buffer.byteLength) throw new StageError("bundle_invalid", 400);
   return entries;
@@ -411,6 +438,17 @@ const isWebp = (body) => {
   const tag = (start) => String.fromCharCode(...bytes.slice(start, start + 4));
   return bytes.length >= 16 && tag(0) === "RIFF" && tag(8) === "WEBP";
 };
+/** An ISO-BMFF file whose ftyp box names the AVIF brand. */
+const isAvif = (body) => {
+  const bytes = new Uint8Array(body);
+  if (bytes.length < 16) return false;
+  const tag = (start) => String.fromCharCode(...bytes.slice(start, start + 4));
+  const size = new DataView(body).getUint32(0);
+  if (tag(4) !== "ftyp" || size < 16 || size > Math.min(bytes.length, 256)) return false;
+  for (let at = 8; at + 4 <= size; at += 4) if (at !== 12 && tag(at) === "avif") return true;
+  return false;
+};
+const validBody = (variant) => (variant.format === "avif" ? isAvif : isWebp)(variant.body);
 
 async function publish(env, buffer) {
   if (!env.PURGE_TOKEN) throw new StageError("purge_unconfigured", 503);
@@ -422,17 +460,24 @@ async function publish(env, buffer) {
     entries.map((e) => e.id),
   );
   const skipped = {};
-  const write = (entry, variant) =>
-    env.PUBLIC.put(variantKey(entry.id, variant.slot), variant.body, {
-      httpMetadata: { contentType: "image/webp", cacheControl: CACHE_CONTROL },
-      customMetadata: {
-        "asset-sha256": entry.assetHash,
-        "cover-sha256": entry.coverSha,
-        width: String(variant.width),
-        height: String(variant.height),
-        "rights-clock": clock,
-      },
+  const metadata = (entry, variant) => ({
+    "asset-sha256": entry.assetHash,
+    "cover-sha256": entry.coverSha,
+    width: String(variant.width),
+    height: String(variant.height),
+    "rights-clock": clock,
+    ...(variant.slot === MARKER_WIDTH && variant.format === "webp"
+      ? { formats: FORMATS.join(",") }
+      : {}),
+  });
+  const write = (entry, variant, body = variant.body) =>
+    env.PUBLIC.put(variantKey(entry.id, variant.slot, variant.format), body, {
+      httpMetadata: { contentType: "image/" + variant.format, cacheControl: CACHE_CONTROL },
+      customMetadata: metadata(entry, variant),
     });
+  // URLs to purge for each written cover: all of them, or only the new AVIF
+  // ones when the cover's WebP files were already published from this cover.
+  const purgeUrls = {};
   // Entries are independent, so they are checked and written concurrently.
   const outcomes = await Promise.all(
     entries.map(async (entry) => {
@@ -441,17 +486,41 @@ async function publish(env, buffer) {
       const cover = await approvedPrivateCover(env, entry.id, entry.assetHash);
       if (!cover || cover.coverSha !== entry.coverSha)
         return ((skipped[entry.id] = "cover_not_approved"), null);
-      for (const variant of entry.variants)
-        if (!isWebp(variant.body) || (await sha256(variant.body)) !== variant.digest)
+      for (const variant of [...entry.variants, ...entry.avif])
+        if (!validBody(variant) || (await sha256(variant.body)) !== variant.digest)
           return ((skipped[entry.id] = "invalid_variant"), null);
-      // The marker width goes last: a half-written cover is retried next run.
+      const marker = entry.variants.find((v) => v.slot === MARKER_WIDTH);
+      const current = await env.PUBLIC.get(variantKey(entry.id, MARKER_WIDTH));
+      const fromThisCover = (object) =>
+        object?.customMetadata?.["asset-sha256"] === entry.assetHash &&
+        object?.customMetadata?.["cover-sha256"] === entry.coverSha;
+      // Every WebP width must already come from this very cover.
+      const sameCover =
+        fromThisCover(current) &&
+        (
+          await Promise.all(
+            WIDTHS.filter((w) => w !== MARKER_WIDTH).map((w) =>
+              env.PUBLIC.head(variantKey(entry.id, w)),
+            ),
+          )
+        ).every(fromThisCover);
+      if (sameCover) {
+        // Adding AVIF to a published cover: its WebP files stay byte for byte
+        // (no purge, no cache churn); the marker is rewritten with its own
+        // bytes only to record the new format, after the AVIF files exist.
+        const body = await current.arrayBuffer();
+        await Promise.all(entry.avif.map((v) => write(entry, v)));
+        await write(entry, marker, body);
+        purgeUrls[entry.id] = AVIF_URLS(entry.id);
+        return entry.id;
+      }
+      await current?.body?.cancel?.();
+      // The marker goes last: a half-written cover is retried next run.
       await Promise.all(
-        entry.variants.filter((v) => v.slot !== MARKER_WIDTH).map((v) => write(entry, v)),
+        [...entry.variants, ...entry.avif].filter((v) => v !== marker).map((v) => write(entry, v)),
       );
-      await write(
-        entry,
-        entry.variants.find((v) => v.slot === MARKER_WIDTH),
-      );
+      await write(entry, marker);
+      purgeUrls[entry.id] = coverUrls(entry.id);
       return entry.id;
     }),
   );
@@ -459,7 +528,7 @@ async function publish(env, buffer) {
   // A previous cover (or a cached 404) may sit at these URLs.
   await purge(
     env,
-    published.flatMap((id) => WIDTHS.map((w) => variantUrl(id, w))),
+    published.flatMap((id) => purgeUrls[id]),
   );
   // A withdrawal that landed during this request is swept by the watcher;
   // make sure it sees these covers by re-reading the clock now.
@@ -546,7 +615,7 @@ async function publishedCovers(env) {
       include: ["customMetadata"],
     });
     for (const object of page.objects) {
-      const match = object.key.match(/^v1\/([1-9][0-9]{0,9})\/([0-9]+)\.webp$/);
+      const match = object.key.match(/^v1\/([1-9][0-9]{0,9})\/([0-9]+)\.(?:webp|avif)$/);
       if (!match) continue;
       const asset = object.customMetadata?.["asset-sha256"] || "";
       const known = published.get(match[1]);
@@ -556,6 +625,33 @@ async function publishedCovers(env) {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return published;
+}
+
+/** How many published covers have every width in both formats. The site
+ * asks for AVIF only once this reports none missing. */
+export async function coverage(env) {
+  const files = new Map();
+  let cursor;
+  let marked = 0;
+  do {
+    const page = await env.PUBLIC.list({
+      prefix: "v1/",
+      cursor,
+      limit: 1000,
+      include: ["customMetadata"],
+    });
+    for (const object of page.objects) {
+      const match = object.key.match(/^v1\/([1-9][0-9]{0,9})\/([0-9]+)\.(webp|avif)$/);
+      if (!match) continue;
+      files.set(match[1], (files.get(match[1]) || 0) + 1);
+      if (match[2] === String(MARKER_WIDTH) && match[3] === "webp" && complete(object)) marked++;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const full = WIDTHS.length * FORMATS.length;
+  const covers = files.size;
+  const completeCovers = [...files.values()].filter((n) => n === full).length;
+  return { covers, complete: completeCovers, marked, missing: covers - completeCovers };
 }
 
 export async function sweep(env, previousClock) {
@@ -713,6 +809,7 @@ export default {
         await forceSweep(env);
         return json(await watch(env));
       }
+      if (request.method === "GET" && path === "/coverage") return json(await coverage(env));
       if (request.method === "GET" && path === "/status") {
         const { value: state } = await readJson(env.PRIVATE, STATE_KEY, {});
         const { clock } = await eligibility(env, []);

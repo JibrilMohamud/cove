@@ -6,6 +6,8 @@ import { createHash, webcrypto } from "node:crypto";
 import worker, {
   CACHE_CONTROL,
   WIDTHS,
+  coverKeys,
+  coverUrls,
   variantKey,
   variantUrl,
   watch,
@@ -160,6 +162,16 @@ const webp = (label) => {
   const body = new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 " + label);
   return body.buffer.slice(0);
 };
+// An ISO-BMFF ftyp box (size 28) with the AVIF brand, then a payload.
+const avif = (label, brand = "avif") => {
+  const head = Buffer.alloc(28);
+  head.writeUInt32BE(28, 0);
+  head.write("ftyp", 4);
+  head.write(brand, 8);
+  head.write("\0\0\0\0", 12);
+  head.write(brand + "mif1miaf", 16);
+  return Buffer.concat([head, Buffer.from(label)]);
+};
 async function addPrivateCover(id, approved = true, sidecarOnly = false) {
   const assetHash = hex("epub" + id);
   const cover = webp("source-" + id);
@@ -178,17 +190,31 @@ function bundle(entries) {
   const header = [];
   const bodies = [];
   for (const e of entries) {
-    const variants = WIDTHS.map((w) => {
-      const body = Buffer.from(webp(e.id + "@" + w));
+    const row = (body, w, height = w * 1.5) => {
       bodies.push(body);
       return {
         width: w,
-        height: w * 1.5,
+        height,
         bytes: body.length,
         sha256: e.badDigest ? "0".repeat(64) : hex(body),
       };
+    };
+    const variants = WIDTHS.map((w) => row(Buffer.from(webp(e.id + "@" + w)), w));
+    const avifRows = WIDTHS.map((w) =>
+      row(
+        e.badAvif ? Buffer.from(webp(e.id + "#" + w)) : avif(e.id + "#" + w),
+        w,
+        e.avifHeight ? e.avifHeight : w * 1.5,
+      ),
+    );
+    header.push({
+      id: e.id,
+      assetHash: e.assetHash,
+      coverSha: e.coverSha,
+      variants,
+      ...(e.noAvif ? {} : { avif: avifRows }),
     });
-    header.push({ id: e.id, assetHash: e.assetHash, coverSha: e.coverSha, variants });
+    if (e.noAvif) bodies.splice(bodies.length - WIDTHS.length);
   }
   const json = Buffer.from(JSON.stringify(header));
   const length = Buffer.alloc(4);
@@ -217,7 +243,8 @@ const post = (path, value) =>
     body: Buffer.from(JSON.stringify(value)),
     contentType: "application/json",
   });
-const published = (id) => WIDTHS.every((w) => PUBLIC.objects.has(variantKey(id, w)));
+const published = (id) => coverKeys(id).every((k) => PUBLIC.objects.has(k));
+const nothingLeft = (id) => coverKeys(id).every((k) => !PUBLIC.objects.has(k));
 
 // ------------------------------------------------------------------ identity
 for (const [overrides, stage] of [
@@ -292,9 +319,14 @@ assert.deepEqual(result.skipped, { 84: "not_eligible", 11: "not_eligible" });
 assert.ok(published("1342") && !published("84") && !published("11"));
 const object = PUBLIC.objects.get(variantKey("1342", 480));
 assert.equal(object.httpMetadata.contentType, "image/webp");
+assert.equal(object.customMetadata.formats, "webp,avif", "the marker records both formats");
+const avifObject = PUBLIC.objects.get(variantKey("1342", 240, "avif"));
+assert.equal(avifObject.httpMetadata.contentType, "image/avif");
+assert.equal(avifObject.httpMetadata.cacheControl, CACHE_CONTROL);
+assert.equal(variantUrl("1342", 720, "avif"), "https://covers.covereads.com/v1/1342/720.avif");
 assert.equal(object.httpMetadata.cacheControl, CACHE_CONTROL);
 assert.equal(object.customMetadata["asset-sha256"], a.assetHash);
-assert.deepEqual(purges.splice(0).sort(), WIDTHS.map((w) => variantUrl("1342", w)).sort());
+assert.deepEqual(purges.splice(0).sort(), coverUrls("1342").sort());
 assert.equal(variantUrl("1342", 480), "https://covers.covereads.com/v1/1342/480.webp");
 
 owner.covers = { 1342: a.assetHash, 84: b.assetHash };
@@ -305,6 +337,15 @@ result = await jsonCall("/publish", {
   body: bundle([{ ...b, coverSha: "e".repeat(64) }]),
 });
 assert.deepEqual(result.skipped, { 84: "cover_not_approved" });
+// AVIF is required, must really be AVIF and must match the WebP dimensions.
+for (const broken of [
+  { ...b, noAvif: true },
+  { ...b, avifHeight: 999 },
+])
+  assert.equal((await call("/publish", { method: "POST", body: bundle([broken]) })).status, 400);
+result = await jsonCall("/publish", { method: "POST", body: bundle([{ ...b, badAvif: true }]) });
+assert.deepEqual(result.skipped, { 84: "invalid_variant" });
+assert.ok(nothingLeft("84"), "a cover with a bad AVIF is not published at all");
 result = await jsonCall("/publish", { method: "POST", body: bundle([b]) });
 assert.deepEqual(result.published, ["84"]);
 purges.length = 0;
@@ -321,6 +362,44 @@ assert.ok(
   "the scan does not re-check rights for covers already published",
 );
 
+// ------------------------------------------------------------------ adding AVIF
+// A cover published before AVIF (WebP only, no "formats" on the marker) is
+// planned again; publishing it adds AVIF without touching its WebP files.
+for (const w of WIDTHS) PUBLIC.objects.delete(variantKey("84", w, "avif"));
+const marker = PUBLIC.objects.get(variantKey("84", 480));
+delete marker.customMetadata.formats;
+const webpBefore = WIDTHS.map((w) => PUBLIC.objects.get(variantKey("84", w)).body);
+const etagsBefore = WIDTHS.filter((w) => w !== 480).map(
+  (w) => PUBLIC.objects.get(variantKey("84", w)).etag,
+);
+assert.deepEqual(
+  (await jsonCall("/candidates")).items.map((i) => i.id),
+  ["84"],
+);
+assert.deepEqual((await jsonCall("/coverage")).missing, 1);
+purges.length = 0;
+result = await jsonCall("/publish", { method: "POST", body: bundle([b]) });
+assert.deepEqual(result.published, ["84"]);
+assert.ok(published("84"));
+assert.deepEqual(
+  WIDTHS.map((w) => PUBLIC.objects.get(variantKey("84", w)).body),
+  webpBefore,
+  "WebP files keep their exact bytes",
+);
+assert.deepEqual(
+  WIDTHS.filter((w) => w !== 480).map((w) => PUBLIC.objects.get(variantKey("84", w)).etag),
+  etagsBefore,
+  "only the marker is rewritten",
+);
+assert.equal(PUBLIC.objects.get(variantKey("84", 480)).customMetadata.formats, "webp,avif");
+assert.deepEqual(
+  purges.splice(0).sort(),
+  WIDTHS.map((w) => variantUrl("84", w, "avif")).sort(),
+  "only the new AVIF URLs are purged",
+);
+assert.deepEqual((await jsonCall("/candidates")).items, []);
+assert.deepEqual(await jsonCall("/coverage"), { covers: 2, complete: 2, marked: 2, missing: 0 });
+
 // ------------------------------------------------------------------ watcher
 let tick = await watch(env);
 assert.equal(tick.swept, true, "the first tick establishes the swept rights clock");
@@ -334,7 +413,7 @@ tick = await watch(env);
 assert.equal(tick.swept, true);
 assert.equal(tick.withdrawn, 1);
 assert.ok(!published("84") && published("1342"));
-assert.deepEqual(purges.splice(0).sort(), WIDTHS.map((w) => variantUrl("84", w)).sort());
+assert.deepEqual(purges.splice(0).sort(), coverUrls("84").sort());
 
 // The owner being unreachable never reads as "nothing is eligible".
 owner.clock = "c".repeat(24);
@@ -356,11 +435,11 @@ assert.ok(!published("1342"), "the object is deleted even when the purge fails")
 assert.equal(
   JSON.parse(new TextDecoder().decode(PRIVATE.objects.get("derived/cover-cdn/state.json").body))
     .pendingPurge.length,
-  3,
+  6,
 );
 purgeFails = false;
 await watch(env);
-assert.deepEqual(purges.splice(0).sort(), WIDTHS.map((w) => variantUrl("1342", w)).sort());
+assert.deepEqual(purges.splice(0).sort(), coverUrls("1342").sort());
 assert.equal((await jsonCall("/status")).pendingPurge, 0);
 
 // Overlapping ticks never sweep twice.
@@ -427,7 +506,7 @@ result = await post("/revoke", { ids: ["2701"], reason: "Cover artwork takedown 
 assert.deepEqual(result.revoked, ["2701"]);
 assert.equal(result.quarantined, 2);
 assert.ok(!published("2701"));
-assert.deepEqual(purges.splice(0).sort(), WIDTHS.map((w) => variantUrl("2701", w)).sort());
+assert.deepEqual(purges.splice(0).sort(), coverUrls("2701").sort());
 assert.ok(
   ![...PRIVATE.objects.keys()].some((k) => k.startsWith("derived/epub-covers/2701/")),
   "the owner's private copy is quarantined",
@@ -442,8 +521,11 @@ assert.equal((await jsonCall("/status")).blocked, 1);
 await PUBLIC.put(variantKey("2701", 480), webp("stray"), {
   customMetadata: { "asset-sha256": e.assetHash },
 });
+await PUBLIC.put(variantKey("2701", 720, "avif"), avif("stray"), {
+  customMetadata: { "asset-sha256": e.assetHash },
+});
 await post("/sweep", {});
-assert.ok(!PUBLIC.objects.has(variantKey("2701", 480)));
+assert.ok(nothingLeft("2701"), "stray files in either format are withdrawn");
 result = await post("/restore", { ids: ["2701"] });
 assert.equal(result.objects, 2);
 assert.equal((await jsonCall("/status")).blocked, 0);

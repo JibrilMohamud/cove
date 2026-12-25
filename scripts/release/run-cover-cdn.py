@@ -10,6 +10,7 @@ into the CDN's fixed widths and uploads them in small bundles.
   run-cover-cdn.py restore --ids 1,2,3
   run-cover-cdn.py sweep
   run-cover-cdn.py status
+  run-cover-cdn.py coverage
 """
 import argparse
 import concurrent.futures
@@ -30,6 +31,9 @@ ORIGIN = os.environ.get("COVE_COVER_CDN_ORIGIN", "https://cove-cover-cdn.cove-ji
 AUDIENCE = "cove-cover-cdn"
 WIDTHS = (240, 480, 720)
 QUALITY = 80
+# AVIF at 60 matches WebP at 80 for these covers (PSNR) and is about 12% smaller.
+AVIF_QUALITY = 60
+AVIF_SPEED = 6
 BUNDLE_SIZE = 25
 MAX_VARIANT_BYTES = 400 * 1024
 
@@ -82,8 +86,20 @@ def call(path, method="GET", data=None, content_type=None, attempts=6, binary=Fa
     raise RuntimeError("cover_cdn_unavailable " + path.split("?")[0])
 
 
+def encode_avif(resized):
+    """The same picture as AVIF, without metadata; smaller settings if too large."""
+    for quality in (AVIF_QUALITY, 45):
+        buffer = io.BytesIO()
+        resized.save(buffer, "AVIF", quality=quality, speed=AVIF_SPEED)
+        data = buffer.getvalue()
+        if len(data) <= MAX_VARIANT_BYTES:
+            return data
+    raise ValueError("avif variant too large")
+
+
 def variants(source):
-    """The fixed CDN widths, never upscaled, as lossy WebP without metadata."""
+    """The fixed CDN widths, never upscaled, as lossy WebP without metadata.
+    Each variant also carries "avif": the same picture as AVIF."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(source)) as image:
@@ -105,27 +121,34 @@ def variants(source):
                 data = buffer.getvalue()
             if len(data) > MAX_VARIANT_BYTES:
                 raise ValueError("variant too large")
-            out.append({"width": target, "height": height, "data": data})
+            out.append({"width": target, "height": height, "data": data, "avif": encode_avif(resized)})
         return out
 
 
 def bundle(entries):
     header, bodies = [], []
     for entry in entries:
-        rows = []
-        for variant in entry["variants"]:
-            data = variant["data"]
-            rows.append(
-                {
-                    "width": variant["width"],
-                    "height": variant["height"],
-                    "bytes": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                }
-            )
-            bodies.append(data)
+        rows = {"webp": [], "avif": []}
+        for key, field in (("webp", "data"), ("avif", "avif")):
+            for variant in entry["variants"]:
+                data = variant[field]
+                rows[key].append(
+                    {
+                        "width": variant["width"],
+                        "height": variant["height"],
+                        "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                )
+                bodies.append(data)
         header.append(
-            {"id": entry["id"], "assetHash": entry["assetHash"], "coverSha": entry["coverSha"], "variants": rows}
+            {
+                "id": entry["id"],
+                "assetHash": entry["assetHash"],
+                "coverSha": entry["coverSha"],
+                "variants": rows["webp"],
+                "avif": rows["avif"],
+            }
         )
     encoded = json.dumps(header, separators=(",", ":")).encode()
     return struct.pack(">I", len(encoded)) + encoded + b"".join(bodies)
@@ -186,7 +209,7 @@ def ids_argument(raw):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["publish", "revoke", "restore", "sweep", "status"])
+    parser.add_argument("action", choices=["publish", "revoke", "restore", "sweep", "status", "coverage"])
     parser.add_argument("--ids")
     parser.add_argument("--reason", default="")
     parser.add_argument("--limit", type=int, default=0)
@@ -201,6 +224,11 @@ def main():
                 raise SystemExit("--reason is required to revoke")
             body["reason"] = args.reason.strip()
         diagnostic(phase=args.action, **call("/" + args.action, "POST", json.dumps(body).encode(), "application/json"))
+    elif args.action == "coverage":
+        report = call("/coverage")
+        diagnostic(phase="coverage", **report)
+        if report["missing"]:
+            print("::warning::%d published covers lack an AVIF or WebP file" % report["missing"], flush=True)
     elif args.action == "sweep":
         diagnostic(phase="sweep", **call("/sweep", "POST", b"{}", "application/json"))
     status = call("/status")
