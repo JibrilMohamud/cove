@@ -65,7 +65,7 @@ try {
     const emit = (type, entries) =>
       observers[type]?.fn({ getEntries: () => entries }, observers[type]);
     const html = webVitalsScript("book");
-    const source = html.replace(/^<script>/, "").replace(/<\/script>$/, "");
+    const source = html.replace(/^<script>/i, "").replace(/<\/script>$/i, "");
     vm.runInNewContext(source, {
       window,
       navigator,
