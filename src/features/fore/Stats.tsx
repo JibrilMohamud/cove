@@ -2,7 +2,7 @@ import { useUiText } from "./ui-text";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, Clock, BookOpen, Headphones, Download } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import {
   Select,
   SelectContent,

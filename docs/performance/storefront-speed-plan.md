@@ -118,21 +118,35 @@ and release, and writes one Analytics Engine point (`cove_web_vitals`).
 class. Whether the privacy policy should mention this is for Cove's owner to
 decide.
 
+## Phase 3 (done)
+
+- **Smaller shared JavaScript.** The toast library, the signed-in account menu
+  and the phone navigation drawer load when first needed. The toast library
+  also loads once the page is idle; toasts shown earlier wait for it. The entry
+  chunk dropped from 604 KB to 440 KB (raw), 140 KB gzip, and `tailwind-merge`
+  left it too. `check-bundle-budget.mjs` keeps sonner out of the entry chunk
+  and has tighter budgets.
+- **Book cover first.** The book page's head preloads its cover with
+  `imagesrcset`, so the cover starts downloading before the JavaScript runs.
+  Its `sizes` now matches the rendered width (170 px on phones, 230 px
+  otherwise; `BOOK_COVER_SIZES`), so phones no longer fetch a cover wider than
+  they show.
+
 ## Next
 
-1. **Smaller shared JavaScript.** Load the toast library, menus and dialogs
-   when first used (about 40 KB gzip). Audit `tailwind-merge`.
-2. **Images.** Serve AVIF where supported. Preload the book page's cover in
-   the head with `imagesrcset`. Check `sizes` on every grid.
-3. **Back and forward cache.** The home's `no-store` keeps it out of the
-   browser's back-forward cache. Consider `private, no-cache`, which
-   revalidates each time but still lets the browser restore the page on back.
-4. **Warm after clock moves.** When a territory's clock moves, every page in
-   it misses once. Refreshing the most visited pages in the background would
-   hide that. Use real-user data to pick them.
-5. **Faster data reads for uncached pages.** The page render's one data read
-   (about 300 ms) does not use the edge's JSON cache. Letting the full app
-   read the same cache would roughly halve uncached book renders.
+1. **AVIF covers.** This needs the cover pipeline to publish AVIF beside the
+   WebP files (a full re-run over every cover), then a `<picture>` source.
+2. **Back and forward cache.** The home sends `no-store`, and the production
+   performance check requires it ("personalized storefront HTML"). Changing it
+   means relaxing that check, so it is a policy decision, not just a
+   speed change.
+3. **Warm after clock moves.** Wait for a few weeks of real-user data to pick
+   the pages. The warmer must also render outside the request that triggered
+   it.
+4. **Faster data reads for uncached pages.** The full app cannot be handed the
+   rights clock safely in a header: an old clock would read old rights. This
+   needs a design in which the full app reads the clock itself (for example
+   through the same owner binding) before it reads the edge JSON cache.
 
 ## Invariants
 

@@ -11,7 +11,7 @@ import {
   ShoppingCart,
   Sparkles,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, editionPath, readPath, useAccount, type CatalogBook } from "./client";
 import { BookArt } from "./Store";
 

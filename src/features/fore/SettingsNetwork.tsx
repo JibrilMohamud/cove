@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Search, UserRound, UserMinus, UserPlus, ShieldOff } from "lucide-react";
 import { api, useAccount } from "./client";
 import { useUiText } from "./ui-text";

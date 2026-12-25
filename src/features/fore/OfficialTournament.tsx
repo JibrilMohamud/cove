@@ -2,7 +2,7 @@ import { useState } from "react";
 import "./official-tournament.css";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, Clock3, Plus, Trophy } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { api, useAccount } from "./client";
 

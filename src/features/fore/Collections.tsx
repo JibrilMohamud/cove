@@ -5,7 +5,7 @@ import { OfflineDownloads } from "./Audio";
 import { queueReaderMutation } from "./offline-reader-mutations";
 import { AccountManagementPanel } from "./AccountManagement";
 import { useState, useRef, useEffect, useMemo, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookOpen,

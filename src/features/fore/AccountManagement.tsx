@@ -11,7 +11,7 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, downloadBlob, useAccount } from "./client";
 import {
   pendingReaderMutations,

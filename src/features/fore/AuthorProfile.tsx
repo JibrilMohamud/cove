@@ -11,7 +11,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { api, useAccount, type CatalogBook } from "./client";
 import { BookCard } from "./Store";
 import { useStorefrontLocale } from "./localization";
