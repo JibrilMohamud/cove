@@ -1,11 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteShell } from "@/features/fore/App";
 import { StorePage } from "@/features/fore/Store";
-export const Route = createFileRoute("/most-read")({ component: Page });
+import { routeListingFirstPage } from "@/features/fore/seo-loader";
+
+export const Route = createFileRoute("/most-read")({
+  // The server's first paint includes the first shelf of books; in-app
+  // navigation fetches it in the browser instead.
+  loader: async ({ location }) => ({
+    listInitial: await routeListingFirstPage("/most-read", location.searchStr),
+  }),
+  component: Page,
+});
 function Page() {
+  const { listInitial } = Route.useLoaderData();
   return (
     <SiteShell title="Bookstore">
-      <StorePage landingPath="/most-read" />
+      <StorePage landingPath="/most-read" initial={listInitial} />
     </SiteShell>
   );
 }

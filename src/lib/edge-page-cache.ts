@@ -2,11 +2,12 @@ import { canonicalAppOrigin, nativeAppClient, type NativeAppEnv } from "./native
 import { shelfSource } from "./shelf-version";
 
 /**
- * Signed-out storefront pages (book, category, author) and the public JSON
- * the browser reads while moving between them, cached in the edge data centre.
+ * Signed-out storefront pages (the bookstore home, books, categories,
+ * authors, listings and searches) and the public JSON the browser reads while
+ * moving between them, cached in the edge data centre.
  *
- * Every request first asks the owner for the visitor's territory rights clock
- * (one cheap owner call). The clock moves on any change that decides whether a
+ * Every request is keyed by the visitor's territory rights clock, as read from
+ * the owner at most CLOCK_MAX_AGE_MS earlier (see currentClock). The clock moves on any change that decides whether a
  * title may be shown there, or to the catalogue itself, so a cached entry is
  * reachable only while every right it was rendered under still holds. The
  * owner can answer "uncacheable" (missing trigger, time-bounded rights, QA
@@ -16,18 +17,33 @@ import { shelfSource } from "./shelf-version";
  * Freshness: past its soft TTL an entry is still correct for rights (the
  * clock guarantees that), but softer data such as popularity order may have
  * moved, so it is served once more while a fresh copy renders in the
- * background (stale-while-revalidate). Misses stream to the visitor while the
- * copy for the cache is collected alongside.
+ * background (stale-while-revalidate). A page from an earlier release is
+ * treated the same way. Misses stream to the visitor while the copy for the
+ * cache is collected alongside.
  */
-export const edgePageCacheVersion = "v1";
+export const edgePageCacheVersion = "v2";
 const BOOK = /^\/books?\/[A-Za-z0-9_-]{1,160}$/;
 const CATEGORY = /^\/ebooks\/[a-z0-9][a-z0-9-]{0,80}(?:\/[a-z0-9][a-z0-9-]{0,80}){0,5}$/;
 const AUTHOR = /^\/author\/[A-Za-z0-9_.-]{1,160}$/;
-export type EdgePageKind = "book" | "category" | "author" | "json";
+/** Bookstore listings rendered with their first shelf (see catalog-first-page). */
+const LISTINGS = new Set([
+  "/bestsellers",
+  "/deals",
+  "/new-releases",
+  "/preorders",
+  "/top-rated",
+  "/trending",
+  "/most-read",
+  "/most-wishlisted",
+  "/new-and-noteworthy",
+]);
+export type EdgePageKind = "home" | "book" | "category" | "author" | "list" | "json";
 const SOFT_TTL_SECONDS: Record<EdgePageKind, number> = {
+  home: 120,
   book: 900,
   author: 900,
   category: 300,
+  list: 300,
   json: 300,
 };
 /** How long a clock-valid entry may be kept for stale-while-revalidate. */
@@ -128,9 +144,19 @@ type Target = { kind: EdgePageKind; path: string; json?: JsonRoute };
 /** The cacheable resource a URL names, with its query in canonical order. */
 export function edgePageTarget(url: URL): Target | null {
   if (!url.search) {
+    if (url.pathname === "/") return { kind: "home", path: "/" };
+    if (LISTINGS.has(url.pathname)) return { kind: "list", path: url.pathname };
     if (BOOK.test(url.pathname)) return { kind: "book", path: url.pathname };
     if (CATEGORY.test(url.pathname)) return { kind: "category", path: url.pathname };
     if (AUTHOR.test(url.pathname)) return { kind: "author", path: url.pathname };
+  }
+  // A search: the term alone, as typed (other filters are left to the browser).
+  if (url.pathname === "/search") {
+    const entries = [...url.searchParams.entries()];
+    const q = url.searchParams.get("q") || "";
+    return entries.length === 1 && entries[0][0] === "q" && q.trim() && q.length <= 100
+      ? { kind: "list", path: "/search?" + new URLSearchParams({ q }).toString() }
+      : null;
   }
   const json = JSON_ROUTES.find((route) => route.path.test(url.pathname));
   if (!json || url.search.length > 600) return null;
@@ -217,6 +243,16 @@ async function directRightsClock(
 
 /** A complete page: the loader succeeded and the page is the one asked for. */
 export function edgePageComplete(kind: Exclude<EdgePageKind, "json">, path: string, html: string) {
+  // The owner-rendered bookstore home with its live-rights shelf.
+  if (kind === "home")
+    return (
+      html.includes('<link rel="canonical" href="' + canonicalAppOrigin + '/">') &&
+      html.includes('href="/books/') &&
+      html.includes("coveClientReady") &&
+      html.trimEnd().endsWith("</html>")
+    );
+  // A listing with the first shelf its loader rendered on the server.
+  if (kind === "list") return html.includes("listInitial:$R[");
   if (kind === "book")
     return (
       html.includes('"@type":"Book"') &&
@@ -256,8 +292,18 @@ function storable(target: Target, response: Response) {
   );
 }
 
-function language(request: Request) {
-  const primary = (request.headers.get("accept-language") || "").slice(0, 2).toLowerCase();
+async function language(request: Request, kind: EdgePageKind) {
+  const header = request.headers.get("accept-language") || "";
+  // The home page is rendered for the whole header (its locale and
+  // fallbacks), so it is keyed by all of it.
+  if (kind === "home") {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(header));
+    return (
+      "h" +
+      [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")
+    );
+  }
+  const primary = header.slice(0, 2).toLowerCase();
   return /^[a-z]{2}$/.test(primary) ? primary : "-";
 }
 
@@ -305,6 +351,112 @@ async function rightsClock(
   }
 }
 
+// The clock a request waits for. Approved trade-off: a cached page may be
+// served under a clock up to CLOCK_MAX_AGE_MS old, so a withdrawal reaches
+// cached pages within that bound (within about CLOCK_FRESH_MS under steady
+// traffic, since any older reading is refreshed in the background). A page is
+// still stored only under a clock read after it rendered.
+const CLOCK_FRESH_MS = 5_000;
+const CLOCK_MAX_AGE_MS = 60_000;
+type Reading = { clock: string; at: number };
+const clocks = new Map<string, Reading>();
+const clockReads = new Map<string, Promise<string | null>>();
+
+/** Test hook: forget every remembered clock in this isolate. */
+export function forgetRightsClocks() {
+  clocks.clear();
+  clockReads.clear();
+}
+
+function clockKey(country: string) {
+  return new Request(`${canonicalAppOrigin}/__cove_edge_clock/v1/${country}`);
+}
+
+/** Reads the owner's clock now and remembers it for this isolate and colo. */
+function readClock(
+  env: EdgePageCacheEnv,
+  client: { country: string; ip: string },
+  cache: PageCache,
+  ctx: Ctx,
+  trace?: string[],
+  fresh = false,
+): Promise<string | null> {
+  const running = clockReads.get(client.country);
+  if (running && !fresh) return running;
+  const at = Date.now();
+  const read = rightsClock(env, client, null, trace)
+    .then((clock) => {
+      const known = clocks.get(client.country);
+      if (!clock) {
+        clocks.delete(client.country);
+        ctx.waitUntil(
+          cache
+            .put(
+              clockKey(client.country),
+              new Response("", { headers: { "cache-control": "public, max-age=1" } }),
+            )
+            .catch(() => {}),
+        );
+        return null;
+      }
+      if (!known || known.at <= at) {
+        clocks.set(client.country, { clock, at });
+        ctx.waitUntil(
+          cache
+            .put(
+              clockKey(client.country),
+              new Response(JSON.stringify({ clock, at }), {
+                headers: { "cache-control": `public, max-age=${CLOCK_MAX_AGE_MS / 1000}` },
+              }),
+            )
+            .catch(() => {}),
+        );
+      }
+      return clock;
+    })
+    .finally(() => {
+      if (clockReads.get(client.country) === read) clockReads.delete(client.country);
+    });
+  clockReads.set(client.country, read);
+  return read;
+}
+
+/**
+ * The clock for this request: a recent reading from this isolate or colo when
+ * there is one (refreshed in the background once it is a few seconds old),
+ * otherwise a read before answering.
+ */
+async function currentClock(
+  env: EdgePageCacheEnv,
+  client: { country: string; ip: string },
+  cache: PageCache,
+  ctx: Ctx,
+  trace: string[],
+): Promise<string | null> {
+  let known = clocks.get(client.country);
+  if (!known) {
+    const shared = await cache.match(clockKey(client.country)).catch(() => undefined);
+    const body = (await shared?.json().catch(() => null)) as Reading | null;
+    if (
+      body &&
+      typeof body.clock === "string" &&
+      /^[a-f0-9]{32}$/.test(body.clock) &&
+      Number.isFinite(body.at)
+    ) {
+      known = { clock: body.clock, at: body.at };
+      const mine = clocks.get(client.country);
+      if (!mine || mine.at < known.at) clocks.set(client.country, known);
+    }
+  }
+  const age = known ? Date.now() - known.at : Infinity;
+  if (known && age >= 0 && age < CLOCK_MAX_AGE_MS) {
+    trace.push(`cove_clock_age;dur=${age}`);
+    if (age >= CLOCK_FRESH_MS) ctx.waitUntil(readClock(env, client, cache, ctx).catch(() => null));
+    return known.clock;
+  }
+  return readClock(env, client, cache, ctx, trace).catch(() => null);
+}
+
 function timing(response: Response, entry: string) {
   const headers = new Headers(response.headers);
   headers.set("server-timing", [headers.get("server-timing"), entry].filter(Boolean).join(", "));
@@ -343,7 +495,7 @@ export async function edgeCachedPage(
   if (!client) return null;
   const started = performance.now();
   const trace: string[] = [];
-  const clock = await rightsClock(env, client, request.signal, trace);
+  const clock = await currentClock(env, client, cache, ctx, trace);
   const clockMs =
     (performance.now() - started).toFixed(1) + (trace.length ? ", " + trace.join(", ") : "");
   if (!clock) {
@@ -355,16 +507,18 @@ export async function edgeCachedPage(
     });
   }
   const key = new Request(
-    `${canonicalAppOrigin}/__cove_edge_page/${edgePageCacheVersion}/${shelfSource}/${client.country}/${language(request)}/${clock}${target.path}`,
+    `${canonicalAppOrigin}/__cove_edge_page/${edgePageCacheVersion}/${client.country}/${await language(request, target.kind)}/${clock}${target.path}`,
   );
   // Stores a rendered copy, only if complete and no right changed meanwhile.
   const store = async (text: string, from: Headers) => {
     if (text.length > MAX_BYTES || !complete(target, client.country, text)) return;
-    if ((await rightsClock(env, client, null)) !== clock) return;
+    // Read now, not remembered: the page must have rendered under this clock.
+    if ((await readClock(env, client, cache, ctx, undefined, true)) !== clock) return;
     const stored = new Headers(from);
     stored.set("x-cove-edge-cache-control", from.get("cache-control") || "");
     stored.set("cache-control", `public, max-age=${HARD_TTL_SECONDS}`);
     stored.set("x-cove-edge-stored-at", String(Date.now()));
+    stored.set("x-cove-edge-build", shelfSource);
     for (const name of [
       "server-timing",
       "x-cove-performance-trace",
@@ -377,7 +531,12 @@ export async function edgeCachedPage(
   const hit = await cache.match(key).catch(() => undefined);
   if (hit) {
     const storedAt = Number(hit.headers.get("x-cove-edge-stored-at"));
-    const stale = !(Date.now() - storedAt < SOFT_TTL_SECONDS[target.kind] * 1000);
+    // A page from an earlier release is served once more while this release
+    // renders its own: the earlier release's assets stay deployed (see
+    // scripts/carry-previous-assets.mjs), so the page still works.
+    const stale =
+      !(Date.now() - storedAt < SOFT_TTL_SECONDS[target.kind] * 1000) ||
+      hit.headers.get("x-cove-edge-build") !== shelfSource;
     if (stale && !revalidating.has(key.url)) {
       revalidating.add(key.url);
       ctx.waitUntil(
@@ -394,7 +553,12 @@ export async function edgeCachedPage(
     const original = headers.get("x-cove-edge-cache-control");
     if (original) headers.set("cache-control", original);
     else headers.delete("cache-control");
-    for (const name of ["x-cove-edge-cache-control", "x-cove-edge-stored-at", "age"])
+    for (const name of [
+      "x-cove-edge-cache-control",
+      "x-cove-edge-stored-at",
+      "x-cove-edge-build",
+      "age",
+    ])
       headers.delete(name);
     return new Response(hit.body, { status: 200, headers });
   }
