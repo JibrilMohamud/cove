@@ -65,7 +65,8 @@ try {
     const emit = (type, entries) =>
       observers[type]?.fn({ getEntries: () => entries }, observers[type]);
     const html = webVitalsScript("book");
-    const source = html.replace(/^<script>/i, "").replace(/<\/script>$/i, "");
+    assert.ok(html.startsWith("<script>") && html.endsWith("</script>"));
+    const source = html.slice("<script>".length, -"</script>".length);
     vm.runInNewContext(source, {
       window,
       navigator,
@@ -78,7 +79,10 @@ try {
   };
 
   const page = browser();
-  assert.match(page.html, /^<script>\(function\(\)\{.*\}\)\(\);<\/script>$/s);
+  assert.ok(page.html.includes("(function(){") && page.html.includes("})();"));
+  for (const kind of ["home", "book", "category", "author", "list", "other"])
+    assert.ok(webVitalsScript(kind).includes(`{k:"${kind}",`), kind);
+  assert.ok(webVitalsScript("<x>").includes('{k:"other",'), "unknown types are named other");
   assert.ok(page.html.length < 2048, "small enough to inline in every page");
   assert.equal(page.observers.event.options.durationThreshold, 40);
   page.emit("paint", [{ name: "first-contentful-paint", startTime: 420 }]);
