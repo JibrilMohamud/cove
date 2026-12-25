@@ -1,13 +1,18 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import type { ToasterProps } from "sonner";
 import { onToasterRequest, requestToaster, toasterMounted } from "@/lib/toast";
 
-const Toaster = lazy(() =>
-  import("sonner").then(({ Toaster }) => ({
-    default: function ReadyToaster(props: Parameters<typeof Toaster>[0]) {
-      useEffect(() => toasterMounted(), []);
-      return <Toaster {...props} />;
-    },
-  })),
+const Toaster = lazy((): Promise<{ default: ComponentType<ToasterProps> }> =>
+  import("sonner").then(
+    ({ Toaster }) => ({
+      default: function ReadyToaster(props: ToasterProps) {
+        useEffect(() => toasterMounted(), []);
+        return <Toaster {...props} />;
+      },
+    }),
+    // A load cut short (navigation, offline) shows no toasts rather than an error.
+    () => ({ default: () => null }),
+  ),
 );
 
 /** Mounts sonner's Toaster when a toast is first shown, or once the page is idle. */

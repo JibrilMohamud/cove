@@ -31,7 +31,13 @@ export function toasterMounted() {
 function show<K extends "success" | "error" | "message">(kind: K) {
   return (...args: Parameters<Sonner[K]>): void => {
     requestToaster();
-    library ??= import("sonner").then((module) => module.toast);
+    library ??= import("sonner").then(
+      (module) => module.toast,
+      (error) => {
+        library = null; // Try again on the next toast.
+        throw error;
+      },
+    );
     void Promise.all([library, ready])
       .then(([toast]) => (toast[kind] as (...a: Parameters<Sonner[K]>) => unknown)(...args))
       .catch(() => {});

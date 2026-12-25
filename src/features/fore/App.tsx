@@ -51,7 +51,20 @@ import { useUiText } from "./ui-text";
 // Loaded when needed: signed-out visitors never use the account menu, and the
 // phone drawer's dialog code is fetched when the page is idle or on first tap.
 const AccountMenu = lazy(() =>
-  import("./AccountMenu").then((module) => ({ default: module.AccountMenu })),
+  import("./AccountMenu").then(
+    (module) => ({ default: module.AccountMenu }),
+    // A load cut short (navigation, offline): the avatar still leads to the
+    // account pages, without an application error.
+    () => ({
+      default: ({ user }: { user: NonNullable<AccountData["user"]> }) => (
+        <Link to="/settings" className="cove-avatar-trigger" aria-label="Open account settings">
+          <span className="avatar" aria-hidden="true">
+            {(user.name || user.username || user.email || "R").slice(0, 1).toUpperCase()}
+          </span>
+        </Link>
+      ),
+    }),
+  ),
 );
 const loadMobileNav = () => import("./MobileNav").then((module) => ({ default: module.MobileNav }));
 const MobileNav = lazy(loadMobileNav);
@@ -264,7 +277,8 @@ export function SiteShell({
   // The drawer mounts on first use; its code is fetched once the page is idle.
   const [drawerUsed, setDrawerUsed] = useState(false);
   useEffect(() => {
-    const preload = () => void loadMobileNav();
+    // A preload cut short by navigation is harmless: the tap loads it again.
+    const preload = () => void loadMobileNav().catch(() => {});
     const idle = window.requestIdleCallback
       ? window.requestIdleCallback(preload, { timeout: 8000 })
       : window.setTimeout(preload, 4000);
@@ -339,7 +353,7 @@ export function SiteShell({
           <div className="breadcrumb">
             <button
               className="icon-button mobile-only"
-              onPointerDown={() => void loadMobileNav()}
+              onPointerDown={() => void loadMobileNav().catch(() => {})}
               onClick={() => {
                 setDrawerUsed(true);
                 setOpen(true);
